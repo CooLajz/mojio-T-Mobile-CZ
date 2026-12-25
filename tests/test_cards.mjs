@@ -10,7 +10,8 @@ import {
   tripsFrom,
 } from "../custom_components/chytre_auto/cards/measurements.js";
 import { subscribe, related } from "../custom_components/chytre_auto/cards/feed.js";
-import { LiveTrack } from "../custom_components/chytre_auto/cards/live.js";
+import { TripMap } from "../custom_components/chytre_auto/cards/map.js";
+import { LiveTrack, liveView, updateLive } from "../custom_components/chytre_auto/cards/live.js";
 
 const start = Date.parse("2026-03-29T01:58:00+01:00"),
   trip = { start, end: start + 240000 };
@@ -239,4 +240,140 @@ test("Stejná silnice v opačném směru zachová správné pořadí barev i př
     [50, 14.001],
     [50, 14],
   ]);
+});
+
+function liveCard() {
+  const entity = "device_tracker.vozidlo";
+  const entries = {
+    [entity]: "location",
+    trip: "driving",
+    parking: "parked",
+  };
+  const entities = Object.fromEntries(
+    Object.entries(entries).map(([id, key]) => [
+      id,
+      { entity_id: id, platform: "chytre_auto", device_id: "car", translation_key: key },
+    ]),
+  );
+  const states = {
+    [entity]: row(0, 0, 14),
+    trip: { state: "off" },
+    parking: { state: "on" },
+  };
+  return {
+    entity,
+    config: { name: "Vůz" },
+    hass: { entities, states },
+    render() {
+      this.html = liveView(this);
+    },
+    fmt: { time: () => "10:00", seconds: () => "10:00:24" },
+  };
+}
+
+test("Parkování ukáže jeden bod bez trasy, časů, rychlosti a stahování historie", () => {
+  const card = liveCard();
+  let requests = 0;
+  card.hass.callApi = card.hass.callWS = () => {
+    requests++;
+  };
+  updateLive(card);
+  assert.match(card.html, /Zaparkováno/);
+  assert.match(card.html, /map-slot/);
+  assert.doesNotMatch(card.html, /GPS|legend|km\/h|10:00/);
+  assert.deepEqual(card.feed.route, [[50, 14]]);
+  const original = card.feed.route;
+  card.hass.states[card.entity] = row(1, 0, 14);
+  updateLive(card);
+  assert.equal(card.feed.route, original);
+  card.hass.states[card.entity] = row(2, 0, 14.01);
+  updateLive(card);
+  assert.deepEqual(card.feed.route, [[50, 14.01]]);
+  assert.equal(requests, 0);
+});
+
+test("Bez stavu jízdy zůstane známá poloha, neplatné souřadnice se nezobrazí", () => {
+  const card = liveCard();
+  card.hass.states.trip.state = "unknown";
+  card.hass.states.parking.state = "unknown";
+  updateLive(card);
+  assert.match(card.html, /Poslední známá poloha/);
+  assert.doesNotMatch(card.html, /Zaparkováno/);
+  for (const [latitude, longitude] of [
+    [0, 0],
+    [null, 15],
+    [50, 184],
+    [89, 10],
+    [50, undefined],
+  ]) {
+    card.hass.states[card.entity] = { state: "unknown", attributes: { latitude, longitude } };
+    updateLive(card);
+    assert.match(card.html, /Poloha vozu není dostupná/);
+    assert.doesNotMatch(card.html, /map-slot/);
+  }
+});
+
+test("Po dojezdu nevrátí opožděná historie starou trasu a nová jízda začne znovu", async () => {
+  const card = liveCard(),
+    states = card.hass.states;
+  let finish;
+  card.hass.callWS = async () => ({
+    response: { [card.entity]: { trips: [{ active: true, trip_start: states.trip.last_changed }] } },
+  });
+  card.hass.callApi = () => new Promise((resolve) => (finish = resolve));
+  updateLive(card);
+  states.trip = { state: "on", last_changed: iso(5) };
+  states.parking = { state: "off" };
+  states[card.entity] = row(10, 25, 14.002);
+  updateLive(card);
+  await Promise.resolve();
+  assert.match(card.html, /Živá jízda/);
+  const first = card.feed;
+  states[card.entity] = row(20, 0, 14.003);
+  updateLive(card);
+  assert.equal(card.feed, first);
+  assert.equal(card.feed.route.length, 2);
+  states.trip = { state: "off" };
+  states.parking = { state: "on" };
+  updateLive(card);
+  finish([[row(5, 12, 14.001)]]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(card.feed.route, [[50, 14.003]]);
+  assert.match(card.html, /Zaparkováno/);
+  states.trip = { state: "on", last_changed: iso(30) };
+  states.parking = { state: "off" };
+  card.hass.callApi = async () => [[]];
+  updateLive(card);
+  assert.notEqual(card.feed, first);
+  assert.deepEqual(card.feed.route, []);
+  states[card.entity] = row(35, 21, 14.005);
+  updateLive(card);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(card.feed.route, [[50, 14.005]]);
+  card.feed.detach();
+});
+
+test("Přiblížení drží bod pod kurzorem a tažení posouvá o stejný počet pixelů", () => {
+  const view = Object.assign(Object.create(TripMap.prototype), {
+    node: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }) },
+    z: 10,
+    center: [0.5, 0.5],
+    frame: 1,
+  });
+  const world = ([x, y]) => [
+    view.center[0] + (x - 400) / (256 * 2 ** view.z),
+    view.center[1] + (y - 300) / (256 * 2 ** view.z),
+  ];
+  const anchor = [300, 211],
+    target = [490, 319],
+    point = world(anchor);
+  view.move(anchor, anchor, 1);
+  assert.equal(view.z, 11);
+  assert.deepEqual(world(anchor), point);
+  view.move(anchor, target, 0);
+  assert.deepEqual(world(target), point);
+  view.move(target, target, 12);
+  assert.equal(view.z, 19);
+  view.move(target, target, -25);
+  assert.equal(view.z, 1);
 });

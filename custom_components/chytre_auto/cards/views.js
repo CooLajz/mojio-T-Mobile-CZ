@@ -99,6 +99,14 @@ export function vehicleName(hass, id, config) {
       id,
   );
 }
+export function zoneButton(tracker) {
+  const zone =
+    { home: "Doma", not_home: "Mimo domov", unknown: "Poloha neznámá", unavailable: "Nedostupné" }[
+      tracker.state
+    ] ?? tracker.state;
+  return `<button class="where" data-action="where">${icon("pin")}<span>${escape(zone)}</span></button>`;
+}
+
 export function overview(card) {
   const { hass, entity, config } = card,
     tracker = hass.states[entity],
@@ -112,10 +120,6 @@ export function overview(card) {
       : data.driving?.state === "off"
         ? "Stojí"
         : "Stav neznámý";
-  const zone =
-    { home: "Doma", not_home: "Mimo domov", unknown: "Poloha neznámá", unavailable: "Nedostupné" }[
-      tracker.state
-    ] ?? tracker.state;
   const stat = (name, title, value) =>
     `<div class="stat">${icon(name)}<div><span>${title}</span><b>${value}</b></div></div>`;
   const state = (key) => {
@@ -125,7 +129,7 @@ export function overview(card) {
   const ignition = { on: "Zapnuto", off: "Vypnuto" }[data.ignition?.state] ?? "—";
   return `<div class="overview"><div class="intro"><h2>${vehicleName(hass, entity, config)}</h2>
     <div><i class="dot" style="--color:${active ? "var(--mint)" : parked ? "var(--green)" : "var(--muted)"}"></i>${status}</div>
-    <button class="where" data-action="where">${icon("pin")}<span>${escape(zone)}</span></button>
+    ${zoneButton(tracker)}
     </div>${gauge(tracker.attributes.speed_kmh)}</div>
     <div class="stats">${stat("meter", "Tachometr", number(state("odometer"), 0, " " + escape(data.odometer?.attributes.unit_of_measurement ?? "km")))}
     ${stat("battery", "Baterie", number(state("battery"), 1, " V"))}${stat("power", "Zapalování", ignition)}</div>`;

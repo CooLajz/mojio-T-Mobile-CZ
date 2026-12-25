@@ -52,6 +52,18 @@ export function decodeRoute(encoded) {
   return route;
 }
 
+export function gpsPoint({ latitude: lat, longitude: lon } = {}) {
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    Math.abs(lat) > 85.05112 ||
+    Math.abs(lon) > 180 ||
+    (lat === 0 && lon === 0)
+  )
+    return null;
+  return [lat, lon];
+}
+
 export function measurements(states, trip) {
   const within = (t) => t >= trip.start && t <= trip.end;
   const speeds = new Map(),
@@ -63,18 +75,8 @@ export function measurements(states, trip) {
     const a = row.attributes ?? {};
     const time = Date.parse(a.position_time),
       v = a.speed_kmh;
-    const lat = a.latitude,
-      lon = a.longitude;
-    if (
-      within(time) &&
-      Number.isFinite(lat) &&
-      Number.isFinite(lon) &&
-      Math.abs(lat) <= 85.05112 &&
-      Math.abs(lon) <= 180 &&
-      (lat || lon)
-    ) {
-      gps.set(time, { time, point: [lat, lon], accuracy: a.gps_accuracy });
-    }
+    const point = gpsPoint(a);
+    if (within(time) && point) gps.set(time, { time, point, accuracy: a.gps_accuracy });
     if (!Number.isFinite(v) || v < 0) continue;
     const measured = Date.parse(a.speed_time);
     if (within(measured)) {

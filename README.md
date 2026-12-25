@@ -23,27 +23,29 @@ Od verze 0.2.0 se pět karet instaluje přímo s integrací. Po aktualizaci rest
 
 | Karta | Co zobrazuje |
 | --- | --- |
-| **Živá jízda** | Během jízdy uvidíte start A, aktuální polohu, rychlost a čas posledního zaměření GPS. Mapa upraví měřítko podle celé dosavadní trasy. Po zaparkování se karta skryje. |
+| **Živá jízda** | Při parkování uvidíte polohu vozu bez trasy a časů. Během jízdy se zobrazí start A, aktuální poloha, rychlost a čas posledního zaměření GPS. Mapa upraví měřítko podle celé dosavadní trasy. |
 | **Přehled auta** | Stav jízdy, zónu, rychlost, tachometr, napětí baterie a zapalování. Klepnutím na zónu otevřete podrobnosti polohy. |
-| **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou a spotřebou. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Třetí tlačítko mapy vrátí celou trasu do záběru. |
+| **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou a spotřebou. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Tlačítkem vpravo nahoře otevřete mapu přes celé okno. |
 | **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
 | **Spotřeba** | Průměrnou spotřebu každé ze 7 posledních jízd delších než 1 km. Počet i hranici můžete změnit. Jízdy bez údaje o spotřebě se vynechají. Klepnutím na sloupec vyberete jízdu. |
 
 Kniha jízd, graf rychlosti a spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Pracují s posledními 50 záznamy z Mojio před filtrováním. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
 
+### Mapa v knize jízd
+
+Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít mapu přes celé okno**. Mapu posouvejte tažením a přibližujte kolečkem myši, dvěma prsty nebo tlačítky **+** a **−**. Tlačítkem pod nimi zobrazíte opět celou trasu. U bodů se spárovanou rychlostí uvidíte po klepnutí nebo najetí myší čas a rychlost. Mapu zavřete křížkem nebo klávesou **Esc**. Vybraná jízda zůstane zachovaná.
+
 ### Živá mapa
 
-Kartu řídí stav **Probíhá jízda**. Při čekání na semaforu tedy může zůstat viditelná i při nulové rychlosti. Pokud ji otevřete až během jízdy, načte dosavadní body z historie Home Assistantu a dostupnou trasu z Mojio. Další body přibývají podle hlášení vozu. Dokud Mojio nepotvrdí začátek jízdy, karta vychází z času zapnutí stavu v Home Assistantu a upozorní na možnou neúplnost.
+Když vůz parkuje, karta ukazuje jeho poslední známou polohu a zónu. Jakmile se zapne **Probíhá jízda**, přepne se na trasu. Při čekání na semaforu zůstává trasa viditelná i při nulové rychlosti. Pokud kartu otevřete až během jízdy, načte dosavadní body z historie Home Assistantu a dostupnou trasu z Mojio. Další body přibývají podle hlášení vozu. Dokud Mojio nepotvrdí začátek jízdy, karta vychází z času zapnutí stavu v Home Assistantu a upozorní na možnou neúplnost.
 
-Při přidání z nabídky karet se podmínka viditelnosti nastaví podle vybraného vozu. Pokud píšete YAML ručně, nahraďte obě ID skutečnými entitami **Poloha** a **Probíhá jízda** téhož vozu. Podmínka uvolní při parkování také místo v rozvržení nástěnky.
+Od verze 0.2.1 si viditelnost řídíte sami v nastavení karty. **Pokud se karta přidaná ve verzi 0.2.0 při parkování stále skrývá**, otevřete **Upravit kartu → Viditelnost** a odstraňte podmínku **Probíhá jízda = zapnuto**. Aktualizace nemění uložené podmínky na Vaší nástěnce.
+
+V ukázce nahraďte ID entity polohy skutečným ID svého vozu.
 
 ```yaml
 type: custom:chytre-auto-zive
 entity: device_tracker.muj_vuz_poloha
-visibility:
-  - condition: state
-    entity: binary_sensor.muj_vuz_probiha_jizda
-    state: "on"
 ```
 
 ### Příklad společné sestavy

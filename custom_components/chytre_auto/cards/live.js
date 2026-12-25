@@ -1,6 +1,40 @@
-import { history } from "./feed.js";
-import { decodeRoute, recordedRoute, measurements, MAX_GAP } from "./measurements.js";
-import { legend, speed, vehicleName } from "./views.js";
+import { history, related } from "./feed.js";
+import { decodeRoute, gpsPoint, recordedRoute, measurements, MAX_GAP } from "./measurements.js";
+import { legend, speed, vehicleName, zoneButton } from "./views.js";
+
+export function updateLive(card, force = false) {
+  const { hass, entity, feed } = card;
+  const { driving, parked } = related(hass, entity);
+  if (driving?.state === "on") {
+    if (!(feed instanceof LiveTrack)) {
+      card.feed = new LiveTrack(card, driving);
+      card.feed.open();
+    }
+    card.feed.update(force);
+    return;
+  }
+
+  // Zápis do historie i odpověď Mojio mohou dorazit až po zaparkování.
+  // Odpojením sledování zneplatníme staré odpovědi a zastavíme opakované pokusy.
+  if (feed instanceof LiveTrack) feed.detach();
+  const tracker = hass.states[entity];
+  const isParked = parked?.state === "on";
+  const status = isParked ? "Zaparkováno" : driving?.state === "off" ? "Stojí" : "Poslední známá poloha";
+  const name = vehicleName(hass, entity, card.config);
+  if (!force && feed?.tracker === tracker && feed.status === status && feed.name === name) return;
+  const point = gpsPoint(tracker.attributes);
+  const old = feed?.positionOnly && feed.route[0];
+  const unchanged = point && old && old[0] === point[0] && old[1] === point[1];
+  card.feed = {
+    positionOnly: true,
+    tracker,
+    name,
+    status,
+    isParked,
+    route: unchanged ? feed.route : point ? [point] : [],
+  };
+  card.render();
+}
 
 // Krátkodobá data jen pro právě otevřenou kartu a současnou jízdu.
 export class LiveTrack {
@@ -99,6 +133,17 @@ export class LiveTrack {
 
 export function liveView(card) {
   const { feed, fmt, hass, entity, config } = card;
+  if (feed.positionOnly) {
+    const color = feed.isParked ? "var(--green)" : "var(--muted)";
+    return (
+      `<header><div><h2>${feed.name}</h2>
+      <span><i class="dot" style="--color:${color}"></i>${feed.status}</span></div>
+      ${feed.route.length ? zoneButton(feed.tracker) : ""}</header>` +
+      (feed.route.length
+        ? '<div class="map-slot"></div>'
+        : '<div class="empty">Poloha vozu není dostupná.</div>')
+    );
+  }
   const start = Number.isFinite(feed.start) ? "od " + fmt.time(feed.start) : "";
   const time = feed.lastTime ? "GPS " + fmt.seconds(feed.lastTime) : "";
   return (

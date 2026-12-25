@@ -335,6 +335,18 @@ footer b {
   align-items: center;
   padding-bottom: 0.7em;
 }
+.zive .where {
+  gap: 0.4em;
+  max-width: 45%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0.35em 0.45em;
+  border-radius: 8px;
+  color: var(--mint);
+}
+.zive .where span {
+  color: inherit;
+}
 .live-speed {
   text-align: right;
 }
@@ -398,6 +410,106 @@ footer b {
 }
 .zoom button:hover {
   background: #354653;
+}
+.map-toggle {
+  position: absolute;
+  z-index: 1;
+  right: 9px;
+  top: 10px;
+  width: clamp(36px, 6.6cqw, 47px);
+  height: clamp(36px, 6.6cqw, 47px);
+  justify-content: center;
+  color: white;
+  background: #121c24e8;
+  border: 1px solid #53606b;
+  border-radius: 10px;
+}
+.map .map-toggle:hover {
+  background: #354653;
+}
+.map-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  color: white;
+  background: #192832;
+}
+.map-dialog::backdrop {
+  background: #192832;
+}
+.map-dialog .map {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.map-dialog .map-toggle,
+.map-dialog .zoom {
+  right: calc(12px + env(safe-area-inset-right, 0px));
+}
+.map-dialog .map-toggle,
+.trip-caption {
+  top: calc(12px + env(safe-area-inset-top, 0px));
+}
+.map-dialog button {
+  width: 44px;
+  height: 44px;
+}
+.map-dialog .zoom {
+  bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+}
+.trip-caption,
+.map-key {
+  position: absolute;
+  border-radius: 12px;
+  background: #121c24ed;
+  border: 1px solid #53606b;
+  box-shadow: 0 2px 6px #0003;
+  pointer-events: none;
+}
+.trip-caption {
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  padding: 11px 14px;
+  font-size: clamp(14px, 2.4vw, 17px);
+  font-weight: 600;
+  max-width: calc(100% - 88px);
+}
+.map-key {
+  left: 50%;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  padding: 10px 12px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+}
+.map-key .legend {
+  padding: 0;
+  justify-content: center;
+  gap: clamp(8px, 3vw, 28px);
+  font-size: clamp(12px, 2.4vw, 16px);
+}
+.map-dialog .credit {
+  bottom: env(safe-area-inset-bottom, 0px);
+  left: env(safe-area-inset-left, 0px);
+}
+.map-dialog .tile-error {
+  top: calc(70px + env(safe-area-inset-top, 0px));
+  left: calc(12px + env(safe-area-inset-left, 0px));
+}
+@media (max-height: 390px) {
+  .map-dialog .zoom {
+    bottom: 20px;
+  }
 }
 .credit,
 .tile-error {

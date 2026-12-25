@@ -2,14 +2,14 @@ import { subscribe, related, vehicles } from "./feed.js";
 import { overview, graph, consumption, book, formatter, speed } from "./views.js";
 import { styles } from "./styles.js";
 import { TripMap } from "./map.js";
-import { LiveTrack, liveView } from "./live.js";
+import { liveView, updateLive } from "./live.js";
 
 const kinds = {
   prehled: ["Přehled auta", "Rychlost, parkování, tachometr, zapalování a baterie.", overview],
   rychlost: ["Rychlost", "Průběh rychlosti vybrané jízdy podle historie HA.", graph],
   spotreba: ["Spotřeba", "Porovnání posledních jízd podle jejich délky.", consumption],
   jizdy: ["Kniha jízd", "Mapa trasy a výběr dokončené jízdy.", book],
-  zive: ["Živá jízda", "Poloha a trasa během probíhající jízdy.", liveView],
+  zive: ["Živá jízda", "Poloha zaparkovaného vozu a živá trasa během jízdy.", liveView],
 };
 
 class Editor extends HTMLElement {
@@ -34,17 +34,6 @@ class Editor extends HTMLElement {
         })[field.name];
       this.form.addEventListener("value-changed", (e) => {
         const config = { ...this.config, ...e.detail.value };
-        if (this.kind === "zive" && config.entity !== this.config.entity) {
-          const old = related(this._hass, this.config.entity).driving;
-          const drive = related(this._hass, config.entity).driving;
-          if (drive && old && config.visibility) {
-            config.visibility = config.visibility.map((rule) =>
-              rule.entity === old.entity_id && rule.state === "on"
-                ? { ...rule, entity: drive.entity_id }
-                : rule,
-            );
-          }
-        }
         this.dispatchEvent(
           new CustomEvent("config-changed", {
             detail: { config },
@@ -75,12 +64,6 @@ class Editor extends HTMLElement {
     if (this.kind !== kind) {
       this.kind = kind;
       this.form.schema = schema;
-      if (kind === "zive") {
-        const help = document.createElement("p");
-        help.textContent =
-          "Karta se zobrazí pouze při zapnuté entitě Probíhá jízda. U zaparkovaného vozu zůstane náhled prázdný.";
-        this.append(help);
-      }
     }
     this.form.data = this.config;
   }
@@ -95,10 +78,6 @@ class AutoCard extends HTMLElement {
     const config = { entity };
     if (this.kind === "jizdy") config.limit = 10;
     if (this.kind === "spotreba") Object.assign(config, { limit: 7, min_km: 1 });
-    if (this.kind === "zive") {
-      const driving = related(hass, entity).driving;
-      if (driving) config.visibility = [{ condition: "state", entity: driving.entity_id, state: "on" }];
-    }
     return config;
   }
   constructor() {
@@ -154,7 +133,7 @@ class AutoCard extends HTMLElement {
     this.release();
   }
   release() {
-    this.feed?.detach(this);
+    this.feed?.detach?.(this);
     this.feed = null;
     this.map?.destroy();
     this.map = null;
@@ -184,24 +163,13 @@ class AutoCard extends HTMLElement {
       (this.hass.entities?.[this.entity] && this.hass.entities[this.entity].platform !== "chytre_auto")
     ) {
       if (this.feed) this.release();
-      this.hidden = this.kind === "zive";
       this.content.textContent = this.entity
         ? "Poloha vozu není dostupná."
         : "V nastavení vyberte vozidlo.";
       return;
     }
     if (this.kind === "zive") {
-      const drive = related(this.hass, this.entity).driving;
-      this.hidden = drive?.state !== "on";
-      if (this.hidden) {
-        if (this.feed) this.release();
-        return;
-      }
-      if (!this.feed) {
-        this.feed = new LiveTrack(this, drive);
-        this.feed.open();
-      }
-      this.feed.update(force);
+      updateLive(this, force);
       return;
     }
     if (this.kind === "prehled") {
@@ -230,7 +198,7 @@ class AutoCard extends HTMLElement {
     if (force) this.render();
   }
   render() {
-    if (!this.hass || !this.config || this.hidden || !this.isConnected) return;
+    if (!this.hass || !this.config || !this.isConnected) return;
     if (!this.hass.states[this.entity] || (this.kind !== "prehled" && !this.feed)) return;
     this.width = this.clientWidth || 380;
     this.pad = Math.max(14, Math.min(26, this.width * 0.0355));
@@ -388,6 +356,6 @@ for (const [kind, [name, description]] of Object.entries(kinds)) {
     type,
     name: "Chytré auto – " + name,
     description,
-    preview: kind !== "zive",
+    preview: true,
   });
 }
