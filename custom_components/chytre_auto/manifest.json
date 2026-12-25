@@ -1,6 +1,10 @@
 {
   "domain": "chytre_auto",
   "name": "Chytré auto – T-Mobile CZ",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
   "categories": [
     "vehicles_transport.cars_evs"
   ],
