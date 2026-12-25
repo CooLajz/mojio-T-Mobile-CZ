@@ -24,7 +24,8 @@ Home Assistant otevírá jedno odchozí spojení WebSocket pro celý účet. Pov
 | Entita | Význam |
 | --- | --- |
 | Spojení s Mojio přes WebSocket | Signalizuje otevřený kanál pro živé aktualizace. |
-| Poslední zpráva z WebSocketu | Čas přijetí aktualizace daného vozu od spuštění integrace. Do první zprávy je stav neznámý. |
+| Poslední zpráva z WebSocketu | Čas poslední zpracované aktualizace daného vozu. Po restartu se zachová. Do první zprávy je stav neznámý. |
+| Načítání dat z Mojio přes REST | Ukazuje, zda se podařila poslední pravidelná kontrola vozidel. Po obnovení z disku je vypnuté až do úspěšné kontroly. |
 | Poslední spojení | Čas, který Mojio uvádí jako poslední kontakt s vozidlem. |
 | Čas zaměření polohy | Čas měření GPS zobrazované na mapě. U zaparkovaného vozu může být poloha starší. |
 | Probíhá jízda | Vychází ze stavu vozidla, parkování, aktivní jízdy a zapalování. |
@@ -32,7 +33,15 @@ Home Assistant otevírá jedno odchozí spojení WebSocket pro celý účet. Pov
 
 Při první jízdě porovnejte **Poslední zprávu z WebSocketu** a **Čas zaměření polohy** v historii. Čas první entity se mění jen při příjmu zprávy přes WebSocket. Frekvence zpráv závisí na zařízení a službě Mojio.
 
-Při otevřeném WebSocketu kontroluje integrace zaparkovaná auta přes REST přibližně po dvou minutách. Během jízdy nebo při výpadku WebSocketu používá interval 30 sekund. Opakované pokusy o spojení začínají po 5 sekundách a prodlužují se až na 5 minut. Při vyhodnocení dat starších než 5 minut přejde dříve aktivní jízda nebo pohyb do neznámého stavu. Poslední známou rychlost a polohu lze posoudit podle času měření.
+Živé zprávy integrace zpracovává ihned po přijetí. Přibližně každých 30 sekund ověřuje stav všech vozidel i přes REST, včetně zaparkovaných vozů. Údaje adaptéru a události kontroluje přibližně po dvou minutách. Při výpadku WebSocketu opakuje pokusy o spojení po 5 sekundách a interval postupně prodlužuje až na 5 minut. Zpoždění na straně adaptéru nebo Mojio může být delší než interval kontroly.
+
+Pokud se začátek jízdy objeví se zpožděním, otevřete entitu **Zapalování**. Po první zjištěné změně mezi zapnutým a vypnutým stavem najdete v atributech zdroj změny `last_change_source` (`websocket` nebo `rest`), čas měření podle Mojio `last_change_measured_at` a čas zjištění změny integrací `last_change_detected_at`. Čas měření může chybět. Při zapnutém zapalování a nulové rychlosti může být **Probíhá jízda** zapnuté a **V pohybu** vypnuté.
+
+## Obnova po restartu
+
+Po prvním úspěšném načtení integrace uchovává poslední hodnoty každého vozidla v soukromém úložišti Home Assistantu. Při restartu nebo novém načtení je zobrazí před připojením k Mojio. Při výpadku nebo neúplné odpovědi zachová poslední známá měření. Stáří polohy a rychlosti ověřte podle původních časů měření. Při vyhodnocení údajů starších než pět minut se dříve aktivní jízda nebo pohyb změní na neznámý stav.
+
+Uložené hodnoty obsahují poslední polohu. Integrace do tohoto úložiště nekopíruje přihlašovací údaje, VIN, registrační značku ani trasu jízdy. Změny zapisuje dávkově během minuty a při řádném ukončení. Po odebrání integrace se uložené hodnoty příslušného účtu smažou. Historii spravuje Recorder samostatně. Při úplném znovunačtení integrace může Home Assistant na okamžik označit entity jako nedostupné.
 
 ## Dostupné informace
 

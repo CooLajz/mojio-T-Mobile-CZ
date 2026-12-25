@@ -73,7 +73,7 @@ class CarEntity(CoordinatorEntity[ChytreAutoCoordinator]):
         # Změny jiného vozu nemají vynucovat zápis stejné polohy do historie.
         car = self.coordinator.data.get(self.car_id)
         if (
-            self.key != "websocket"
+            self.key not in ("websocket", "rest")
             and car is self._last_car
             and self.available == self._was_available
         ):

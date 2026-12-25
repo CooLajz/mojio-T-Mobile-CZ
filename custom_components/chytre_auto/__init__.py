@@ -9,6 +9,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import MojioClient, restrict_socket_redirects
 from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
+from .state import state_store
 
 PLATFORMS = (Platform.DEVICE_TRACKER, Platform.BINARY_SENSOR, Platform.SENSOR)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -43,7 +44,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool:
     client = create_client(hass, entry.data)
     coordinator = ChytreAutoCoordinator(hass, entry, client)
-    await coordinator.async_config_entry_first_refresh()
+    await coordinator.async_prepare()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_create_background_task(hass, coordinator.run_socket(), "Mojio WebSocket")
@@ -51,4 +52,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    await entry.runtime_data.async_close()
+    return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> None:
+    await state_store(hass, entry).async_remove()

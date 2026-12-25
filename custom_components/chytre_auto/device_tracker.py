@@ -46,7 +46,12 @@ class CarTracker(CarEntity, TrackerEntity):
             "speed_kmh": self.values.get("speed"),
         }
 
+    def _check_account(self) -> None:
+        if not self.coordinator.ready.is_set() or not self.available:
+            raise HomeAssistantError("Vyčkejte na ověření účtu a načtení vozidel z Mojio.")
+
     async def async_get_trips(self, limit, include_route):
+        self._check_account()
         try:
             trips = await self.coordinator.client.trips(self.car_id, limit)
         except MojioError as err:
@@ -58,6 +63,7 @@ class CarTracker(CarEntity, TrackerEntity):
         }
 
     async def async_get_activities(self, limit):
+        self._check_account()
         try:
             activities = await self.coordinator.client.activities()
         except MojioError as err:

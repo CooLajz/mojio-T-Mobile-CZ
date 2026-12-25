@@ -73,6 +73,9 @@
       "adapter_connected": {
         "name": "Adapter connection"
       },
+      "rest": {
+        "name": "Mojio REST connection"
+      },
       "websocket": {
         "name": "Mojio WebSocket connection"
       },

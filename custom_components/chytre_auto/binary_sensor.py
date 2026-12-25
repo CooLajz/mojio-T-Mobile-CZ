@@ -39,6 +39,9 @@ BINARY_SENSORS = (
         key="crash_alerts", icon="mdi:bell-alert", entity_category=DIAGNOSTIC
     ),
     BinarySensorEntityDescription(
+        key="rest", device_class=Class.CONNECTIVITY, entity_category=DIAGNOSTIC
+    ),
+    BinarySensorEntityDescription(
         key="websocket", device_class=Class.CONNECTIVITY, entity_category=DIAGNOSTIC
     ),
 )
@@ -50,7 +53,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class CarBinarySensor(CarEntity, BinarySensorEntity):
     @property
+    def extra_state_attributes(self):
+        if self.key != "ignition" or not self.values.get("ignition_source"):
+            return None
+        measured = self.values.get("ignition_measured")
+        return {
+            "last_change_source": self.values["ignition_source"],
+            "last_change_detected_at": self.values["ignition_detected"].isoformat(),
+            "last_change_measured_at": measured.isoformat() if measured else None,
+        }
+
+    @property
     def is_on(self) -> bool | None:
+        if self.key == "rest":
+            return self.coordinator.rest_available
         if self.key == "websocket":
             return self.coordinator.connected
         return self.values.get(self.key)

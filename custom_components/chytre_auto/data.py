@@ -1,6 +1,7 @@
 """Převody měření Mojio pro senzory a knihu jízd."""
 
 import re
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -215,6 +216,62 @@ class Car:
 
     def __post_init__(self) -> None:
         self.values = self.readings(datetime.now(UTC))
+
+    def expire_motion(self) -> "Car":
+        """Při výpadku služby nesmí starý kladný stav udržovat auto v pohybu."""
+        now = datetime.now(UTC)
+        expired = {}
+        for key, clock in (("driving", "last_contact"), ("moving", "speed_time")):
+            when = self.values.get(clock)
+            if self.values.get(key) is True and (when is None or now - when > STALE_AFTER):
+                expired[key] = None
+        if not expired:
+            return self
+        car = copy(self)
+        car.values = {**self.values, **expired}
+        return car
+
+    def keep_readings(self, previous: "Car", *, source: str) -> None:
+        """Doplní chybějící údaje, ale nesmíchá různé jízdy ani časy měření."""
+        old, new = previous.expire_motion().values, self.values
+
+        # Po restartu máme časy měření, ale ještě ne původní objekty Mojio.
+        def older_measurement(key: str) -> bool:
+            return new[key] is not None and old[key] is not None and new[key] < old[key]
+
+        if new["latitude"] is None or older_measurement("position_time"):
+            for key in ("latitude", "longitude", "position_time", "accuracy", "altitude"):
+                new[key] = old[key]
+        if new["speed"] is None or older_measurement("speed_time"):
+            new["speed"] = old["speed"]
+            new["speed_time"] = old["speed_time"]
+            if new["parked"] is not True:
+                new["moving"] = old["moving"]
+        if new["driving"] is None and (
+            self.vehicle is previous.vehicle
+            or all(new[key] is None for key in ("parked", "status", "ignition", "last_contact"))
+        ):
+            new["driving"] = old["driving"]
+        for key, value in old.items():
+            if value is None or new.get(key) is not None:
+                continue
+            if key in ("driving", "moving", "position_time", "speed_time"):
+                continue
+            if key in ("parked", "parked_since") and (
+                new["parked"] is False or new["driving"] or new["moving"]
+            ):
+                continue
+            if key.startswith("trip_") and self.trip.get("Id") != previous.trip.get("Id"):
+                continue
+            new[key] = value
+
+        # Další hlášení často znovu posune čas zapalování i bez změny jeho stavu.
+        if old["ignition"] is not None and new["ignition"] != old["ignition"]:
+            new["ignition_source"] = source
+            new["ignition_detected"] = datetime.now(UTC)
+            new["ignition_measured"] = timestamp(
+                obj(self.vehicle.get("IgnitionState")).get("Timestamp")
+            )
 
     def readings(self, now: datetime) -> JSON:
         v = self.vehicle

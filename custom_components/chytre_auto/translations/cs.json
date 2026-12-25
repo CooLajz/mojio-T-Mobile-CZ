@@ -73,6 +73,9 @@
       "adapter_connected": {
         "name": "Připojení adaptéru"
       },
+      "rest": {
+        "name": "Načítání dat z Mojio přes REST"
+      },
       "websocket": {
         "name": "Spojení s Mojio přes WebSocket"
       },

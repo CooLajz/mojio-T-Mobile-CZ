@@ -1,12 +1,13 @@
 """Regresní testy nad smyšlenými údaji, bez připojení k Mojio."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 
 from custom_components.chytre_auto.api import InvalidAuth, MojioClient
 from custom_components.chytre_auto.coordinator import (
@@ -22,6 +23,7 @@ from custom_components.chytre_auto.data import (
     trip_details,
     trip_values,
 )
+from custom_components.chytre_auto.state import restore, snapshot
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 EARLIER = (NOW - timedelta(minutes=7)).isoformat()
@@ -76,6 +78,95 @@ class VehicleTest(TestCase):
         self.assertEqual(previous["Battery"]["Value"], 12)
         stale = {"Id": "car", "LastModified": EARLIER}
         self.assertIs(merge_vehicle(fresh, stale, partial=False), fresh)
+
+    def test_private_snapshot_and_expired_motion(self):
+        now = datetime.now(UTC)
+        when = now.isoformat()
+        car = Car(
+            {
+                "Id": "a",
+                "VIN": "private-vin",
+                "LicensePlate": "private-plate",
+                "Location": {"Lat": 49, "Lng": 15, "Address": "private-address", "Timestamp": when},
+                "Speed": {"Value": 40, "Unit": "KilometersPerHour", "Timestamp": when},
+                "VehicleStatus": {"Value": "Driving"},
+                "LastContactTime": when,
+            },
+            {},
+            {"Id": "trip", "Polyline": "private-route"},
+            {},
+        )
+        other = Car({"Id": "b", "ParkedState": {"Value": True}}, {}, {}, {})
+        data = json.dumps(snapshot("account", {"a": car, "b": other}, {"a": now}))
+        self.assertNotIn("private-", data)
+        with self.assertRaises(ConfigEntryError):
+            restore(json.loads(data), "different")
+        stored = json.loads(data)
+        values = stored["cars"]["a"]["values"]
+        self.assertTrue(values["moving"])
+        recent, _ = restore(stored, "account")
+        previous = recent["a"]
+        delayed = Car(previous.vehicle, {}, {}, {})
+        delayed.keep_readings(previous, source="rest")
+        self.assertIs(delayed.values["driving"], True)
+        self.assertIs(delayed.values["moving"], True)
+        older = Car(
+            {
+                "Location": {
+                    "Lat": 48,
+                    "Lng": 16,
+                    "Timestamp": (now - timedelta(minutes=5)).isoformat(),
+                }
+            },
+            {},
+            {},
+            {},
+        )
+        older.keep_readings(previous, source="rest")
+        self.assertEqual(older.values["latitude"], 49)
+        values["last_contact"] = values["speed_time"] = (now - timedelta(minutes=6)).isoformat()
+        restored, pushes = restore(stored, "account")
+        self.assertEqual(pushes, {"a": now})
+        self.assertEqual(restored["a"].values["speed"], 40)
+        self.assertEqual(restored["a"].values["position_time"], now)
+        self.assertIsNone(restored["a"].values["driving"])
+        self.assertIsNone(restored["a"].values["moving"])
+        self.assertIs(restored["b"].values["moving"], False)
+        self.assertIsNone(restored["b"].values["speed"])
+
+    def test_partial_readings_and_new_trip(self):
+        last = Car(
+            {
+                "Location": {"Lat": 49, "Lng": 16, "Timestamp": EARLIER},
+                "Speed": {"Value": 5, "Unit": "KilometersPerHour", "Timestamp": EARLIER},
+                "DiagnosticCodes": [{"Code": "P0001"}],
+                "IgnitionState": {"Value": True},
+            },
+            {},
+            {"Id": "a", "Duration": "00:02:00"},
+            {},
+        )
+        current = Car(
+            {
+                "Location": {"Lat": 0, "Lng": 0, "Timestamp": NOW.isoformat()},
+                "Speed": {"Value": 0, "Unit": "KilometersPerHour"},
+                "DiagnosticCodes": [],
+                "IgnitionState": {"Value": False, "Timestamp": NOW.isoformat()},
+            },
+            {},
+            {"Id": "b"},
+            {},
+        )
+        current.keep_readings(last, source="rest")
+        self.assertIsNone(current.values["trip_duration"])
+        self.assertEqual(current.values["speed"], 0)
+        self.assertIsNone(current.values["speed_time"])
+        self.assertEqual(current.values["diagnostic_codes"], 0)
+        self.assertEqual(current.values["latitude"], 49)
+        self.assertEqual(current.values["position_time"], last.values["position_time"])
+        self.assertIs(current.values["ignition"], False)
+        self.assertEqual(current.values["ignition_source"], "rest")
+        self.assertEqual(current.values["ignition_measured"], NOW)
 
     def test_trip_metrics_and_explicit_route(self):
         trip = {
@@ -139,6 +230,7 @@ class AuthenticationTest(IsolatedAsyncioTestCase):
     async def test_account_mismatch_requires_reauthentication(self):
         coordinator = MagicMock()
         coordinator.client.account_id = AsyncMock(return_value="other")
+        coordinator.ready = asyncio.Event()
         coordinator.config_entry.unique_id = "original"
         with self.assertRaises(ConfigEntryAuthFailed):
-            await ChytreAutoCoordinator._async_setup(coordinator)
+            await ChytreAutoCoordinator._async_update_data(coordinator)
