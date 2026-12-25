@@ -238,6 +238,9 @@
       "trip_consumption": {
         "name": "Last trip fuel consumption"
       },
+      "trip_fuel_used": {
+        "name": "Last trip fuel used"
+      },
       "trip_acceleration": {
         "name": "Last trip maximum acceleration"
       },

@@ -1,16 +1,26 @@
 import { history, related } from "./feed.js";
-import { decodeRoute, gpsPoint, recordedRoute, measurements, MAX_GAP } from "./measurements.js";
-import { legend, speed, vehicleName, zoneButton } from "./views.js";
+import {
+  decodeRoute,
+  gpsPoint,
+  liveFuel,
+  recordedRoute,
+  measurements,
+  MAX_GAP,
+} from "./measurements.js";
+import { legend, speed, vehicleName, zoneButton, fuelSummary } from "./views.js";
 
 export function updateLive(card, force = false) {
   const { hass, entity, feed } = card;
-  const { driving, parked } = related(hass, entity);
+  const { driving, parked, virtual_consumption } = related(hass, entity);
   if (driving?.state === "on") {
     if (!(feed instanceof LiveTrack)) {
       card.feed = new LiveTrack(card, driving);
       card.feed.open();
     }
-    card.feed.update(force);
+    const average = Number(virtual_consumption?.state);
+    const changed = !Object.is(average, card.feed.vehicleAverage);
+    card.feed.vehicleAverage = average;
+    card.feed.update(force || changed);
     return;
   }
 
@@ -19,7 +29,11 @@ export function updateLive(card, force = false) {
   if (feed instanceof LiveTrack) feed.detach();
   const tracker = hass.states[entity];
   const isParked = parked?.state === "on";
-  const status = isParked ? "Zaparkováno" : driving?.state === "off" ? "Stojí" : "Poslední známá poloha";
+  const status = isParked
+    ? "Zaparkováno"
+    : driving?.state === "off"
+      ? "Stojí"
+      : "Poslední známá poloha";
   const name = vehicleName(hass, entity, card.config);
   if (!force && feed?.tracker === tracker && feed.status === status && feed.name === name) return;
   const point = gpsPoint(tracker.attributes);
@@ -42,6 +56,9 @@ export class LiveTrack {
     this.card = card;
     this.start = Date.parse(driving.last_changed);
     this.rows = [];
+    // Na otevřené kartě bývá poslední stav před rozjezdem k dispozici
+    // ještě předtím, než ho Recorder stihne zapsat.
+    if (card.feed?.positionOnly) this.rows.push(card.feed.tracker);
     this.route = [];
     this.lines = [];
     this.samples = [];
@@ -53,44 +70,60 @@ export class LiveTrack {
   async open() {
     const { card } = this,
       { hass, entity } = card;
+    const refresh = !this.partial;
     try {
       const result = await hass.callWS({
         type: "call_service",
         domain: "chytre_auto",
         service: "get_trips",
-        service_data: { limit: 3, include_polyline: true },
+        service_data: { limit: 3, include_polyline: !refresh },
         target: { entity_id: entity },
         return_response: true,
       });
+      if (card.feed !== this) return;
       const trips = result.response?.[entity]?.trips ?? [];
       // Seznam je od nejnovější jízdy. Starší neuzavřený záznam po
       // dokončené jízdě nesmí připojit předchozí cestu k aktuální.
       const first = trips[0];
       const trip =
-        trips.find((t) => t.active) ?? (first?.completed === false && !first.trip_end ? first : null);
+        trips.find((t) => t.active) ??
+        (first?.completed === false && !first.trip_end ? first : null);
       const start = Date.parse(trip?.trip_start);
-      if (Number.isFinite(start) && start <= Date.now()) {
+      if (Number.isFinite(start) && start <= Date.now() && (!refresh || this.start === start)) {
         this.start = start;
-        this.base = decodeRoute(trip.polyline);
+        this.trip = trip;
+        if (!refresh) this.base = decodeRoute(trip.polyline);
         this.partial = false;
       }
+      const previous = trips.find((t) => t.completed && Date.parse(t.trip_end) <= this.start);
+      if (previous) this.previousEnd = Date.parse(previous.trip_end);
     } catch {
       /* Při nedostupném Mojio použijeme čas zapnutí stavu jízdy v HA. */
     }
     if (card.feed !== this) return;
-    await this.restore();
-    // Založení jízdy v Mojio může mít proti prvnímu hlášení zpoždění.
-    if (card.feed === this && this.partial) {
-      this.retry = setTimeout(() => this.open(), this.retried ? 120000 : 30000);
-      this.retried = true;
-    }
+    if (refresh) this.update(true);
+    else await this.restore();
+    if (card.feed === this) this.schedule();
+  }
+  schedule() {
+    // Pokud se čítač průběžně mění, není potřeba znovu načítat údaje jízdy přes REST.
+    const wait = this.partial ? (this.retried ? 120000 : 30000) : 60000;
+    this.retried = true;
+    this.retry = setTimeout(() => {
+      if (this.card.feed !== this) return;
+      if (!this.partial && this.fuel?.source === "counter" && Date.now() - this.fuel.time < 60000) {
+        this.schedule();
+      } else {
+        this.open();
+      }
+    }, wait);
   }
   async restore() {
     const { card } = this,
       { hass, entity } = card;
     this.busy = true;
     try {
-      const saved = await history(hass, entity, { start: this.start, end: Date.now() });
+      const saved = await history(hass, entity, { start: this.start, end: Date.now() }, true);
       if (card.feed !== this) return;
       this.saved = saved;
       this.historyError = false;
@@ -115,7 +148,9 @@ export class LiveTrack {
       this.rows.push(state);
     } else if (!force) return;
     const rows = [...(this.saved ?? []), ...this.rows];
-    const { positions, samples } = measurements(rows, { start: this.start, end: Date.now() });
+    const end = Date.now();
+    this.fuel = liveFuel(rows, this.start, end, this.trip, this.previousEnd, this.vehicleAverage);
+    const { positions, samples } = measurements(rows, { start: this.start, end });
     const track = recordedRoute(positions, samples);
     this.segments = this.base.length > 1 ? [this.base, ...track.segments] : track.segments;
     this.route = this.segments.flat();
@@ -153,6 +188,7 @@ export function liveView(card) {
     (feed.route.length
       ? '<div class="map-slot"></div>' + legend(feed.lines.length)
       : '<div class="empty">Čeká se na polohu z této jízdy…</div>') +
+    fuelSummary(feed.fuel) +
     ((feed.partial || feed.historyError) && !feed.busy
       ? '<div class="note">Začátek trasy nemusí být v historii HA úplný.</div>'
       : "")

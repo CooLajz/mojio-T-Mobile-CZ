@@ -183,11 +183,33 @@ class VehicleTest(TestCase):
         self.assertNotIn("start", values)
         self.assertEqual(values["trip_average_speed"], 24)
         self.assertEqual(values["trip_consumption"], 8)
+        self.assertEqual(values["trip_fuel_used"], 0.96)
         self.assertEqual(values["trip_idle_duration"], 1.5)
         self.assertEqual(values["trip_harsh_brakes"], 0)
         self.assertEqual(values["trip_harsh_turns"], 1)
         self.assertEqual(trip_details(trip, True)["polyline"], "test")
         self.assertIsNone(trip_values({})["trip_harsh_brakes"])
+
+    def test_trip_fuel_used(self):
+        def fuel(km, efficiency, unit="KilometerPerLiter"):
+            return trip_values(
+                {
+                    "Distance": {"Unit": "Kilometers", "Value": km},
+                    "FuelEfficiency": {"Unit": unit, "Value": efficiency},
+                }
+            )["trip_fuel_used"]
+
+        self.assertEqual(fuel(100, 13), 7.69231)
+        self.assertEqual(fuel(12.345678, 1.2345678), 10)
+        self.assertEqual(fuel(21.5, 5.8, "LitersPer100Kilometers"), 1.247)
+        self.assertEqual(fuel(0.001, 0.6), 0.00167)
+        self.assertEqual(fuel(2, 0, "LitersPer100Kilometers"), 0)
+        self.assertIsNone(fuel(15, 0))
+        self.assertIsNone(fuel(15, None))
+        self.assertIsNone(fuel(15, -3))
+        self.assertIsNone(fuel(None, 12))
+        self.assertIsNone(fuel(0, 12))
+        self.assertIsNone(fuel(15, 5, "Unknown"))
 
     def test_activities_only_for_target_car(self):
         result = activities_by_car(

@@ -1,4 +1,5 @@
-import { legend, speed } from "./views.js";
+import { legend, sampleSpeed } from "./views.js";
+import { sampleAt, speedStops, speedColor } from "./measurements.js";
 
 const distance = ([x, y], [a, b]) => Math.hypot(x - a, y - b);
 const midpoint = ([x, y], [a, b]) => [(x + a) / 2, (y + b) / 2];
@@ -10,12 +11,50 @@ function project([lat, lon]) {
   return [(lon + 180) / 360, (1 - Math.asinh(Math.tan(phi)) / Math.PI) / 2];
 }
 
+// Nejbližší místo na barevné části trasy. Funguje i při velkém přiblížení,
+// kdy jsou oba krajní vzorky mimo obrazovku.
+export function pickTrack(points, edges, samples, x, y, radius) {
+  let best = radius * radius,
+    selected = null;
+  for (const [px, py, s] of points) {
+    const d = (px - x) ** 2 + (py - y) ** 2;
+    if (d < best) {
+      best = d;
+      selected = s;
+    }
+  }
+  for (const [a, b, t0, t1] of edges) {
+    const dx = b[0] - a[0],
+      dy = b[1] - a[1];
+    const f = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy), 0, 1);
+    const d = (a[0] + f * dx - x) ** 2 + (a[1] + f * dy - y) ** 2;
+    if (d < best) {
+      best = d;
+      selected = sampleAt(samples, t0 + f * (t1 - t0));
+    }
+  }
+  return selected;
+}
+
+function ramp(ctx, a, b, v0, v1, mean) {
+  if (distance(a, b) < 1) return mean;
+  if (Math.abs(v1 - v0) < 1) return speedColor(v0);
+  const gradient = ctx.createLinearGradient(...a, ...b);
+  gradient.addColorStop(0, speedColor(v0));
+  for (const [v, c] of speedStops) {
+    const f = (v - v0) / (v1 - v0);
+    if (f > 0 && f < 1) gradient.addColorStop(f, c);
+  }
+  gradient.addColorStop(1, speedColor(v1));
+  return gradient;
+}
+
 export class TripMap {
   constructor(node, card, expanded = false) {
     this.node = node;
     this.card = card;
     this.images = new Map();
-    node.innerHTML = `<div class="tiles"></div><svg class="route"></svg>
+    node.innerHTML = `<div class="tiles"></div><canvas class="track"></canvas><svg class="route"></svg>
       <div class="zoom">
         <button data-zoom="1" aria-label="Přiblížit">+</button>
         <button data-zoom="-1" aria-label="Oddálit">−</button>
@@ -27,7 +66,13 @@ export class TripMap {
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" class="credit">© OpenStreetMap</a>`;
     this.expanded = expanded;
     this.pointers = new Map();
+    this.canvas = node.querySelector(".track");
     if (card.kind === "jizdy") {
+      this.tip = document.createElement("div");
+      this.tip.className = "map-tip";
+      this.tip.hidden = true;
+      this.tip.innerHTML = "<b></b><span></span>";
+      node.append(this.tip);
       const button = document.createElement("button");
       button.className = "map-toggle";
       button.setAttribute("aria-label", expanded ? "Zavřít mapu" : "Otevřít mapu přes celé okno");
@@ -141,15 +186,20 @@ export class TripMap {
     this.large = new TripMap(map, this.card, true);
     dialog.onclose = () => this.closeDialog();
     dialog.onkeydown = (event) => {
-      const shift = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[
-        event.key
-      ];
+      const shift = {
+        ArrowLeft: [80, 0],
+        ArrowRight: [-80, 0],
+        ArrowUp: [0, 80],
+        ArrowDown: [0, -80],
+      }[event.key];
       if (shift) {
         event.preventDefault();
         this.large.move([0, 0], shift, 0);
       } else if (["+", "-", "0"].includes(event.key) && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
-        map.querySelector(`[data-zoom="${event.key === "+" ? 1 : event.key === "-" ? -1 : 0}"]`).click();
+        map
+          .querySelector(`[data-zoom="${event.key === "+" ? 1 : event.key === "-" ? -1 : 0}"]`)
+          .click();
       }
     };
     dialog.showModal();
@@ -174,7 +224,10 @@ export class TripMap {
       .setAttribute("aria-label", stationary ? "Vycentrovat na vozidlo" : "Zobrazit celou trasu");
     this.trip = feed.current;
     this.route = feed.route;
-    if (this.expanded) this.key.innerHTML = legend(feed.lines.length);
+    if (this.expanded) {
+      this.key.innerHTML = legend(feed.lines.length);
+      this.caption.textContent = this.card.fmt.period(this.trip);
+    }
     this.large?.update(feed);
     if (changed) this.fit();
     else this.draw();
@@ -215,6 +268,7 @@ export class TripMap {
     this.left = this.center[0] * this.scale - this.node.clientWidth / 2;
     this.top = this.center[1] * this.scale - this.node.clientHeight / 2;
     this.updateTiles();
+    this.canvas.hidden = !!this.card.feed.positionOnly;
     if (this.card.feed.positionOnly) {
       const [x, y] = this.screen(this.route[0]);
       this.svg.innerHTML = `<g class="vehicle" transform="translate(${x} ${y})">
@@ -227,68 +281,146 @@ export class TripMap {
       </g>`;
       return;
     }
-    const poly = (pts, c, w) => `<polyline fill="none" stroke="${c}" stroke-width="${w}"
-      stroke-linecap="round" stroke-linejoin="round" points="${pts
-        .map((p) =>
-          this.screen(p)
-            .map((n) => n.toFixed(2))
-            .join(","),
-        )
-        .join(" ")}"/>`;
+    this.drawRoute();
     const marker = (p, c, label) => `<g transform="translate(${this.screen(p).join(" ")})">
       <circle r="11" stroke="white" stroke-width="2" fill="${c}"/>
       <text y="4.3" text-anchor="middle" fill="#13202a" font-size="12" font-weight="750">${label}</text></g>`;
     const start = this.route[0],
       end = this.route.at(-1);
-    const segments = this.card.feed.segments ?? [this.route];
     this.svg.innerHTML =
-      segments.map((segment) => poly(segment, "#10252e", 7) + poly(segment, "#a4b4c8", 4)).join("") +
-      this.card.feed.lines.map((l) => poly(l.points, l.color, 4.7)).join("") +
       marker(start, "#42e4da", "A") +
       (this.card.kind === "zive"
         ? '<g transform="translate(' +
           this.screen(end).join(" ") +
           ')"><circle r="17" fill="#26b8ff" opacity=".3"/><circle r="8" fill="#1599fa" stroke="#fff" stroke-width="3"/></g>'
         : marker(end, "#ff887d", "B")) +
-      '<circle class="active-location" r="7" stroke="white" stroke-width="3" fill="#14202c"/>';
+      (this.tip
+        ? '<g class="active-location"><circle r="14" opacity=".35"/><circle r="8" stroke="#14202c" stroke-width="5"/><circle r="7" stroke="white" stroke-width="2.5"/></g>'
+        : "");
     this.highlight(this.card.feed.hover);
   }
-  inspect(event) {
-    const rect = this.node.getBoundingClientRect();
-    let closest = null,
-      min = 24;
-    if (this.card.kind === "zive") return;
-    for (const s of this.card.feed.samples) {
-      if (!s.mapPoint) continue;
-      const [x, y] = this.screen(s.mapPoint);
-      const delta = Math.hypot(x - event.clientX + rect.left, y - event.clientY + rect.top);
-      if (delta < min) {
-        closest = s;
-        min = delta;
+  drawRoute() {
+    const width = this.node.clientWidth,
+      height = this.node.clientHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2, 4096 / Math.max(width, height));
+    const canvas = this.canvas;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.lineJoin = ctx.lineCap = "round";
+    const { feed } = this.card;
+    this.edges = [];
+    this.points = [];
+    // Základní trasa včetně šedých úseků, pro které rychlost není známá.
+    for (const segment of feed.segments ?? [this.route]) {
+      ctx.beginPath();
+      for (const p of segment) ctx.lineTo(...this.screen(p));
+      ctx.strokeStyle = "#10252e";
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.strokeStyle = "#a4b4c8";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+    const interactive = this.card.kind === "jizdy";
+    if (interactive)
+      for (const s of feed.samples) {
+        if (s.mapPoint && !s.interpolated) this.points.push([...this.screen(s.mapPoint), s]);
+      }
+    ctx.lineWidth = 4.7;
+    for (const { points, fractions, from, to, color } of feed.lines) {
+      let b = this.screen(points[0]);
+      for (let i = 1; i < points.length; i++) {
+        const a = b;
+        b = this.screen(points[i]);
+        if (
+          (a[0] === b[0] && a[1] === b[1]) ||
+          Math.max(a[0], b[0]) < 0 ||
+          Math.min(a[0], b[0]) > width ||
+          Math.max(a[1], b[1]) < 0 ||
+          Math.min(a[1], b[1]) > height
+        )
+          continue;
+        const f = fractions[i - 1],
+          g = fractions[i];
+        const speedAt = (t) => from.v + t * (to.v - from.v);
+        ctx.strokeStyle = ramp(ctx, a, b, speedAt(f), speedAt(g), color);
+        ctx.beginPath();
+        ctx.moveTo(...a);
+        ctx.lineTo(...b);
+        ctx.stroke();
+        if (interactive) {
+          const timeAt = (t) => from.time + t * (to.time - from.time);
+          this.edges.push([a, b, timeAt(f), timeAt(g)]);
+        }
       }
     }
-    this.card.feed.highlight(closest);
   }
-  highlight(sample) {
-    this.large?.highlight(sample);
-    if (this.caption && this.trip) {
-      this.caption.textContent = sample?.mapPoint
-        ? this.card.fmt.seconds(sample.time) + " · " + speed(sample.v)
-        : this.card.fmt.period(this.trip);
+  inspect(event) {
+    if (this.card.kind !== "jizdy" || !this.points) return;
+    const { left, top } = this.node.getBoundingClientRect();
+    const feed = this.card.feed;
+    const sample = event.target.closest("button,a")
+      ? null
+      : pickTrack(
+          this.points,
+          this.edges,
+          feed.samples,
+          event.clientX - left,
+          event.clientY - top,
+          event.pointerType === "mouse" ? 15 : 24,
+        );
+    feed.highlight(sample);
+  }
+  highlight(sample, follow = false) {
+    this.large?.highlight(sample, follow);
+    const dot = this.svg.querySelector(".active-location");
+    if (!dot || !this.tip) return;
+    const point = sample?.mapPoint;
+    const [x, y] = point ? this.screen(point) : [-1, -1];
+    const w = this.node.clientWidth,
+      h = this.node.clientHeight;
+    const visible = x >= 0 && y >= 0 && x <= w && y <= h;
+    if (follow && point && w && h && !visible) {
+      this.center = project(point);
+      this.draw();
+      return;
     }
-    const el = this.svg.querySelector(".active-location");
-    if (!el) return;
-    el.style.display = sample?.mapPoint ? "" : "none";
-    if (sample?.mapPoint)
-      el.setAttribute("transform", "translate(" + this.screen(sample.mapPoint).join(" ") + ")");
+    this.tip.hidden = !visible;
+    dot.style.display = visible ? "" : "none";
+    if (!visible) return;
+    const color = speedColor(sample.v);
+    dot.setAttribute("transform", `translate(${x} ${y})`);
+    dot.setAttribute("fill", color);
+    this.tip.style.setProperty("--speed", color);
+    this.tip.querySelector("b").textContent = sampleSpeed(sample);
+    this.tip.querySelector("span").textContent = this.card.fmt.seconds(sample.time);
+    this.tip.title = sample.interpolated
+      ? "Dopočítaná rychlost a poloha"
+      : "Naměřená rychlost a poloha";
+    const tw = this.tip.offsetWidth,
+      th = this.tip.offsetHeight;
+    const below = y < th + (this.expanded ? 75 : 20);
+    const top = clamp(below ? y + 14 : y - th - 14, 4, h - th - 4);
+    const left = clamp(x - tw / 2, 6, w - tw - 62);
+    this.tip.style.transform = `translate(${left}px,${top}px)`;
   }
   updateTiles() {
     const visible = new Set(),
       level = Math.round(this.z),
       n = 2 ** level;
     const size = this.scale / n;
-    for (let x = Math.floor(this.left / size); x < (this.left + this.node.clientWidth) / size; x++) {
-      for (let y = Math.floor(this.top / size); y < (this.top + this.node.clientHeight) / size; y++) {
+    for (
+      let x = Math.floor(this.left / size);
+      x < (this.left + this.node.clientWidth) / size;
+      x++
+    ) {
+      for (
+        let y = Math.floor(this.top / size);
+        y < (this.top + this.node.clientHeight) / size;
+        y++
+      ) {
         if (x < 0 || y < 0 || x >= n || y >= n) continue;
         const key = level + "/" + x + "/" + y;
         visible.add(key);
@@ -310,7 +442,8 @@ export class TripMap {
       const response = await this.card.hass.fetchWithAuth("/api/map_tiles/raster/" + key + ".png", {
         signal: controller.signal,
       });
-      if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) throw Error();
+      if (!response.ok || !response.headers.get("content-type")?.startsWith("image/"))
+        throw Error();
       const blob = await response.blob();
       if (controller.signal.aborted) return;
       img.src = URL.createObjectURL(blob);

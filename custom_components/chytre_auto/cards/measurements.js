@@ -2,8 +2,95 @@
 export const MAX_GAP = 45_000;
 const SYNC = 5_000;
 const MAX_OFFSET = 50;
-export const colors = ["#2fe5d3", "#70ed7a", "#ffcb54", "#ff766c"];
-export const speedColor = (v) => colors[v < 30 ? 0 : v < 60 ? 1 : v < 90 ? 2 : 3];
+// Jediná stupnice pro mapu, graf i legendu. Mimo rozsah se omezí jen barva.
+export const speedStops = [
+  [1, "#549cff"],
+  [30, "#21d9ef"],
+  [60, "#43e688"],
+  [90, "#dce94a"],
+  [120, "#ffbd37"],
+  [150, "#ff783f"],
+  [180, "#ff385c"],
+];
+export const speedRatio = (v) => (v - 1) / 179;
+export function speedColor(v) {
+  if (v <= 1) return speedStops[0][1];
+  for (let i = 1; i < speedStops.length; i++) {
+    const [max, b] = speedStops[i];
+    if (v > max) continue;
+    const [min, a] = speedStops[i - 1];
+    const f = (v - min) / (max - min);
+    return (
+      "#" +
+      [1, 3, 5]
+        .map((k) => {
+          const start = parseInt(a.slice(k, k + 2), 16),
+            end = parseInt(b.slice(k, k + 2), 16);
+          return Math.round(start + (end - start) * f)
+            .toString(16)
+            .padStart(2, "0");
+        })
+        .join("")
+    );
+  }
+  return speedStops.at(-1)[1];
+}
+
+// Vzdálenost podél lomené čáry, nikoli přímá spojnice přes zatáčky.
+// Stejný podíl používá barvení, pohyb po grafu i výběr na mapě.
+function speedLine(points, from, to) {
+  const scale = Math.cos((points[0][0] * Math.PI) / 180);
+  const lengths = [0];
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = points[i - 1],
+      [c, d] = points[i];
+    lengths.push(lengths.at(-1) + Math.hypot(c - a, (d - b) * scale));
+  }
+  const total = lengths.at(-1);
+  const fractions = lengths.map((n, i) => (total ? n / total : i / (points.length - 1)));
+  return { points, fractions, from, to, color: speedColor((from.v + to.v) / 2) };
+}
+
+// Pouze pro prohlížení záznamu. Souhrny a živá data zůstávají beze změny.
+export function timeline(samples, lines) {
+  const byEnd = new Map(lines.map((line) => [line.to, line]));
+  const result = [];
+  for (const s of samples) {
+    const prev = result.at(-1);
+    const dt = s.time - prev?.time;
+    if (dt > 1000 && dt <= MAX_GAP) {
+      const line = byEnd.get(s);
+      let i = 1;
+      for (let time = (Math.floor(prev.time / 1000) + 1) * 1000; time < s.time; time += 1000) {
+        const f = (time - prev.time) / dt;
+        const item = { time, v: prev.v + (s.v - prev.v) * f, interpolated: true };
+        if (line?.from === prev) {
+          const { points, fractions } = line;
+          while (i < points.length - 1 && fractions[i] < f) i++;
+          const part = (f - fractions[i - 1]) / (fractions[i] - fractions[i - 1]);
+          item.mapPoint = points[i - 1].map((x, k) => x + (points[i][k] - x) * part);
+        }
+        result.push(item);
+      }
+    }
+    result.push(s);
+  }
+  return result;
+}
+
+export function sampleAt(samples, time) {
+  let lo = 0,
+    hi = samples.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].time < time) lo = mid + 1;
+    else hi = mid;
+  }
+  const a = samples[lo - 1],
+    b = samples[lo];
+  const nearest = !b || (a && time - a.time <= b.time - time) ? a : b;
+  return nearest && Math.abs(nearest.time - time) <= 1000 ? nearest : null;
+}
 
 export function tripsFrom(records) {
   return records
@@ -11,6 +98,77 @@ export function tripsFrom(records) {
     .map((t) => ({ ...t, start: Date.parse(t.trip_start), end: Date.parse(t.trip_end) }))
     .filter((t) => Number.isFinite(t.start) && Number.isFinite(t.end) && t.end > t.start)
     .sort((a, b) => b.start - a.start);
+}
+
+// Čítače jsou kumulativní a dorazí i se zpožděním. Odečteme poslední
+// platnou hodnotu před odjezdem, nikdy první vzorek zprostředka jízdy.
+function counter(rows, field, clock, start, end, lower, initial) {
+  const values = new Map();
+  for (const row of rows) {
+    if (row.state === "unavailable") continue;
+    const time = Date.parse(row.attributes?.[clock]);
+    const value = row.attributes?.[field];
+    if (time >= lower && time <= end && Number.isFinite(value) && value >= 0)
+      values.set(time, value);
+  }
+  let base = initial,
+    last,
+    when;
+  for (const [time, value] of [...values].sort((a, b) => a[0] - b[0])) {
+    if (time <= start) {
+      if (initial == null) base = value;
+      continue;
+    }
+    // Po resetu čítače není možné dopočítat celou cestu.
+    if (base == null || value < (last ?? base)) return null;
+    last = value;
+    when = time;
+  }
+  return last > base ? { delta: Math.round((last - base) * 10000) / 10000, time: when } : null;
+}
+
+export function liveFuel(rows, start, end, trip, previousEnd, vehicleAverage) {
+  const lower = Number.isFinite(previousEnd) ? previousEnd : -Infinity;
+  const odo = trip?.start_odometer_km;
+  const distance = counter(
+    rows,
+    "odometer_km",
+    "odometer_time",
+    start,
+    end,
+    lower,
+    Number.isFinite(odo) && odo >= 0 ? odo : null,
+  );
+  const fuel = counter(rows, "fuel_total_l", "fuel_time", start, end, lower, null);
+  const reported = trip?.trip_distance;
+  // Nekombinovat nevyplněný počáteční tachometr (např. nulu) se stavem celého vozu.
+  const possibleKm = 1 + (350 * (end - start)) / 3600000;
+  const measuredKm = distance?.delta <= possibleKm ? distance.delta : 0;
+  const km = Math.max(measuredKm, Number.isFinite(reported) ? reported : 0);
+  // Při zpoždění jednoho z čítačů nepoužívat rozdílné úseky pro výpočet průměru.
+  if (fuel && end - fuel.time <= 120000) {
+    const aligned = measuredKm > 0 && Math.abs(distance.time - fuel.time) <= 30000;
+    return {
+      litres: fuel.delta,
+      average: aligned ? (100 * fuel.delta) / measuredKm : null,
+      source: "counter",
+      time: fuel.time,
+    };
+  }
+  const average = trip?.trip_consumption;
+  if (km > 0 && Number.isFinite(average) && average > 0) {
+    const calculated =
+      km === reported && Number.isFinite(trip.trip_fuel_used) && trip.trip_fuel_used > 0;
+    return {
+      litres: calculated ? trip.trip_fuel_used : (km * average) / 100,
+      average,
+      source: "trip",
+    };
+  }
+  if (km > 0 && Number.isFinite(vehicleAverage) && vehicleAverage > 0) {
+    return { litres: (km * vehicleAverage) / 100, average: vehicleAverage, source: "estimate" };
+  }
+  return null;
 }
 
 export function economy(trips, minKm, count) {
@@ -140,12 +298,9 @@ export function recordedRoute(positions, samples) {
       prev.segment === current.segment &&
       prev.index < current.index
     ) {
-      lines.push({
-        points: current.segment.slice(prev.index, current.index + 1),
-        color: speedColor((prev.v + s.v) / 2),
-      });
+      lines.push(speedLine(current.segment.slice(prev.index, current.index + 1), prev.sample, s));
     }
-    prev = { ...current, time: s.time, v: s.v };
+    prev = { ...current, time: s.time, sample: s };
   }
   return { segments, route: positions.map((p) => p.point), lines };
 }
@@ -188,7 +343,10 @@ export function matchRoute(route, samples) {
             [bx, by] = points[i];
           const dx = bx - ax,
             dy = by - ay;
-          const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+          const t = Math.max(
+            0,
+            Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)),
+          );
           const offset = Math.hypot(px - ax - t * dx, py - ay - t * dy);
           const d = distance[i - 1] + (distance[i] - distance[i - 1]) * t;
           if (offset > MAX_OFFSET) continue;
@@ -222,12 +380,11 @@ export function matchRoute(route, samples) {
       curr.d > prev.d &&
       curr.d - prev.d <= 50 + ((dt / 1000) * (Math.max(prev.v, sample.v) + 45)) / 3.6
     ) {
-      lines.push({
-        points: [prev.point, ...route.slice(prev.i, curr.i), curr.point],
-        color: speedColor((prev.v + sample.v) / 2),
-      });
+      lines.push(
+        speedLine([prev.point, ...route.slice(prev.i, curr.i), curr.point], prev.sample, sample),
+      );
     }
-    prev = { ...curr, time: sample.time, v: sample.v, gpsTime: sample.gpsTime };
+    prev = { ...curr, time: sample.time, v: sample.v, gpsTime: sample.gpsTime, sample };
   }
   return lines;
 }

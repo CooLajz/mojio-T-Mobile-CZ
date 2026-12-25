@@ -1,12 +1,20 @@
-import { tripsFrom, decodeRoute, measurements, matchRoute, recordedRoute } from "./measurements.js";
+import {
+  tripsFrom,
+  decodeRoute,
+  measurements,
+  matchRoute,
+  recordedRoute,
+  timeline,
+} from "./measurements.js";
 
-export async function history(hass, entity, trip) {
+export async function history(hass, entity, trip, includeInitial = false) {
   const params = new URLSearchParams({
     filter_entity_id: entity,
     end_time: new Date(trip.end + 300000).toISOString(),
     significant_changes_only: "0",
-    skip_initial_state: "1",
   });
+  // Pro rozdíl čítačů potřebujeme i stav platný těsně před odjezdem.
+  if (!includeInitial) params.set("skip_initial_state", "1");
   const url = "history/period/" + new Date(trip.start - 1000).toISOString() + "?" + params;
   const raw = await hass.callApi("GET", url);
   return raw[0] ?? [];
@@ -111,9 +119,10 @@ class Feed {
   notify() {
     for (const c of this.cards) c.render();
   }
-  highlight(sample) {
+  highlight(sample, follow = false) {
+    if (this.hover === sample && !follow) return;
     this.hover = sample;
-    for (const c of this.cards) c.highlight(sample);
+    for (const c of this.cards) c.highlight(sample, follow);
   }
   async load() {
     if (this.busy || !this.cards.size) return;
@@ -138,7 +147,8 @@ class Feed {
       this.pending = false;
       const latest = !this.current || this.current === this.trips[0];
       const next = tripsFrom(records);
-      const selected = (latest ? null : next.find((t) => t.start === this.current.start)) ?? next[0];
+      const selected =
+        (latest ? null : next.find((t) => t.start === this.current.start)) ?? next[0];
       const same =
         selected &&
         this.current &&
@@ -147,7 +157,12 @@ class Feed {
         selected.polyline === this.current.polyline;
       this.trips = next;
       // Krátce po dojezdu může Recorder ještě doplnit zpožděné vzorky.
-      if (same && this.historyRequested && !this.historyError && Date.now() - selected.end > 360000) {
+      if (
+        same &&
+        this.historyRequested &&
+        !this.historyError &&
+        Date.now() - selected.end > 360000
+      ) {
         this.trips[this.trips.indexOf(selected)] = Object.assign(this.current, selected);
         this.notify();
       } else {
@@ -190,6 +205,7 @@ class Feed {
       } else {
         this.lines = matchRoute(this.route, this.samples);
       }
+      this.samples = timeline(this.samples, this.lines);
     } catch {
       if (id !== this.historyId) return;
       this.historyError = true;

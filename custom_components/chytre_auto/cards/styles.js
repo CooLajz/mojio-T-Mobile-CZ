@@ -347,6 +347,24 @@ footer b {
 .zive .where span {
   color: inherit;
 }
+.trip-fuel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 0.85em;
+  padding-top: 0.65em;
+  border-top: 1px solid var(--line);
+  font-size: var(--small);
+  text-align: center;
+  color: var(--muted);
+}
+.trip-fuel div + div {
+  border-left: 1px solid var(--line);
+}
+.trip-fuel b {
+  display: block;
+  font-size: 1.24em;
+  margin-top: 0.15em;
+}
 .live-speed {
   text-align: right;
 }
@@ -372,6 +390,7 @@ footer b {
   height: clamp(250px, 65cqw, 500px);
 }
 .tiles,
+.track,
 .route {
   position: absolute;
   inset: 0;
@@ -395,6 +414,29 @@ footer b {
   max-width: none;
   width: 256.5px;
   height: 256.5px;
+}
+.map-tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  padding: 6px 11px;
+  min-width: 88px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #e2eaf1;
+  background: #101a23f5;
+  border: 1.5px solid var(--speed);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px #0006;
+  white-space: nowrap;
+}
+.map-tip b {
+  display: block;
+  color: var(--speed);
+  font-size: 16px;
+  font-weight: 720;
 }
 .zoom {
   position: absolute;
@@ -495,7 +537,7 @@ footer b {
 .map-key .legend {
   padding: 0;
   justify-content: center;
-  gap: clamp(8px, 3vw, 28px);
+  gap: 12px;
   font-size: clamp(12px, 2.4vw, 16px);
 }
 .map-dialog .credit {
@@ -535,6 +577,38 @@ footer b {
   gap: 5px;
   flex-wrap: wrap;
 }
+.spectrum {
+  flex-wrap: nowrap;
+  gap: 12px;
+  color: var(--muted);
+  font-size: clamp(11px, 2.2cqw, 15px);
+}
+.map-key .spectrum {
+  color: #e5ecf1;
+  width: min(440px, calc(100vw - 130px));
+}
+.spectrum > div {
+  flex: 1;
+  margin: 0 0.9em 0 0.35em;
+}
+.spectrum > span {
+  white-space: nowrap;
+}
+.spectrum i {
+  display: block;
+  height: 7px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px #0002;
+}
+.spectrum > div > div {
+  position: relative;
+  margin-top: 4px;
+  height: 1.35em;
+}
+.spectrum > div > div span {
+  position: absolute;
+  transform: translateX(-50%);
+}
 .legend .dot {
   box-shadow: 0 0 0 1px var(--line);
 }
@@ -544,7 +618,7 @@ footer b {
 }
 .row {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1.18fr 0.8em;
+  grid-template-columns: 2.45fr 1fr 1fr 1.32fr 0.95fr 0.8em;
   gap: 0.32em;
   min-height: clamp(40px, 5.63cqw, 50px);
   width: 100%;
@@ -552,9 +626,14 @@ footer b {
   padding: 0.43em 0.65em;
   line-height: 1.24;
 }
-.row span:nth-child(2),
-.row span:nth-child(4) {
+.row > span:nth-child(2),
+.row > span:nth-child(4),
+.row > span:nth-child(5) {
   white-space: nowrap;
+}
+.date-break,
+.rate-unit {
+  display: none;
 }
 .row small {
   font-size: 0.89em;
@@ -586,16 +665,20 @@ footer b {
   .stat {
     gap: 0.35em;
   }
-  .row small {
+  .row small,
+  .rate-title,
+  .row .icon {
     display: none;
   }
-  .row {
-    grid-template-columns: 1.85fr 0.91fr 0.83fr 0.85fr 0.8em;
-    padding: 0.6em 0.38em;
+  .date-break {
+    display: block;
   }
-  .row.labels span:last-child:after {
-    content: " (l/100 km)";
-    font-size: 10px;
+  .rate-unit {
+    display: inline;
+  }
+  .row {
+    grid-template-columns: minmax(0, 1.72fr) 1fr 0.92fr 1.04fr 0.94fr;
+    padding: 0.6em 0.38em;
   }
   .legend .dot {
     margin-right: 0.35em;
@@ -626,6 +709,9 @@ footer b {
   }
   .row {
     font-size: 11.5px;
+  }
+  .row.labels {
+    font-size: 11px;
   }
   footer b {
     display: block;

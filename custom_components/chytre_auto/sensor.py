@@ -117,6 +117,7 @@ SENSORS = (
     sensor("trip_max_speed", "km/h", Class.SPEED, precision=1),
     sensor("trip_max_rpm", "rpm", icon="mdi:engine", precision=0),
     sensor("trip_consumption", "L/100 km", icon="mdi:gas-station", precision=2),
+    sensor("trip_fuel_used", "L", Class.VOLUME, icon="mdi:gas-station", precision=3),
     sensor("trip_acceleration", "m/s²", icon="mdi:speedometer", precision=2),
     sensor("trip_deceleration", "m/s²", icon="mdi:speedometer-slow", precision=2),
     sensor("trip_harsh_accelerations", icon="mdi:speedometer"),

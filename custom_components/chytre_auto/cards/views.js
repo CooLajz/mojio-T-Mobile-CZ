@@ -1,4 +1,4 @@
-import { MAX_GAP, colors, economy } from "./measurements.js";
+import { MAX_GAP, speedStops, speedRatio, speedColor, economy } from "./measurements.js";
 import { related } from "./feed.js";
 
 export const escape = (s) =>
@@ -8,10 +8,30 @@ export const escape = (s) =>
   );
 const number = (v, places = 0, unit = "") =>
   Number.isFinite(v)
-    ? v.toLocaleString("cs-CZ", { minimumFractionDigits: places, maximumFractionDigits: places }) + unit
+    ? v.toLocaleString("cs-CZ", { minimumFractionDigits: places, maximumFractionDigits: places }) +
+      unit
     : "—";
+export function litres(value) {
+  if (!Number.isFinite(value) || value < 0) return "—";
+  if (value > 0 && value < 0.01) return "&lt; 0,01 l";
+  return number(value, 2, " l");
+}
+
+export function fuelSummary(fuel) {
+  if (!fuel) return '<div class="note">Pro výpočet spotřeby zatím chybí údaje.</div>';
+  const estimated = fuel.source === "estimate";
+  const label = estimated ? "Odhad za jízdu" : "Palivo za jízdu";
+  const average = estimated ? "Průměr vozu" : "Průměr jízdy";
+  return `<div class="trip-fuel">
+    <div><span>${label}</span><b>${litres(fuel.litres)}</b></div>
+    <div><span>${average}</span><b>${number(fuel.average, 1, " l/100 km")}</b></div>
+  </div>`;
+}
+
 export const speed = (v) => number(v, 0, " km/h");
-const dateFormat = (zone, options) => new Intl.DateTimeFormat("cs-CZ", { timeZone: zone, ...options });
+export const sampleSpeed = (s) => (s.interpolated ? "≈ " : "") + speed(s.v);
+const dateFormat = (zone, options) =>
+  new Intl.DateTimeFormat("cs-CZ", { timeZone: zone, ...options });
 export function formatter(hass) {
   const zone = hass.locale?.time_zone === "local" ? undefined : hass.config?.time_zone;
   const time = dateFormat(zone, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -35,9 +55,9 @@ export function formatter(hass) {
     seconds: seconds.format,
     date: date.format,
     label,
-    period: (t) =>
+    period: (t, separator = " ") =>
       label(t.start) +
-      " " +
+      separator +
       time.format(t.start) +
       " – " +
       (full.format(t.start) === full.format(t.end) ? "" : date.format(t.end) + " ") +
@@ -70,8 +90,8 @@ const duration = (t) => {
   return min < 1
     ? "&lt; 1 min"
     : min >= 60
-      ? Math.floor(min / 60) + " h " + (min % 60) + " min"
-      : min + " min";
+      ? Math.floor(min / 60) + "&nbsp;h " + (min % 60) + "&nbsp;min"
+      : min + "&nbsp;min";
 };
 function gauge(v) {
   const max = Math.max(180, Math.ceil((v || 0) / 60) * 60);
@@ -85,7 +105,7 @@ function gauge(v) {
   return `<svg class="gauge" viewBox="0 0 220 119" text-anchor="middle" fill="currentColor" aria-label="${speed(v)}">
     <path d="M31 106a79 79 0 0 1 158 0" fill="none" stroke="var(--line)" stroke-width="7"/>
     ${ticks}<path d="M31 106a79 79 0 0 1 158 0" pathLength="100" stroke-dasharray="${Math.max(0.5, (100 * Math.max(0, v || 0)) / max)} 101"
-      stroke-linecap="round" fill="none" stroke="var(--mint)" stroke-width="7"/>
+      stroke-linecap="round" fill="none" stroke="${speedColor(v || 0)}" stroke-width="7"/>
     <text x="110" y="88" font-weight="720" font-size="41">${number(v)}</text>
     <text x="110" y="108" font-size="13">km/h</text></svg>`;
 }
@@ -163,10 +183,11 @@ export function graph(card) {
   const step = Math.max(10, Math.ceil(max / 30) * 10);
   const x = (time) => l + ((r - l) * (time - t.start)) / (t.end - t.start);
   const y = (v) => bottom - ((bottom - top) * v) / (3 * step);
-  const half = w >= 450 ? 86 : 72;
+  const half = w >= 450 ? 95 : 81;
   card.chart = { x, y, l, r, w, half };
   const groups = [];
   for (const s of samples) {
+    if (s.interpolated) continue;
     if (!groups.length || s.time - groups.at(-1).at(-1).time > MAX_GAP) groups.push([]);
     groups.at(-1).push(s);
   }
@@ -174,9 +195,9 @@ export function graph(card) {
     .map((group) => {
       const d = group.map((s) => x(s.time).toFixed(2) + "," + y(s.v).toFixed(2)).join(" ");
       if (group.length === 1)
-        return `<circle cx="${x(group[0].time)}" cy="${y(group[0].v)}" r="2.6" fill="var(--mint)"/>`;
+        return `<circle cx="${x(group[0].time)}" cy="${y(group[0].v)}" r="2.6" fill="${speedColor(group[0].v)}"/>`;
       return `<polygon points="${x(group[0].time)},${bottom} ${d} ${x(group.at(-1).time)},${bottom}" fill="url(#fade)"/>
-      <polyline stroke="var(--mint)" stroke-width="${w >= 450 ? 3.6 : 2.7}" fill="none" stroke-linecap="round" stroke-linejoin="round" points="${d}"/>`;
+      <polyline stroke="url(#spectrum)" stroke-width="${w >= 450 ? 3.6 : 2.7}" fill="none" stroke-linecap="round" stroke-linejoin="round" points="${d}"/>`;
     })
     .join("");
   const grid = [0, 1, 2, 3]
@@ -194,10 +215,14 @@ export function graph(card) {
   return (
     header +
     `<svg class="chart" role="slider" tabindex="0" aria-label="Rychlost v čase" aria-valuemin="0" aria-valuemax="${samples.length - 1}" aria-valuenow="0" viewBox="0 0 ${w} ${h}">
-    <defs><linearGradient id="fade" x2="0" y2="1"><stop stop-color="var(--mint)" stop-opacity=".36"/><stop offset="100%" stop-color="var(--mint)" stop-opacity=".035"/></linearGradient></defs>
+    <defs>
+    <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(1)}" y2="${y(180)}">
+      ${speedStops.map(([v, c]) => `<stop offset="${speedRatio(v)}" stop-color="${c}"/>`).join("")}
+    </linearGradient>
+    <linearGradient id="fade" x2="0" y2="1"><stop stop-color="var(--mint)" stop-opacity=".36"/><stop offset="100%" stop-color="var(--mint)" stop-opacity=".035"/></linearGradient></defs>
     <text x="1" y="14">km/h</text>${grid}${times}${trace}
     <g class="cursor" visibility="hidden"><line y2="${bottom}" stroke="currentColor" stroke-dasharray="4 3"/>
-    <circle r="5" stroke="white" stroke-width="1.8" fill="var(--mint)"/><g class="bubble" font-size="${w >= 450 ? 14.5 : 12}">
+    <circle r="5.5" stroke="var(--panel)" stroke-width="2"/><g class="bubble" font-size="${w >= 450 ? 14.5 : 12}">
     <rect x="-${half}" y="-28" width="${half * 2}" height="27" rx="7" stroke="var(--mint)" fill="var(--panel)"/>
     <text text-anchor="middle" y="-10" font-weight="600"></text></g></g></svg>` +
     (feed.approximate ? '<div class="note">Orientační průběh podle času zápisu v HA</div>' : "") +
@@ -231,17 +256,14 @@ export function consumption(card) {
   );
 }
 
+const gradient = speedStops.map(([v, c]) => c + " " + speedRatio(v) * 100 + "%").join(",");
 export function legend(colored) {
-  return `<div class="legend">${
-    colored
-      ? colors
-          .map(
-            (color, i) =>
-              `<span><i class="dot" style="--color:${color}"></i>${["0–30", "30–60", "60–90", "90+"][i]}${i === 3 ? " km/h" : ""}</span>`,
-          )
-          .join("")
-      : '<span><i class="dot" style="--color:#a4b4c8"></i>Trasa bez časově spárované rychlosti</span>'
-  }</div>`;
+  if (!colored)
+    return '<div class="legend"><span><i class="dot" style="--color:#a4b4c8"></i>Trasa bez časově spárované rychlosti</span></div>';
+  return `<div class="legend spectrum" aria-label="Rychlost v km/h">
+    <div><i style="background:linear-gradient(to right,${gradient})"></i>
+      <div>${speedStops.map(([v]) => `<span style="left:${speedRatio(v) * 100}%">${v}</span>`).join("")}</div>
+    </div><span>km/h</span></div>`;
 }
 export function book(card) {
   const { feed, fmt, count } = card;
@@ -253,14 +275,15 @@ export function book(card) {
     .slice(0, count)
     .map(
       (t, i) => `<button class="row" data-index="${i}" aria-pressed="${feed.current === t}">
-    <span>${fmt.period(t)}</span><span>${number(t.trip_distance, 1, " km")}</span><span>${duration(t)}</span>
-    <span>${number(t.trip_consumption, 1)}<small>${Number.isFinite(t.trip_consumption) ? " l/100 km" : ""}</small></span>${icon("next")}</button>`,
+    <span>${fmt.period(t, '<br class="date-break"> ')}</span><span>${number(t.trip_distance, 1, " km")}</span><span>${duration(t)}</span>
+    <span>${number(t.trip_consumption, 1)}<small>${Number.isFinite(t.trip_consumption) ? " l/100 km" : ""}</small></span>
+    <span>${litres(t.trip_fuel_used)}</span>${icon("next")}</button>`,
     )
     .join("");
   return (
     heading +
     map +
-    `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span>Spotřeba</span></div>
+    `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>
     <div class="entries">${rows}</div></div>`
   );
 }

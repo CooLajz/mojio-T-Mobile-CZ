@@ -238,6 +238,9 @@
       "trip_consumption": {
         "name": "Spotřeba při poslední jízdě"
       },
+      "trip_fuel_used": {
+        "name": "Palivo spotřebované při poslední jízdě"
+      },
       "trip_acceleration": {
         "name": "Nejvyšší zrychlení při poslední jízdě"
       },

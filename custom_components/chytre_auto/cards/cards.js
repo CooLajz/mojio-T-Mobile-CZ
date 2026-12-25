@@ -1,5 +1,6 @@
 import { subscribe, related, vehicles } from "./feed.js";
-import { overview, graph, consumption, book, formatter, speed } from "./views.js";
+import { overview, graph, consumption, book, formatter, sampleSpeed } from "./views.js";
+import { sampleAt, speedColor } from "./measurements.js";
 import { styles } from "./styles.js";
 import { TripMap } from "./map.js";
 import { liveView, updateLive } from "./live.js";
@@ -49,12 +50,17 @@ class Editor extends HTMLElement {
       {
         name: "entity",
         required: true,
-        selector: { entity: { filter: [{ domain: "device_tracker", integration: "chytre_auto" }] } },
+        selector: {
+          entity: { filter: [{ domain: "device_tracker", integration: "chytre_auto" }] },
+        },
       },
     ];
     if (["prehled", "zive"].includes(kind)) schema.push({ name: "name", selector: { text: {} } });
     if (["jizdy", "spotreba"].includes(kind))
-      schema.push({ name: "limit", selector: { number: { min: 1, max: 50, step: 1, mode: "box" } } });
+      schema.push({
+        name: "limit",
+        selector: { number: { min: 1, max: 50, step: 1, mode: "box" } },
+      });
     if (kind === "spotreba")
       schema.push({
         name: "min_km",
@@ -160,7 +166,8 @@ class AutoCard extends HTMLElement {
     if (
       !tracker ||
       tracker.state === "unavailable" ||
-      (this.hass.entities?.[this.entity] && this.hass.entities[this.entity].platform !== "chytre_auto")
+      (this.hass.entities?.[this.entity] &&
+        this.hass.entities[this.entity].platform !== "chytre_auto")
     ) {
       if (this.feed) this.release();
       this.content.textContent = this.entity
@@ -255,11 +262,10 @@ class AutoCard extends HTMLElement {
     const pick = (e) => {
       const rect = svg.getBoundingClientRect();
       const f = (((e.clientX - rect.left) * chart.w) / rect.width - chart.l) / (chart.r - chart.l);
-      const t = feed.current.start + f * (feed.current.end - feed.current.start);
-      const nearest = feed.samples.reduce((a, b) =>
-        Math.abs(b.time - t) < Math.abs(a.time - t) ? b : a,
-      );
-      feed.highlight(nearest);
+      const t =
+        feed.current.start + Math.max(0, Math.min(1, f)) * (feed.current.end - feed.current.start);
+      const nearest = sampleAt(feed.samples, t);
+      if (nearest !== feed.hover) feed.highlight(nearest, true);
     };
     svg.onpointermove = pick;
     svg.onpointerdown = (e) => {
@@ -280,11 +286,11 @@ class AutoCard extends HTMLElement {
       if (!d) return;
       e.preventDefault();
       const i = feed.samples.indexOf(feed.hover);
-      feed.highlight(feed.samples[Math.max(0, Math.min(feed.samples.length - 1, i + d))]);
+      feed.highlight(feed.samples[Math.max(0, Math.min(feed.samples.length - 1, i + d))], true);
     };
   }
-  highlight(s) {
-    if (this.map) this.map.highlight(s);
+  highlight(s, follow = false) {
+    if (this.map) this.map.highlight(s, follow);
     const g = this.content.querySelector(".cursor");
     if (!g) return;
     g.setAttribute("visibility", s ? "visible" : "hidden");
@@ -296,14 +302,17 @@ class AutoCard extends HTMLElement {
       dot = g.querySelector("circle");
     line.setAttribute("x1", a);
     line.setAttribute("x2", a);
-    line.setAttribute("y1", b);
+    line.setAttribute("y1", 30);
     dot.setAttribute("cx", a);
     dot.setAttribute("cy", b);
+    const color = speedColor(s.v);
+    dot.setAttribute("fill", color);
+    g.querySelector("rect").setAttribute("stroke", color);
     g.querySelector(".bubble").setAttribute(
       "transform",
-      "translate(" + Math.max(half + 1, Math.min(w - half - 1, a)) + " " + (b - 7) + ")",
+      "translate(" + Math.max(half + 44, Math.min(w - half - 1, a)) + " 29)",
     );
-    const text = this.fmt.seconds(s.time) + " · " + speed(s.v);
+    const text = this.fmt.seconds(s.time) + " · " + sampleSpeed(s);
     g.querySelector("text").textContent = text;
     g.ownerSVGElement.setAttribute("aria-valuetext", text);
     g.ownerSVGElement.setAttribute("aria-valuenow", this.feed.samples.indexOf(s));

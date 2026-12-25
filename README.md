@@ -23,13 +23,21 @@ Od verze 0.2.0 se pět karet instaluje přímo s integrací. Po aktualizaci rest
 
 | Karta | Co zobrazuje |
 | --- | --- |
-| **Živá jízda** | Při parkování uvidíte polohu vozu bez trasy a časů. Během jízdy se zobrazí start A, aktuální poloha, rychlost a čas posledního zaměření GPS. Mapa upraví měřítko podle celé dosavadní trasy. |
+| **Živá jízda** | Při parkování uvidíte polohu vozu bez trasy a časů. Během jízdy se zobrazí start A, aktuální poloha, rychlost, čas posledního zaměření GPS a průběžná spotřeba. Mapa upraví měřítko podle celé dosavadní trasy. |
 | **Přehled auta** | Stav jízdy, zónu, rychlost, tachometr, napětí baterie a zapalování. Klepnutím na zónu otevřete podrobnosti polohy. |
-| **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou a spotřebou. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Tlačítkem vpravo nahoře otevřete mapu přes celé okno. |
+| **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou, průměrnou spotřebou a množstvím paliva v litrech. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Tlačítkem vpravo nahoře otevřete mapu přes celé okno. |
 | **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
 | **Spotřeba** | Průměrnou spotřebu každé ze 7 posledních jízd delších než 1 km. Počet i hranici můžete změnit. Jízdy bez údaje o spotřebě se vynechají. Klepnutím na sloupec vyberete jízdu. |
 
 Kniha jízd, graf rychlosti a spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Pracují s posledními 50 záznamy z Mojio před filtrováním. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
+
+### Rychlost na mapě a v grafu
+
+Na stejné nástěnce zvolte pro karty **Kniha jízd** a **Rychlost** stejnou entitu polohy. Přesuňte ukazatel nad graf nebo se grafu dotkněte. Na trase se zvýrazní odpovídající místo s rychlostí a časem. Když ukážete na barevnou část trasy nebo na ni klepnete, zvýrazní se stejný okamžik v grafu. Šipkami vlevo a vpravo můžete procházet graf po sekundách. Klávesou **Esc** výběr bodu zrušíte.
+
+Graf i trasy na obou mapách používají společnou plynulou stupnici od **1 do 180 km/h**. Nula a rychlosti vyšší než 180 km/h mají krajní barvy. Číselný údaj se neomezuje.
+
+Značka **≈** označuje dopočítaný údaj mezi dvěma měřeními. Rychlost se mění lineárně s časem, bod postupuje podle délky zaznamenané trasy. Přes mezeru delší než 45 sekund se hodnoty nedopočítávají. Bez spolehlivě přiřazené polohy zůstane údaj pouze v grafu. Dopočet slouží k prohlížení jízdy a nemění historii, průměry, spotřebu ani četnost zpráv z vozu.
 
 ### Mapa v knize jízd
 
@@ -47,6 +55,13 @@ V ukázce nahraďte ID entity polohy skutečným ID svého vozu.
 type: custom:chytre-auto-zive
 entity: device_tracker.muj_vuz_poloha
 ```
+
+### Palivo za jízdu
+
+- V **Knize jízd** ukazuje sloupec **Palivo** množství v litrech za konkrétní cestu. Například při délce 21,5 km a průměru 5,8 l/100 km vychází 1,247 l. Karta zobrazí 1,25 l. Při výpočtu se používají původní hodnoty z Mojio před zaokrouhlením. Pokud údaje chybějí, zobrazí se pomlčka.
+- **Živá jízda** přednostně počítá rozdíl aktuálního a výchozího stavu počítadla spotřebovaného paliva v Mojio. Pro průměr v l/100 km potřebuje také časově odpovídající změnu tachometru. Po otevření uprostřed jízdy hledá výchozí hodnoty v Recorderu u entity **Poloha**. Tyto údaje se ukládají od verze 0.2.2.
+- Když čítač chybí, je zastaralý nebo se vynuloval, využije karta dostupnou délku a průměr právě probíhající jízdy. Pokud je k dispozici jen dlouhodobý průměr vozu a vzdálenost, uvidíte **Odhad za jízdu** a **Průměr vozu**. Bez dostatečných údajů karta na data počká.
+- Mojio může množství paliva dopočítávat. Průběžná hodnota se může od dokončené jízdy lišit. Pro automatizace je dostupný senzor **Palivo spotřebované při poslední jízdě** v litrech.
 
 ### Příklad společné sestavy
 
@@ -72,7 +87,7 @@ cards:
 
 - Začátek, konec, souhrny a dostupná linie dokončené jízdy pocházejí z Mojio. Karty převádějí časy do časového pásma podle nastavení Home Assistantu.
 - Pro průběh rychlosti a GPS body ponechte entitu **Poloha** v Recorderu a zapněte historii HA. Karta využívá původní časy měření `speed_time` a `position_time`. U starších záznamů bez času rychlosti může zobrazit orientační graf podle času zápisu v HA.
-- Barva úseku odpovídá průměru dvou sousedních měření. Rychlost párujeme s polohou při rozdílu nejvýše 5 sekund. Uvedená nepřesnost GPS i odchylka od trasy smí být nejvýše 50 m. Při mezeře přes 45 sekund se barevná čára přeruší. Šedá část trasy z Mojio znamená, že pro ni chybí spolehlivě přiřazená rychlost.
+- Barva úseku plynule přechází mezi rychlostmi dvou sousedních měření. Rychlost párujeme s polohou při rozdílu nejvýše 5 sekund. Uvedená nepřesnost GPS i odchylka od trasy smí být nejvýše 50 m. Při mezeře přes 45 sekund se barevná čára přeruší. Šedá část trasy z Mojio znamená, že pro ni chybí spolehlivě přiřazená rychlost.
 - Po smazání historie Recorderem může u starších jízd zůstat jen souhrn a trasa z Mojio. Když Mojio trasu neposkytne, mapa využije dostupné body z HA.
 - Mapa načítá podklad přes Home Assistant. Linie trasy se vykresluje v prohlížeči. Historie polohy i snímky nástěnky mohou prozradit místa, která navštěvujete.
 
@@ -111,7 +126,7 @@ Uložené hodnoty obsahují poslední polohu. Integrace do tohoto úložiště n
 - **Jízda a poloha** zahrnují GPS, přesnost, nadmořskou výšku, směr, rychlost, otáčky, zapalování, parkování, volnoběh, zrychlení a zpomalení.
 - **Provozní údaje** zahrnují napětí autobaterie, vyhodnocení rizika vybití, tachometr podle Mojio, vzdálenost od instalace, spotřebu v litrech na 100 km a vypočtený objem spotřebovaného paliva. Hladinu paliva integrace přidá, jakmile ji vůz poskytne.
 - **Výstrahy** zahrnují kontrolku motoru, chybové kódy, otřes, odtah, nehodu, prudký manévr a připojení autobaterie. Jednotlivé chybové kódy naleznete v atributu `codes` senzoru **Počet chybových kódů**.
-- **Poslední dokončená jízda** obsahuje začátek, konec, vzdálenost, dobu, průměrnou a maximální rychlost, spotřebu, nejvyšší otáčky, prudké manévry a volnoběh.
+- **Poslední dokončená jízda** obsahuje začátek, konec, vzdálenost, dobu, průměrnou a maximální rychlost, průměrnou spotřebu, spotřebované litry, nejvyšší otáčky, prudké manévry a volnoběh.
 - **Diagnostika** zahrnuje model a firmware adaptéru, připojení, mobilní signál v dílcích a údaje přijímače GPS. Další entity včetně VIN, registrační značky a os akcelerometru můžete zapnout v seznamu entit zařízení.
 
 Dostupnost údajů se liší podle vozidla a adaptéru. Hodnoty tachometru a spotřeby může Mojio dopočítávat. Integrace čerpá z rozhraní webové aplikace, jehož formát se může změnit.
@@ -131,7 +146,7 @@ data:
 response_variable: kniha_jizd
 ```
 
-Položky `trips` obsahují délku v km, časy v UTC, doby v sekundách, rychlosti v km/h, zrychlení v m/s² a spotřebu v L/100 km. Při nastavení `include_route: true` získáte také počáteční a cílové souřadnice, adresy a kódovanou trasu `polyline`, pokud je Mojio dodá. Pokud potřebujete pouze linii trasy, nastavte `include_polyline: true` a ponechte `include_route: false`. Výsledek pak zahrne `polyline` bez samostatných adres a souřadnic začátku a cíle. Citlivé údaje tak mohou být součástí výsledku akce a stopy automatizace. Běžnou historii polohy ukládá Home Assistant podle nastavení Recorderu.
+Položky `trips` obsahují délku v km, časy v UTC, doby v sekundách, rychlosti v km/h, zrychlení v m/s², průměrnou spotřebu `trip_consumption` v l/100 km a množství paliva `trip_fuel_used` v litrech. Při nastavení `include_route: true` získáte také počáteční a cílové souřadnice, adresy a kódovanou trasu `polyline`, pokud je Mojio dodá. Pokud potřebujete pouze linii trasy, nastavte `include_polyline: true` a ponechte `include_route: false`. Výsledek pak zahrne `polyline` bez samostatných adres a souřadnic začátku a cíle. Citlivé údaje tak mohou být součástí výsledku akce a stopy automatizace. Běžnou historii polohy ukládá Home Assistant podle nastavení Recorderu.
 
 ```yaml
 action: chytre_auto.get_activities

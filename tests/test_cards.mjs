@@ -5,12 +5,23 @@ import {
   economy,
   measurements,
   matchRoute,
+  liveFuel,
   recordedRoute,
   speedColor,
+  timeline,
+  sampleAt,
+  speedStops,
   tripsFrom,
 } from "../custom_components/chytre_auto/cards/measurements.js";
 import { subscribe, related } from "../custom_components/chytre_auto/cards/feed.js";
-import { TripMap } from "../custom_components/chytre_auto/cards/map.js";
+import {
+  litres,
+  fuelSummary,
+  sampleSpeed,
+  legend,
+  graph,
+} from "../custom_components/chytre_auto/cards/views.js";
+import { TripMap, pickTrack } from "../custom_components/chytre_auto/cards/map.js";
 import { LiveTrack, liveView, updateLive } from "../custom_components/chytre_auto/cards/live.js";
 
 const start = Date.parse("2026-03-29T01:58:00+01:00"),
@@ -182,7 +193,11 @@ test("Přejmenované entity se párují jen k vlastnímu vozu a čtou aktuální
     entity_id,
   });
   const hass = {
-    entities: { [id]: { device_id: "a" }, probe: status("a", "probe"), other: status("b", "other") },
+    entities: {
+      [id]: { device_id: "a" },
+      probe: status("a", "probe"),
+      other: status("b", "other"),
+    },
     states: { probe: { state: "off" }, other: { state: "on" } },
   };
   assert.equal(related(hass, id).driving.state, "off");
@@ -203,7 +218,9 @@ test("Živá mapa po probuzení doplní chybějící část a ignoruje starou ot
     hass: {
       states,
       callWS: async () => ({
-        response: { [id]: { trips: [record(-100, 8, 6), { completed: false, trip_start: iso(-600) }] } },
+        response: {
+          [id]: { trips: [record(-100, 8, 6), { completed: false, trip_start: iso(-600) }] },
+        },
       }),
       callApi: async () => [[row(10, 30, 14.001), ...(++count === 2 ? [row(50, 50, 14.005)] : [])]],
     },
@@ -318,7 +335,9 @@ test("Po dojezdu nevrátí opožděná historie starou trasu a nová jízda zač
     states = card.hass.states;
   let finish;
   card.hass.callWS = async () => ({
-    response: { [card.entity]: { trips: [{ active: true, trip_start: states.trip.last_changed }] } },
+    response: {
+      [card.entity]: { trips: [{ active: true, trip_start: states.trip.last_changed }] },
+    },
   });
   card.hass.callApi = () => new Promise((resolve) => (finish = resolve));
   updateLive(card);
@@ -376,4 +395,204 @@ test("Přiblížení drží bod pod kurzorem a tažení posouvá o stejný poče
   assert.equal(view.z, 19);
   view.move(target, target, -25);
   assert.equal(view.z, 1);
+});
+
+const counters = (s, fuel, km, offset = 0) => ({
+  state: "not_home",
+  attributes: {
+    fuel_total_l: fuel,
+    fuel_time: iso(s),
+    odometer_km: km,
+    odometer_time: iso(s + offset),
+  },
+});
+const now = start + 120000;
+test("Živé litry odečtou počáteční hodnotu včetně pozdních zpráv a nul", () => {
+  const data = [
+    counters(-90, 36, 1100),
+    counters(120, 39.25, 1105),
+    counters(-5, 39, 1100),
+    counters(100, 39.1, 1103),
+    counters(125, 40, 1110),
+  ];
+  const res = liveFuel(data, start, now, null, start - 10000, 9);
+  assert.equal(res.source, "counter");
+  assert.equal(res.litres, 0.25);
+  assert.equal(res.average, 5);
+  assert.equal(liveFuel([counters(0, 0, 0), counters(100, 0.25, 5)], start, now).litres, 0.25);
+  const delayed = liveFuel([counters(-1, 10, 5), counters(120, 10.5, 10, -70)], start, now);
+  assert.equal(delayed.litres, 0.5);
+  assert.equal(delayed.average, null);
+});
+test("Reset čítače a data z předchozí cesty nezpůsobí chybný součet", () => {
+  const first = counters(-120, 10, 100);
+  const last = counters(120, 11, 101);
+  assert.equal(liveFuel([first, counters(10, 0.01, 100), last], start, now), null);
+  assert.equal(liveFuel([first, last], start, now, null, start - 5000), null);
+  assert.equal(liveFuel([counters(20, 10, 100), last], start, now), null);
+  assert.equal(liveFuel([first, last], start, now + 180000), null);
+  assert.equal(liveFuel([last], start, now, { start_odometer_km: 0 }, undefined, 8), null);
+});
+test("Bez čítače má přednost aktuální cesta, dlouhodobý průměr je označený odhad", () => {
+  const data = [counters(100, null, 105)];
+  const t = { trip_distance: 4.5, trip_consumption: 6, trip_fuel_used: 0.27 };
+  assert.equal(liveFuel([], start, now, t, null, 8).litres, 0.27);
+  const fromTrip = liveFuel(data, start, now, { ...t, start_odometer_km: 100 }, null, 8);
+  assert.deepEqual(fromTrip, { litres: 0.3, average: 6, source: "trip" });
+  const estimate = liveFuel(data, start, now, { start_odometer_km: 100 }, null, 8);
+  assert.match(fuelSummary(estimate), /Odhad za jízdu/);
+  assert.match(fuelSummary(estimate), /0,40 l/);
+  assert.match(fuelSummary(estimate), /Průměr vozu/);
+  assert.equal(liveFuel([], start, now, null, null, 8), null);
+  assert.equal(litres(null), "—");
+  assert.equal(litres(0.002), "&lt; 0,01 l");
+  assert.equal(litres(1.247), "1,25 l");
+});
+test("Po otevření během jízdy použije Recorder stav před startem, parkování palivo skryje", async () => {
+  const card = liveCard();
+  const states = card.hass.states;
+  let url;
+  states.trip = { state: "on", last_changed: iso(0) };
+  states.parking = { state: "off" };
+  const startMs = Date.now() - 120000;
+  const state = (dt, fuel, km) => ({
+    state: "not_home",
+    attributes: {
+      fuel_total_l: fuel,
+      odometer_km: km,
+      fuel_time: new Date(startMs + dt).toISOString(),
+      odometer_time: new Date(startMs + dt).toISOString(),
+    },
+  });
+  states[card.entity] = state(115000, 102.5, 4005);
+  card.hass.callWS = async () => ({
+    response: {
+      [card.entity]: { trips: [{ active: true, trip_start: new Date(startMs).toISOString() }] },
+    },
+  });
+  card.hass.callApi = async (method, path) => {
+    url = path;
+    return [[state(-5000, 102, 4000)]];
+  };
+  updateLive(card);
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.doesNotMatch(url, /skip_initial_state/);
+    assert.match(card.html, /0,50 l/);
+    assert.match(card.html, /10,0 l\/100 km/);
+  } finally {
+    states.trip = { state: "off" };
+    states.parking = { state: "on" };
+    updateLive(card);
+  }
+  assert.doesNotMatch(card.html, /trip-fuel|Palivo za jízdu/);
+});
+
+test("Stupnice má 180 odstínů a rychlosti mimo rozsah zůstávají číselně zachované", () => {
+  assert.equal(new Set(Array.from({ length: 180 }, (_, i) => speedColor(i + 1))).size, 180);
+  assert.equal(speedColor(0), speedColor(1));
+  assert.equal(speedColor(205), speedColor(180));
+  assert.equal(sampleSpeed({ v: 205 }), "205 km/h");
+  assert.doesNotMatch(legend(0), /gradient/);
+  const t = { ...trip },
+    card = {
+      width: 400,
+      pad: 15,
+      fmt: { period: () => "", time: () => "", seconds: () => "" },
+      feed: {
+        trips: [t],
+        current: t,
+        samples: [
+          { time: start, v: 10 },
+          { time: start + 10000, v: 200 },
+        ],
+      },
+    };
+  const chart = graph(card);
+  for (const [v, c] of speedStops) {
+    assert.equal(speedColor(v), c);
+    assert.ok(legend(1).includes(c));
+    assert.ok(chart.includes(c));
+  }
+});
+test("Po sekundách mezi měřeními, bez zkrácení zatáčky a bez změny uložených dat", () => {
+  const { samples } = measurements([row(0, 20, 14), row(10, 80, 14.001)], trip);
+  const route = [
+    [50, 14],
+    [50.0004, 14],
+    [50.0004, 14.001],
+    [50, 14.001],
+  ];
+  const lines = matchRoute(route, samples);
+  const saved = structuredClone(samples);
+  const values = timeline(samples, lines);
+  assert.deepEqual(samples, saved);
+  assert.equal(values.length, 11);
+  assert.equal(values[0], samples[0]);
+  assert.equal(values[10], samples[1]);
+  assert.equal(sampleSpeed(values[0]), "20 km/h");
+  assert.equal(sampleSpeed(values[5]), "≈ 50 km/h");
+  assert.equal(values[5].time, start + 5000);
+  assert.ok(Math.abs(values[5].mapPoint[0] - 50.0004) < 1e-8);
+  assert.ok(Math.abs(values[5].mapPoint[1] - 14.0005) < 1e-8);
+  assert.equal(sampleAt(values, start + 4999), values[5]);
+  assert.equal(sampleAt(values, start + 13000), null);
+});
+test("Zvětšená mapa vrací stejnou sekundu i uprostřed dlouhého úseku", () => {
+  const { samples, positions } = measurements([row(0, 40, 14), row(10, 60, 14.001)], trip);
+  const values = timeline(samples, recordedRoute(positions, samples).lines);
+  const edges = [[[-200, 80], [800, 80], start, start + 10000]];
+  assert.equal(pickTrack([], edges, values, 300, 85, 15), values[5]);
+  assert.equal(pickTrack([], edges, values, 300, 105, 15), null);
+  assert.equal(pickTrack([[50, 150, values[0]]], edges, values, 51, 150, 15), values[0]);
+  assert.equal(values[5].v, 50);
+  assert.ok(Math.abs(values[5].mapPoint[1] - 14.0005) < 1e-8);
+});
+test("Mezera přes 45 sekund nepřidá žádné rychlosti, chybějící GPS nevytvoří polohu", () => {
+  const { samples, positions } = measurements(
+    [row(0, 20, 14), row(10, 30, 14.001, 7), row(56, 60, 14.003)],
+    trip,
+  );
+  const values = timeline(samples, recordedRoute(positions, samples).lines);
+  assert.equal(values.length, 12);
+  assert.equal(values[5].v, 25);
+  assert.equal(values[5].mapPoint, undefined);
+  assert.equal(sampleAt(values, start + 27000), null);
+  assert.equal(sampleAt([], start), null);
+});
+test("Karty sdílejí bod v obou směrech jen pro stejnou entitu a po změně jízdy jej smažou", async () => {
+  const id = "device_tracker.poloha";
+  const hass = { connection: {}, callApi: async () => [[row(0, 10, 14), row(10, 30, 14.001)]] };
+  const card = (kind) => ({
+    hass,
+    kind,
+    render() {},
+    highlight(s, follow) {
+      this.value = s;
+      this.follow = follow;
+    },
+  });
+  const map = card("jizdy"),
+    chart = card("rychlost"),
+    other = card("jizdy");
+  const feed = subscribe(map, id),
+    chartFeed = subscribe(chart, id),
+    second = subscribe(other, "device_tracker.druhy");
+  try {
+    await feed.select(trip);
+    chartFeed.highlight(chartFeed.samples[5], true);
+    assert.equal(map.value.v, 20);
+    assert.equal(map.follow, true);
+    assert.equal(other.value, undefined);
+    feed.highlight(feed.samples[9]);
+    assert.equal(chart.value.time, start + 9000);
+    assert.equal(chart.follow, false);
+    await feed.select({ ...trip, start: start + 300000, end: start + 400000 });
+    assert.equal(feed.hover, null);
+    assert.equal(feed.samples.length, 0);
+  } finally {
+    feed.detach(map);
+    feed.detach(chart);
+    second.detach(other);
+  }
 });

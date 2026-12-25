@@ -7,7 +7,15 @@ from homeassistant.components.device_tracker import (
 from homeassistant.exceptions import HomeAssistantError
 
 from .api import MojioError
-from .data import activities_by_car, activity_values, trip_details
+from .data import (
+    KM,
+    activities_by_car,
+    activity_values,
+    measurement,
+    obj,
+    timestamp,
+    trip_details,
+)
 from .entity import CarEntity, setup_entities
 
 PARALLEL_UPDATES = 0
@@ -41,11 +49,23 @@ class CarTracker(CarEntity, TrackerEntity):
     def extra_state_attributes(self):
         when = self.values.get("position_time")
         measured = self.values.get("speed_time")
+        # Každý čítač má vlastní čas měření. Při obnově nespojovat uloženou
+        # hodnotu s jiným časem ani nepoužívat čas záznamu GPS.
+        car = self.coordinator.data.get(self.car_id)
+        vehicle = car.vehicle if car else {}
+        fuel = obj(vehicle.get("VirtualFuelConsumption"))
+        odometer = obj(vehicle.get("Odometer"))
+        fuel_time = timestamp(fuel.get("Timestamp"))
+        odometer_time = timestamp(odometer.get("Timestamp"))
         return {
             "position_time": when.isoformat() if when else None,
             "heading": self.values.get("heading"),
             "speed_kmh": self.values.get("speed"),
             "speed_time": measured.isoformat() if measured else None,
+            "fuel_total_l": measurement(fuel, {"Liter": 1, "Liters": 1}),
+            "fuel_time": fuel_time.isoformat() if fuel_time else None,
+            "odometer_km": measurement(odometer, KM),
+            "odometer_time": odometer_time.isoformat() if odometer_time else None,
         }
 
     def _check_account(self) -> None:

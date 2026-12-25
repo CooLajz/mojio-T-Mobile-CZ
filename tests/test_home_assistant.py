@@ -35,7 +35,14 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             "Odometer": {"Value": 1234, "Unit": "Kilometers"},
             "LastTripId": "last",
         }
-        trip = {"Id": "last", "Completed": True, "Polyline": "test", "Duration": "00:02:00"}
+        trip = {
+            "Id": "last",
+            "Completed": True,
+            "Polyline": "test",
+            "Duration": "00:02:00",
+            "Distance": {"Unit": "Meters", "Value": 3000},
+            "FuelEfficiency": {"Unit": "KilometerPerLiter", "Value": 12},
+        }
         self.enterContext(
             patch.multiple(
                 MojioClient,
@@ -203,11 +210,25 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                     "Lng": 15,
                 },
                 "CurrentTrip": "active",
+                "VirtualFuelConsumption": {
+                    "Unit": "Liter",
+                    "Value": 50.123,
+                    "Timestamp": when.isoformat(),
+                },
+                "Odometer": {
+                    "Unit": "Meters",
+                    "Value": 15001234,
+                    "Timestamp": (when - timedelta(seconds=1)).isoformat(),
+                },
             }
         )
         attrs = self.hass.states.get(tracker).attributes
         self.assertEqual(attrs["speed_time"], when.isoformat())
         self.assertEqual(attrs["speed_kmh"], 0)
+        self.assertEqual(attrs["fuel_total_l"], 50.123)
+        self.assertEqual(attrs["fuel_time"], when.isoformat())
+        self.assertEqual(attrs["odometer_km"], 15001.234)
+        self.assertEqual(attrs["odometer_time"], (when - timedelta(seconds=1)).isoformat())
         self.assertEqual(attrs["position_time"], (when - timedelta(seconds=3)).isoformat())
         MojioClient.trips.return_value = [
             {
@@ -216,6 +237,8 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                 "StartTimestamp": when.isoformat(),
                 "StartLocation": {"Address": {"FormattedAddress": "private"}},
                 "Polyline": "line",
+                "Distance": {"Unit": "Meters", "Value": 12500},
+                "FuelEfficiency": {"Unit": "KilometerPerLiter", "Value": 10},
             }
         ]
         result = await self.hass.services.async_call(
@@ -227,6 +250,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         )
         trip = result[tracker]["trips"][0]
         self.assertEqual(trip["polyline"], "line")
+        self.assertEqual(trip["trip_fuel_used"], 1.25)
         self.assertTrue(trip["active"])
         self.assertNotIn("start", trip)
         self.assertNotIn("end", trip)
@@ -235,6 +259,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         """Prověří nastavení, entity a historii při nedostupném WebSocketu."""
         tracker = self._id("location", "device_tracker")
         self.assertEqual(self.hass.states.get(tracker).attributes["latitude"], 49)
+        self.assertEqual(float(self._value("trip_fuel_used")), 0.25)
         self.assertEqual(self._value("parked", "binary_sensor"), "on")
         for include_route in (False, True):
             response = await self.hass.services.async_call(

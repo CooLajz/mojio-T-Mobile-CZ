@@ -37,7 +37,7 @@ def timestamp(value: Any) -> datetime | None:
     return None
 
 
-def measurement(field: Any, units: dict[str, float]) -> float | None:
+def _raw_measurement(field: Any, units: dict[str, float]) -> float | None:
     """Upřednostní základní jednotku včetně platné nulové hodnoty."""
     field = obj(field)
     for prefix in ("Base", ""):
@@ -45,8 +45,13 @@ def measurement(field: Any, units: dict[str, float]) -> float | None:
         unit = field.get(prefix + "Unit")
         factor = units.get(unit) if isinstance(unit, str) else None
         if value is not None and factor is not None:
-            return round(value * factor, 4)
+            return value * factor
     return None
+
+
+def measurement(field: Any, units: dict[str, float]) -> float | None:
+    raw = _raw_measurement(field, units)
+    return round(raw, 4) if raw is not None else None
 
 
 KM = {"Meters": 0.001, "Kilometers": 1, "Miles": 1.609344}
@@ -54,13 +59,27 @@ METERS = {"Meters": 1, "Feet": 0.3048}
 KPH = {"KilometersPerHour": 1, "MilesPerHour": 1.609344, "MetersPerSecond": 3.6}
 RPM = {"RevolutionsPerMinute": 1}
 ACCELERATION = {"KilometersPerHourPerSecond": 1 / 3.6, "MetersPerSecondSquared": 1}
+KM_PER_LITRE = {"KilometerPerLiter": 1, "KilometersPerLiter": 1}
 
 
 def consumption(field: Any) -> float | None:
-    km_per_litre = measurement(field, {"KilometerPerLiter": 1, "KilometersPerLiter": 1})
+    km_per_litre = measurement(field, KM_PER_LITRE)
     if km_per_litre is not None:
         return round(100 / km_per_litre, 2) if km_per_litre > 0 else None
     return measurement(field, {"LitersPer100Kilometers": 1})
+
+
+def trip_litres(trip: JSON) -> float | None:
+    """Počítá z původních km/l před zaokrouhlením průměru pro zobrazení."""
+    distance = _raw_measurement(trip.get("Distance"), KM)
+    efficiency = trip.get("FuelEfficiency")
+    if distance is None or distance <= 0:
+        return None
+    km_per_litre = _raw_measurement(efficiency, KM_PER_LITRE)
+    if km_per_litre is not None:
+        return round(distance / km_per_litre, 5) if km_per_litre > 0 else None
+    average = _raw_measurement(efficiency, {"LitersPer100Kilometers": 1})
+    return round(distance * average / 100, 5) if average is not None and average >= 0 else None
 
 
 def duration(value: Any) -> float | None:
@@ -126,6 +145,7 @@ def trip_values(trip: JSON) -> JSON:
         "trip_acceleration": measurement(trip.get("MaxAcceleration"), ACCELERATION),
         "trip_deceleration": measurement(trip.get("MaxDeceleration"), ACCELERATION),
         "trip_consumption": consumption(trip.get("FuelEfficiency")),
+        "trip_fuel_used": trip_litres(trip),
         "trip_harsh_accelerations": number(trip.get("HarshAcclCount")),
         "trip_harsh_brakes": number(trip.get("HarshDecelCount")),
         "trip_idling": number(trip.get("IdlingCount")),
