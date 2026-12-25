@@ -51,6 +51,47 @@ function speedLine(points, from, to) {
   return { points, fractions, from, to, color: speedColor((from.v + to.v) / 2) };
 }
 
+// Úseky z již spárovaných měření. Hranice řežeme na původní lomené
+// čáře a ponecháme její časové podíly pro výběr bodu na zvětšené mapě.
+export function speedSections(lines, samples, limit) {
+  const clipped = [],
+    covered = new Set();
+  let count = 0,
+    last;
+  for (const line of lines) {
+    const { points, fractions, from, to } = line;
+    const above = from.v > limit,
+      endsAbove = to.v > limit;
+    if (!above && !endsAbove) continue;
+    // Dva shodné souřadnicové záznamy samy o sobě neurčují trasu.
+    if (!points.some(([lat, lon]) => lat !== points[0][0] || lon !== points[0][1])) continue;
+    if (!above || from !== last) count++;
+    last = endsAbove ? to : null;
+    if (above) covered.add(from);
+    if (endsAbove) covered.add(to);
+    if (above && endsAbove) {
+      clipped.push(line);
+      continue;
+    }
+
+    const f = (limit - from.v) / (to.v - from.v);
+    // Při rovnosti je hranice v původním vrcholu, včetně konců měření.
+    let i = 1;
+    while (i < fractions.length - 1 && fractions[i] < f) i++;
+    const span = fractions[i] - fractions[i - 1];
+    const part = span ? (f - fractions[i - 1]) / span : 0;
+    const crossing = points[i - 1].map((p, k) => p + (points[i][k] - p) * part);
+    const cut = (values, at) =>
+      above ? [...values.slice(0, i), at] : [at, ...values.slice(f === fractions[i] ? i + 1 : i)];
+    clipped.push({ ...line, points: cut(points, crossing), fractions: cut(fractions, f) });
+  }
+  // Samotný vzorek s dobrou polohou je bod. Nelze z něj odvodit délku úseku.
+  const isolated = samples.filter(
+    (s) => !s.interpolated && s.mapPoint && s.v > limit && !covered.has(s),
+  );
+  return { lines: clipped, count, isolated };
+}
+
 // Pouze pro prohlížení záznamu. Souhrny a živá data zůstávají beze změny.
 export function timeline(samples, lines) {
   const byEnd = new Map(lines.map((line) => [line.to, line]));

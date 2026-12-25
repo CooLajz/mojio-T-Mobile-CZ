@@ -1,5 +1,5 @@
-import { legend, sampleSpeed } from "./views.js";
-import { sampleAt, speedStops, speedColor } from "./measurements.js";
+import { icon, legend, sampleSpeed } from "./views.js";
+import { sampleAt, speedStops, speedColor, speedSections } from "./measurements.js";
 
 const distance = ([x, y], [a, b]) => Math.hypot(x - a, y - b);
 const midpoint = ([x, y], [a, b]) => [(x + a) / 2, (y + b) / 2];
@@ -29,8 +29,10 @@ export function pickTrack(points, edges, samples, x, y, radius) {
     const f = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy), 0, 1);
     const d = (a[0] + f * dx - x) ** 2 + (a[1] + f * dy - y) ** 2;
     if (d < best) {
+      const sample = sampleAt(samples, t0 + f * (t1 - t0));
+      if (!sample) continue;
       best = d;
-      selected = sampleAt(samples, t0 + f * (t1 - t0));
+      selected = sample;
     }
   }
   return selected;
@@ -47,6 +49,47 @@ function ramp(ctx, a, b, v0, v1, mean) {
   }
   gradient.addColorStop(1, speedColor(v1));
   return gradient;
+}
+
+// Ovládání je stejné v obou velikostech mapy. Při psaní se mění jen
+// legenda a trasa, takže zůstávají zachovány zaostření, poloha i přiblížení.
+function speedControls(card) {
+  const box = document.createElement("div");
+  box.className = "map-key";
+  box.innerHTML = `<div class="speed-controls">
+    <label>Limit <input type="number" min="0" max="999" step="1" inputmode="numeric"
+      aria-label="Rychlostní limit v km/h" placeholder="—" title="Zvýraznit rychlosti nad zadaným limitem"> km/h</label>
+    <div role="group" aria-label="Rychlá volba limitu v km/h">
+    ${[50, 90, 130].map((v) => `<button data-speed="${v}">${v}</button>`).join("")}
+    </div>
+    <button class="speed-clear" aria-label="Zrušit rychlostní limit" title="Zrušit rychlostní limit">${icon("close")}</button>
+    </div><div class="speed-info" aria-live="polite"></div>`;
+  const input = box.querySelector("input");
+  input.oninput = () => {
+    if (input.validity.valid) card.map.setLimit(input.value === "" ? null : input.valueAsNumber);
+  };
+  input.onblur = () => {
+    input.value = card.speedLimit ?? "";
+  };
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") input.blur();
+  };
+  for (const button of box.querySelectorAll("button")) {
+    button.onclick = () =>
+      card.map.setLimit(button.dataset.speed ? Number(button.dataset.speed) : null);
+  }
+  return box;
+}
+
+function sectionLabel(sections, limit, hasData) {
+  const { count, isolated } = sections;
+  const n = isolated.length;
+  const parts = [];
+  if (count) parts.push(count === 1 ? "1 úsek" : count + (count < 5 ? " úseky" : " úseků"));
+  if (n) parts.push(n === 1 ? "1 bod" : n + (n < 5 ? " body" : " bodů"));
+  const summary =
+    parts.join(" · ") || (hasData ? "Žádné překročení v záznamu" : "Chybí údaje o rychlosti");
+  return `<div class="limit-result"><span>&gt; ${limit} km/h</span>${summary}</div>`;
 }
 
 export class TripMap {
@@ -67,6 +110,7 @@ export class TripMap {
     this.expanded = expanded;
     this.pointers = new Map();
     this.canvas = node.querySelector(".track");
+    this.key = speedControls(card);
     if (card.kind === "jizdy") {
       this.tip = document.createElement("div");
       this.tip.className = "map-tip";
@@ -85,9 +129,7 @@ export class TripMap {
       if (expanded) {
         this.caption = document.createElement("div");
         this.caption.className = "trip-caption";
-        this.key = document.createElement("div");
-        this.key.className = "map-key";
-        node.append(this.caption, this.key);
+        node.append(this.caption);
       }
     }
     this.tiles = node.querySelector(".tiles");
@@ -184,8 +226,10 @@ export class TripMap {
     this.card.shadowRoot.append(dialog);
     this.dialog = dialog;
     this.large = new TripMap(map, this.card, true);
+    dialog.append(this.large.key);
     dialog.onclose = () => this.closeDialog();
     dialog.onkeydown = (event) => {
+      if (event.target.closest(".map-key")) return;
       const shift = {
         ArrowLeft: [80, 0],
         ArrowRight: [-80, 0],
@@ -224,13 +268,40 @@ export class TripMap {
       .setAttribute("aria-label", stationary ? "Vycentrovat na vozidlo" : "Zobrazit celou trasu");
     this.trip = feed.current;
     this.route = feed.route;
-    if (this.expanded) {
-      this.key.innerHTML = legend(feed.lines.length);
-      this.caption.textContent = this.card.fmt.period(this.trip);
-    }
+    if (this.expanded) this.caption.textContent = this.card.fmt.period(this.trip);
+    this.updateLimit();
     this.large?.update(feed);
     if (changed) this.fit();
     else this.draw();
+  }
+  setLimit(value) {
+    this.card.speedLimit = value;
+    this.card.feed.highlight?.(null);
+    for (const map of [this, this.large]) {
+      if (!map) continue;
+      map.updateLimit();
+      if (map.center) map.drawRoute();
+    }
+  }
+  updateLimit() {
+    const { feed, speedLimit: limit } = this.card;
+    this.key.hidden = !!feed.positionOnly;
+    if (feed.positionOnly) return;
+    const active = limit != null;
+    const hasData = !!feed.lines.length || feed.samples.some((s) => s.mapPoint && !s.interpolated);
+    this.sections = active ? speedSections(feed.lines, feed.samples, limit) : null;
+    // Při výběru myší nesmí nejbližší sekunda patřit pomalejšímu průjezdu stejnou cestou.
+    this.pickSamples =
+      active && this.tip ? feed.samples.filter((s) => s.mapPoint && s.v > limit) : feed.samples;
+    this.key.querySelector(".speed-controls").hidden = !active && !hasData;
+    const input = this.key.querySelector("input");
+    if (input.value !== String(limit ?? "")) input.value = limit ?? "";
+    this.key.querySelector(".speed-clear").disabled = !active;
+    for (const button of this.key.querySelectorAll("[data-speed]"))
+      button.setAttribute("aria-pressed", Number(button.dataset.speed) === limit);
+    this.key.querySelector(".speed-info").innerHTML = active
+      ? sectionLabel(this.sections, limit, hasData)
+      : legend(feed.lines.length);
   }
   fit() {
     if (!this.route?.length || !this.node.clientWidth) return;
@@ -248,14 +319,16 @@ export class TripMap {
     const portrait = this.node.clientHeight > this.node.clientWidth;
     // Na telefonu ponecháme vpravo místo pro tlačítka, vlevo stačí prostor pro značku.
     const inset = this.expanded ? (portrait ? 96 : 144) : 90;
+    const keyHeight = this.expanded ? this.key.offsetHeight : 0;
     const scale = Math.min(
       (this.node.clientWidth - inset) / (right - left),
-      (this.node.clientHeight - (this.expanded ? 164 : 58)) / (bottom - top),
+      (this.node.clientHeight - (this.expanded ? 124 + keyHeight : 58)) / (bottom - top),
     );
     this.z = clamp(Math.log2(Math.max(1, scale) / 256), 1, 17);
     const shift = this.expanded ? (portrait ? 22 : 0) : 18;
     const offset = this.card.feed.positionOnly ? 0 : shift / (256 * 2 ** this.z);
-    this.center = [(left + right) / 2 + offset, (top + bottom) / 2];
+    const lift = this.expanded ? Math.max(0, keyHeight - 40) / (2 * 256 * 2 ** this.z) : 0;
+    this.center = [(left + right) / 2 + offset, (top + bottom) / 2 + lift];
     this.draw();
   }
   screen(point) {
@@ -324,12 +397,14 @@ export class TripMap {
       ctx.stroke();
     }
     const interactive = this.card.kind === "jizdy";
+    const sections = this.sections;
     if (interactive)
-      for (const s of feed.samples) {
+      for (const s of this.pickSamples) {
         if (s.mapPoint && !s.interpolated) this.points.push([...this.screen(s.mapPoint), s]);
       }
     ctx.lineWidth = 4.7;
-    for (const { points, fractions, from, to, color } of feed.lines) {
+    if (sections) ctx.beginPath();
+    for (const { points, fractions, from, to, color } of sections?.lines ?? feed.lines) {
       let b = this.screen(points[0]);
       for (let i = 1; i < points.length; i++) {
         const a = b;
@@ -344,17 +419,33 @@ export class TripMap {
           continue;
         const f = fractions[i - 1],
           g = fractions[i];
-        const speedAt = (t) => from.v + t * (to.v - from.v);
-        ctx.strokeStyle = ramp(ctx, a, b, speedAt(f), speedAt(g), color);
-        ctx.beginPath();
+        if (!sections) {
+          const speedAt = (t) => from.v + t * (to.v - from.v);
+          ctx.strokeStyle = ramp(ctx, a, b, speedAt(f), speedAt(g), color);
+          ctx.beginPath();
+        }
         ctx.moveTo(...a);
         ctx.lineTo(...b);
-        ctx.stroke();
+        if (!sections) ctx.stroke();
         if (interactive) {
           const timeAt = (t) => from.time + t * (to.time - from.time);
           this.edges.push([a, b, timeAt(f), timeAt(g)]);
         }
       }
+    }
+    if (sections) {
+      // Jediný obrys pro celou vrstvu. Překryvy cest se navzájem nepřemalují.
+      for (const sample of sections.isolated) {
+        const [x, y] = this.screen(sample.mapPoint);
+        ctx.moveTo(x + 1.5, y);
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+      }
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 9;
+      ctx.stroke();
+      ctx.strokeStyle = "#ff3057";
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
     }
   }
   inspect(event) {
@@ -366,7 +457,7 @@ export class TripMap {
       : pickTrack(
           this.points,
           this.edges,
-          feed.samples,
+          this.pickSamples,
           event.clientX - left,
           event.clientY - top,
           event.pointerType === "mouse" ? 15 : 24,
@@ -394,7 +485,7 @@ export class TripMap {
     dot.setAttribute("transform", `translate(${x} ${y})`);
     dot.setAttribute("fill", color);
     this.tip.style.setProperty("--speed", color);
-    this.tip.querySelector("b").textContent = sampleSpeed(sample);
+    this.tip.querySelector("b").textContent = sampleSpeed(sample, this.card.speedLimit);
     this.tip.querySelector("span").textContent = this.card.fmt.seconds(sample.time);
     this.tip.title = sample.interpolated
       ? "Dopočítaná rychlost a poloha"

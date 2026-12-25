@@ -635,15 +635,125 @@ footer b {
 .trip-caption {
   top: calc(12px + env(safe-area-inset-top, 0px));
 }
-.map-dialog button {
+.map-dialog .map button {
   width: 44px;
   height: 44px;
 }
 .map-dialog .zoom {
-  bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+}
+.map-key {
+  --hot: #ff3057;
+}
+.speed-controls:not([hidden]),
+.speed-controls label,
+.speed-controls [role=group],
+.limit-result,
+.limit-result span {
+  display: flex;
+  align-items: center;
+}
+.speed-controls {
+  font-size: clamp(13px, 2.45cqw, 16px);
+  gap: 0.5em;
+  margin-top: 0.75em;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.speed-controls label {
+  gap: 0.44em;
+  white-space: nowrap;
+  margin-right: auto;
+}
+.speed-controls input,
+.speed-controls button {
+  color: var(--ink);
+  height: 36px;
+  min-width: 36px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border-radius: 9px;
+  justify-content: center;
+}
+.speed-controls input {
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  width: 3.35em;
+  border: 1px solid var(--line);
+  padding: 0;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.speed-controls input::-webkit-inner-spin-button,
+.speed-controls input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.speed-controls input:focus {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+.speed-controls input:invalid {
+  outline: 2px solid var(--hot);
+}
+.speed-controls [role=group] {
+  gap: 0.35em;
+}
+.speed-controls button {
+  padding: 0 0.8em;
+  font-weight: 600;
+}
+.speed-controls button[aria-pressed=true] {
+  color: var(--mint);
+  background: color-mix(in srgb,var(--mint) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--mint);
+}
+.speed-controls .speed-clear {
+  padding: 0;
+  background: transparent;
+}
+.speed-clear .icon {
+  width: 1.4em;
+  height: 1.4em;
+}
+.limit-result {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35em;
+  font-size: var(--small);
+  line-height: 1.55;
+  padding-top: 0.66em;
+  color: var(--muted);
+}
+.limit-result span {
+  color: var(--ink);
+  font-weight: 650;
+  gap: 0.55em;
+}
+.limit-result span::before {
+  content: "";
+  background: var(--hot);
+  border-radius: 4px;
+  height: 6px;
+  width: 1.7em;
+}
+@container (max-width: 385px) {
+  .speed-controls,
+  .speed-controls label,
+  .speed-controls [role=group] {
+    gap: 3px;
+  }
+  .speed-controls input {
+    width: 2.75em;
+  }
+  .speed-controls button {
+    padding: 0 0.34em;
+    min-width: 33px;
+  }
 }
 .trip-caption,
-.map-key {
+.map-dialog .map-key {
   position: absolute;
   border-radius: 12px;
   background: #121c24ed;
@@ -658,15 +768,26 @@ footer b {
   font-weight: 600;
   max-width: calc(100% - 88px);
 }
-.map-key {
+.map-dialog .map-key {
+  pointer-events: auto;
+  --ink: #f5f8fa;
+  --muted: #d3dae0;
+  --line: #56636d;
+  --mint: #38e6c6;
+  --small: 14px;
   left: 50%;
   bottom: calc(22px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   padding: 10px 12px;
-  width: max-content;
-  max-width: calc(100% - 20px);
+  width: min(460px, calc(100% - 20px));
 }
-.map-key .legend {
+.map-dialog .speed-controls {
+  margin: 0 0 10px;
+}
+.map-dialog .limit-result {
+  padding: 0;
+}
+.map-dialog .map-key .legend {
   padding: 0;
   justify-content: center;
   gap: 12px;
@@ -715,9 +836,8 @@ footer b {
   color: var(--muted);
   font-size: clamp(11px, 2.2cqw, 15px);
 }
-.map-key .spectrum {
+.map-dialog .map-key .spectrum {
   color: #e5ecf1;
-  width: min(440px, calc(100vw - 130px));
 }
 .spectrum > div {
   flex: 1;

@@ -7,7 +7,7 @@ import {
   measurements,
   MAX_GAP,
 } from "./measurements.js";
-import { legend, speed, vehicleName, zoneButton, fuelSummary } from "./views.js";
+import { speed, vehicleName, zoneButton, fuelSummary } from "./views.js";
 
 export function updateLive(card, force = false) {
   const { hass, entity, feed } = card;
@@ -186,7 +186,7 @@ export function liveView(card) {
     <span><i class="dot" style="--color:var(--green)"></i>Živá jízda ${start}</span></div>
     <div class="live-speed"><b>${speed(feed.v)}</b><span>${time}</span></div></header>` +
     (feed.route.length
-      ? '<div class="map-slot"></div>' + legend(feed.lines.length)
+      ? '<div class="map-slot"></div>'
       : '<div class="empty">Čeká se na polohu z této jízdy…</div>') +
     fuelSummary(feed.fuel) +
     ((feed.partial || feed.historyError) && !feed.busy

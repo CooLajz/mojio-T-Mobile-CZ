@@ -8,6 +8,7 @@ import {
   liveFuel,
   recordedRoute,
   speedColor,
+  speedSections,
   timeline,
   sampleAt,
   speedStops,
@@ -577,6 +578,94 @@ test("Po sekundách mezi měřeními, bez zkrácení zatáčky a bez změny ulo�
   assert.equal(sampleAt(values, start + 4999), values[5]);
   assert.equal(sampleAt(values, start + 13000), null);
 });
+test("Limit 90 akceptuje přesně 90 a rozhoduje před zaokrouhlením", () => {
+  const values = [82, 90, 90, 89.99, 90.01, 91, 90, 90, 90.4, 90];
+  const { samples, positions } = measurements(
+    values.map((v, i) => row(10 * i, v, 14 + i * 0.001)),
+    trip,
+  );
+  const { lines } = recordedRoute(positions, samples);
+  const all = timeline(samples, lines);
+  const before = structuredClone({ lines, all });
+  const result = speedSections(lines, all, 90);
+  assert.equal(result.count, 2);
+  assert.equal(result.lines.length, 5);
+  assert.equal(result.isolated.length, 0);
+  assert.equal(result.lines[0].fractions[0], 0.5);
+  assert.ok(Math.abs(result.lines[0].points[0][1] - 14.0035) < 1e-10);
+  assert.equal(result.lines.at(-1).to.v, 90);
+  assert.equal(sampleSpeed(samples[4], 90), "90,01 km/h");
+  assert.equal(sampleSpeed(samples[1], 90), "90 km/h");
+  assert.equal(sampleSpeed({ v: 90.0001 }, 90), "> 90 km/h");
+  assert.deepEqual(speedSections(lines, all, 91), { count: 0, lines: [], isolated: [] });
+  assert.deepEqual({ lines, all }, before);
+});
+
+test("Zvýraznění začíná i končí v zatáčce na správném místě původní trasy", () => {
+  const route = [
+    [50, 14],
+    [50.0004, 14],
+    [50.0004, 14.001],
+    [50, 14.001],
+  ];
+  for (const [a, b] of [
+    [80, 100],
+    [100, 80],
+  ]) {
+    const { samples } = measurements([row(0, a, 14), row(10, b, 14.001)], trip);
+    const lines = matchRoute(route, samples);
+    const section = speedSections(lines, timeline(samples, lines), 90);
+    assert.equal(section.count, 1);
+    const { points, fractions } = section.lines[0];
+    const index = a > 90 ? points.length - 1 : 0;
+    assert.equal(fractions[index], 0.5);
+    assert.ok(Math.abs(points[index][0] - 50.0004) < 1e-8);
+    assert.ok(Math.abs(points[index][1] - 14.0005) < 1e-8);
+    assert.ok(points.some((p) => p[0] === 50.0004 && p[1] === (a > 90 ? 14 : 14.001)));
+  }
+});
+
+test("Výpadek GPS nezaloží úsek, osamocená rychlost se zvýrazní jen s polohou", () => {
+  const { samples, positions } = measurements(
+    [
+      row(0, 90, 14),
+      row(10, 110, 14.001),
+      row(20, 105, 14.002, 7),
+      row(30, 99, 14.003),
+      row(90, 115, 14.005),
+      row(100, 120, 14.006),
+    ],
+    trip,
+  );
+  const { lines } = recordedRoute(positions, samples);
+  const selected = speedSections(lines, timeline(samples, lines), 90);
+  assert.equal(selected.count, 2);
+  assert.equal(selected.lines.length, 2);
+  assert.deepEqual(selected.isolated, [samples[3]]);
+  assert.equal(selected.lines[0].fractions[0], 0);
+  assert.equal(selected.lines[1].from, samples[4]);
+  assert.deepEqual(speedSections([], samples, 110).isolated, [samples[4], samples[5]]);
+  const same = measurements([row(0, 90, 14), row(10, 91, 14)], trip);
+  const fixed = recordedRoute(same.positions, same.samples);
+  assert.deepEqual(speedSections(fixed.lines, same.samples, 90), {
+    count: 0,
+    lines: [],
+    isolated: [same.samples[1]],
+  });
+});
+
+test("Zastavení, překročení limitu nad 180 a samostatné průjezdy", () => {
+  const { samples, positions } = measurements(
+    [row(0, 0, 14), row(10, 190, 14.001), row(20, 180, 14.002), row(30, 200, 14.003)],
+    trip,
+  );
+  const { lines } = recordedRoute(positions, samples);
+  assert.equal(speedSections(lines, samples, 0).count, 1);
+  assert.equal(speedSections(lines, samples, 180).count, 2);
+  assert.equal(speedSections(lines, samples, 190).count, 1);
+  assert.equal(speedSections(lines, samples, 200).count, 0);
+});
+
 test("Zvětšená mapa vrací stejnou sekundu i uprostřed dlouhého úseku", () => {
   const { samples, positions } = measurements([row(0, 40, 14), row(10, 60, 14.001)], trip);
   const values = timeline(samples, recordedRoute(positions, samples).lines);

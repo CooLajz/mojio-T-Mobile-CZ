@@ -29,7 +29,16 @@ export function fuelSummary(fuel) {
 }
 
 export const speed = (v) => number(v, 0, " km/h");
-export const sampleSpeed = (s) => (s.interpolated ? "≈ " : "") + speed(s.v);
+export function sampleSpeed(s, limit = null) {
+  const prefix = s.interpolated ? "≈ " : "";
+  if (limit != null && s.v > limit && Math.round(s.v) === limit) {
+    // Po zaokrouhlení na celé km/h by překročení vypadalo jako rovnost.
+    return (
+      prefix + (Math.round(s.v * 100) > limit * 100 ? number(s.v, 2, " km/h") : "> " + speed(limit))
+    );
+  }
+  return prefix + speed(s.v);
+}
 const dateFormat = (zone, options) =>
   new Intl.DateTimeFormat("cs-CZ", { timeZone: zone, ...options });
 export function formatter(hass) {
@@ -417,7 +426,7 @@ export function book(card) {
     );
   }
   const map = feed.route.length
-    ? '<div class="map-slot"></div>' + legend(feed.lines.length)
+    ? '<div class="map-slot"></div>'
     : `<div class="empty">${feed.loading ? "Načítání trasy…" : "Pro tuto jízdu chybí trasa."}</div>`;
   const rows = feed.trips
     .slice(0, count)

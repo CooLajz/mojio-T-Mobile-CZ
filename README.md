@@ -70,6 +70,14 @@ Graf i trasy na obou mapách používají společnou plynulou stupnici od **1 do
 
 Značka **≈** označuje dopočítaný údaj mezi dvěma měřeními. Rychlost se mění lineárně s časem, bod postupuje podle délky zaznamenané trasy. Přes mezeru delší než 45 sekund se hodnoty nedopočítávají. Bez spolehlivě přiřazené polohy zůstane údaj pouze v grafu. Dopočet slouží k prohlížení jízdy a nemění historii, průměry, spotřebu ani četnost zpráv z vozu.
 
+### Zvýraznění překročení rychlosti
+
+Na kartě **Kniha jízd** nebo **Živá jízda** zadejte pod mapou **Limit** v km/h nebo vyberte rychlou volbu **50**, **90** či **130**. Při limitu 90 km/h se zvýrazní pouze rychlosti **vyšší než 90 km/h**. Přesně 90 km/h je v limitu. Porovnává se hodnota před zaokrouhlením. Zadaný limit platí pro celou zobrazenou trasu. Karta nezjišťuje povolenou rychlost na jednotlivých silnicích.
+
+Červená čára označuje úseky nad limitem, zbytek trasy zůstává šedý. Šedá může znamenat také chybějící údaje. Začátek a konec zvýraznění mezi měřeními jsou odhadnuté stejně jako průběh rychlosti v grafu. Samostatné měření nad limitem se známou polohou se zobrazí jako bod. Pod mapou uvidíte počet úseků a případných samostatných bodů.
+
+Limit můžete měnit také v mapě přes celé okno. Při přepínání jízd v kartě zůstane zachován. Křížkem vedle rychlých voleb nebo vymazáním hodnoty obnovíte barevnou stupnici. Změny pod mapou jsou dočasné. Pro trvalé nastavení zadejte v editoru karty **Výchozí rychlostní limit (km/h)** nebo v YAML nastavte `speed_limit: 90`. Bez této volby se karta otevře s původní barevnou stupnicí.
+
 ### Mapa v knize jízd
 
 Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít mapu přes celé okno**. Mapu posouvejte tažením a přibližujte kolečkem myši, dvěma prsty nebo tlačítky **+** a **−**. Tlačítkem pod nimi zobrazíte opět celou trasu. U bodů se spárovanou rychlostí uvidíte po klepnutí nebo najetí myší čas a rychlost. Mapu zavřete křížkem nebo klávesou **Esc**. Vybraná jízda zůstane zachovaná.

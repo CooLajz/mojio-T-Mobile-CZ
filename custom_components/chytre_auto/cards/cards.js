@@ -33,9 +33,11 @@ class Editor extends HTMLElement {
           limit: this.kind === "spotreba" ? "Počet sloupců" : "Počet jízd",
           period: "Výchozí zobrazení",
           min_km: "Jízdy delší než (km)",
+          speed_limit: "Výchozí rychlostní limit (km/h)",
         })[field.name];
       this.form.addEventListener("value-changed", (e) => {
         const config = { ...this.config, ...e.detail.value };
+        if (e.detail.value.speed_limit == null) delete config.speed_limit;
         this.dispatchEvent(
           new CustomEvent("config-changed", {
             detail: { config },
@@ -61,6 +63,11 @@ class Editor extends HTMLElement {
       schema.push({
         name: "limit",
         selector: { number: { min: 1, max: 50, step: 1, mode: "box" } },
+      });
+    if (["jizdy", "zive"].includes(kind))
+      schema.push({
+        name: "speed_limit",
+        selector: { number: { min: 0, max: 999, step: 1, mode: "box" } },
       });
     if (kind === "spotreba")
       schema.push(
@@ -141,7 +148,13 @@ class AutoCard extends HTMLElement {
       !["day", "month", "trip"].includes(config.period)
     )
       throw new Error("Zvolte denní či měsíční přehled nebo jednotlivé jízdy.");
+    if (
+      config.speed_limit != null &&
+      (!Number.isInteger(config.speed_limit) || config.speed_limit < 0 || config.speed_limit > 999)
+    )
+      throw new Error("Zadejte celé číslo od 0 do 999 km/h.");
     if (this.entity !== config.entity || this.kind === "spotreba") this.release();
+    this.speedLimit = config.speed_limit ?? null;
     this.period = config.period ?? "day";
     this.entity = config.entity;
     this.config = config;
@@ -259,7 +272,9 @@ class AutoCard extends HTMLElement {
     }
     const scroll = this.content.querySelector(".entries")?.scrollTop ?? 0;
     const bars = this.content.querySelector(".bars")?.scrollLeft;
-    const focused = this.shadowRoot.activeElement?.dataset;
+    const active = this.shadowRoot.activeElement;
+    const focused = active?.dataset;
+    const restoreLimit = active && this.map?.key.contains(active);
     this.content.innerHTML = body;
     if (focused?.action === "included" || focused?.action === "clear-period")
       this.content
@@ -273,8 +288,9 @@ class AutoCard extends HTMLElement {
         node.setAttribute("aria-label", "Mapa trasy vozidla");
         this.map = new TripMap(node, this);
       }
-      slot.replaceWith(this.map.node);
+      slot.replaceWith(this.map.node, this.map.key);
       this.map.update(feed);
+      if (restoreLimit) active.focus({ preventScroll: true });
     } else if (this.map) {
       this.map.destroy();
       this.map = null;
