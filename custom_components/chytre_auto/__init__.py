@@ -4,7 +4,12 @@ from pathlib import Path
 
 import voluptuous as vol
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.const import (
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
+)
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
@@ -15,6 +20,7 @@ from homeassistant.setup import async_when_setup
 from .api import MojioClient, restrict_socket_redirects
 from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
 from .state import state_store
+from .trip_store import TripStore
 
 PLATFORMS = (Platform.DEVICE_TRACKER, Platform.BINARY_SENSOR, Platform.SENSOR)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -41,11 +47,27 @@ async def _async_register_cards(hass: HomeAssistant, _component: str) -> None:
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
     async_when_setup(hass, "frontend", _async_register_cards)
-    for action in ("get_trips", "get_activities"):
+    for action in ("get_trips", "get_activities", "get_consumption", "get_trip_history"):
         fields = {
             vol.Optional("limit", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=50))
         }
+        if action in ("get_trips", "get_consumption", "get_activities"):
+            fields[vol.Optional("offset", default=0)] = vol.All(
+                vol.Coerce(int),
+                vol.Range(min=0, max=12000 if action == "get_consumption" else 50000),
+            )
+        if action == "get_consumption":
+            fields[vol.Optional("period", default="day")] = vol.In(["day", "month"])
+            fields[vol.Optional("min_km", default=1.0)] = vol.All(
+                vol.Coerce(float), vol.Range(min=0, max=10000)
+            )
+        if action == "get_trip_history":
+            fields = {
+                vol.Required("trip_start"): cv.string,
+                vol.Optional("live", default=False): cv.boolean,
+            }
         if action == "get_trips":
+            fields[vol.Optional("completed_only", default=False)] = cv.boolean
             fields[vol.Optional("include_route", default=False)] = cv.boolean
             fields[vol.Optional("include_polyline", default=False)] = cv.boolean
         service.async_register_platform_entity_service(
@@ -65,6 +87,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool
     coordinator = ChytreAutoCoordinator(hass, entry, client)
     await coordinator.async_prepare()
     entry.runtime_data = coordinator
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, coordinator.archive.close)
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_create_background_task(hass, coordinator.run_socket(), "Mojio WebSocket")
     return True
@@ -78,4 +103,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> boo
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> None:
+    await hass.async_add_executor_job(TripStore.for_entry(hass, entry).remove)
     await state_store(hass, entry).async_remove()

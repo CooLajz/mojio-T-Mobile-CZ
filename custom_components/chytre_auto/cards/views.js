@@ -170,7 +170,7 @@ export function graph(card) {
       ? "Načítání průběhu…"
       : feed.historyError
         ? "Historie HA není dostupná."
-        : "Pro tuto jízdu nemá HA záznamy rychlosti.";
+        : "Pro tuto jízdu nejsou v archivu záznamy rychlosti.";
     return header + `<div class="empty">${msg}</div>` + footer;
   }
   const w = Math.max(225, card.width - 2 * card.pad),
@@ -230,29 +230,144 @@ export function graph(card) {
   );
 }
 
-export function consumption(card) {
-  const { feed, fmt, minimum } = card;
-  const rows = economy(feed.trips, minimum, card.config.limit ?? 7);
-  const header = `<header><div><h2>Spotřeba</h2><span>l/100 km</span></div>${picker("minimum", "Minimální délka jízdy", [0, 1, 5, 10, 20, 50], minimum, (v) => (v ? "Nad " + number(v, Number.isInteger(v) ? 0 : 1) + " km" : "Všechny"))}</header>`;
-  if (!rows.length)
-    return header + '<div class="empty">Žádná jízda s údajem o spotřebě nevyhovuje filtru.</div>';
-  const top = Math.max(4, Math.ceil(Math.max(...rows.map((t) => t.trip_consumption)) / 4) * 4);
+export function periodStats(rows) {
+  let distance = 0,
+    litres = 0,
+    count = 0,
+    missing = 0;
+  for (const row of rows) {
+    missing += row.missing || 0;
+    if (!row.count || !(row.distance > 0) || !Number.isFinite(row.litres)) continue;
+    count += row.count;
+    distance += row.distance;
+    litres += row.litres;
+  }
+  return {
+    count,
+    distance,
+    litres,
+    missing,
+    average: distance > 0 ? (100 * litres) / distance : null,
+  };
+}
+
+function archiveNotice(data) {
+  if (data.online === false)
+    return (
+      '<div class="note">Mojio je offline. Zobrazují se uložené jízdy.' +
+      (data.complete === false ? " Archiv zatím není úplný." : "") +
+      "</div>"
+    );
+  if (data.complete === false)
+    return '<div class="note">Import historie ještě není dokončen. Souhrny se mohou změnit.</div>';
+  return "";
+}
+
+function stepButton(action, enabled, title) {
+  return `<button data-action="${action}" aria-label="${title}" ${enabled ? "" : "disabled"}>${icon(action === "older" ? "back" : "next")}</button>`;
+}
+
+function bars(rows) {
+  const max = Math.max(0, ...rows.map((row) => row.value ?? 0));
+  const top = Math.max(4, Math.ceil(max / 4) * 4);
   const labels = [0, 1, 2, 3, 4]
-    .map((i) => `<span style="bottom:${i * 25}%">${number((top * i) / 4, 1)}</span>`)
+    .map((i) => `<span style="bottom:${i * 25}%">${number((top * i) / 4)}</span>`)
     .join("");
-  return (
-    header +
-    `<div class="columns"><div class="scale">${labels}</div><div class="bars">
+  return `<div class="columns"><div class="scale">${labels}</div><div class="bars">
     ${rows
       .map(
-        (
-          t,
-        ) => `<button data-index="${feed.trips.indexOf(t)}" title="${fmt.period(t)} · ${number(t.trip_distance, 1)} km · ${number(t.trip_consumption, 1)} l/100 km" aria-pressed="${t === feed.current}">
-      <i style="height:${(t.trip_consumption / top) * 100}%"><b>${number(t.trip_consumption, 1)}</b></i>
-      <span>${fmt.date(t.start)}</span></button>`,
+        ({
+          action,
+          value,
+          title,
+          label,
+          selected,
+        }) => `<button ${action} title="${title}" aria-label="${title}" aria-pressed="${selected}">
+       ${Number.isFinite(value) ? `<i style="height:${(value / top) * 100}%"><b>${number(value, 1)}</b></i>` : '<b class="absent">—</b>'}
+       <span>${label}</span></button>`,
       )
-      .join("")}
-    </div></div><div class="note chosen" aria-live="polite"></div>`
+      .join("")}</div></div>`;
+}
+
+const tripCount = (n) => (n === 1 ? "1 jízda" : n + " " + (n >= 2 && n <= 4 ? "jízdy" : "jízd"));
+function periodView(card) {
+  const { feed } = card,
+    data = feed.current,
+    rows = data.periods;
+  const monthly = card.period === "month";
+  // Identifikátor dne je již z časového pásma HA, nesmí se převádět podruhé.
+  const label = (row, short = false) => {
+    const [y, m, d] = row.start.split("-").map(Number);
+    if (monthly)
+      return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("cs-CZ", {
+        month: short ? "short" : "long",
+        year: short ? undefined : "numeric",
+        timeZone: "UTC",
+      });
+    if (short && card.width < 380 && rows.length <= 7) return d + ".";
+    return d + ". " + m + "." + (short ? "" : " " + y);
+  };
+  const selected = rows.find((row) => row.start === card.selectedPeriod);
+  const stats = periodStats(selected ? [selected] : rows);
+  const range = rows.length === 1 ? label(rows[0]) : label(rows[0]) + " – " + label(rows.at(-1));
+  const title = selected ? label(selected) : range;
+  const periods = rows.map((row) => ({
+    action: `data-period-key="${row.start}"`,
+    value: row.average,
+    label: label(row, true),
+    title: label(row) + " · " + number(row.average, 2, " l/100 km") + " · " + tripCount(row.count),
+    selected: selected === row,
+  }));
+  return `<nav class="period-nav">
+    ${stepButton("older", data.more, "Starší období")}
+    <span>${range}</span>
+    ${stepButton("newer", feed.offset > 0, "Novější období")}</nav>
+    ${bars(periods)}
+    <div class="summary" aria-live="polite">
+      <div><span>${selected ? title : "Průměr za období"}</span><b>${number(stats.average, 2)} <small>l/100 km</small></b></div>
+      <div class="totals">${stats.count ? `<span>${tripCount(stats.count)}</span><span>${number(stats.distance, 1, " km")} · ${litres(stats.litres)}</span>` : "Žádná jízda s údaji"}</div>
+    </div>
+    ${stats.missing ? `<div class="note">Počet jízd bez údajů o spotřebě je ${stats.missing}.</div>` : ""}
+    ${archiveNotice(data)}`;
+}
+
+export function consumption(card) {
+  const { feed, fmt, minimum, period, count } = card;
+  const tabs = [
+    ["day", "Dny"],
+    ["month", "Měsíce"],
+    ["trip", "Jízdy"],
+  ]
+    .map(
+      ([key, title]) =>
+        `<button data-period="${key}" aria-pressed="${period === key}">${title}</button>`,
+    )
+    .join("");
+  const heading = `<header><div><h2>Spotřeba</h2><span>l/100 km</span></div>${picker("minimum", "Minimální délka jízdy", [0, 1, 5, 10, 20, 50], minimum, (v) => (v ? "Nad " + number(v, Number.isInteger(v) ? 0 : 1) + " km" : "Všechny"))}</header>
+    <div class="period-switch" role="group" aria-label="Zobrazení spotřeby">${tabs}</div>`;
+  if (period !== "trip") return feed.current ? heading + periodView(card) : heading;
+  const rows = economy(feed.trips, minimum, count);
+  if (!rows.length)
+    return heading + '<div class="empty">Žádná jízda s údajem o spotřebě nevyhovuje filtru.</div>';
+  return (
+    heading +
+    bars(
+      rows.map((t) => ({
+        action: `data-index="${feed.trips.indexOf(t)}"`,
+        value: t.trip_consumption,
+        label: fmt.date(t.start),
+        selected: t === feed.current,
+        title:
+          fmt.period(t) +
+          " · " +
+          number(t.trip_distance, 1) +
+          " km · " +
+          number(t.trip_consumption, 1) +
+          " l/100 km",
+      })),
+    ) +
+    '<div class="note chosen" aria-live="polite"></div>' +
+    archiveNotice(feed)
   );
 }
 
@@ -284,6 +399,14 @@ export function book(card) {
     heading +
     map +
     `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>
-    <div class="entries">${rows}</div></div>`
+    <div class="entries">${rows}</div></div>
+    ${
+      feed.offset || feed.more || feed.trips.length > count
+        ? `<nav class="period-nav">
+      ${stepButton("older", feed.more || feed.trips.length > count, "Starší jízdy")}
+      <span>Jízdy ${feed.offset + 1} – ${feed.offset + Math.min(feed.trips.length, count)}</span>
+      ${stepButton("newer", feed.offset > 0, "Novější jízdy")}</nav>`
+        : ""
+    }${archiveNotice(feed)}`
   );
 }

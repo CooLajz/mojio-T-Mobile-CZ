@@ -57,7 +57,7 @@ export class LiveTrack {
     this.start = Date.parse(driving.last_changed);
     this.rows = [];
     // Na otevřené kartě bývá poslední stav před rozjezdem k dispozici
-    // ještě předtím, než ho Recorder stihne zapsat.
+    // ještě předtím, než ho archiv stihne zapsat.
     if (card.feed?.positionOnly) this.rows.push(card.feed.tracker);
     this.route = [];
     this.lines = [];
@@ -190,7 +190,7 @@ export function liveView(card) {
       : '<div class="empty">Čeká se na polohu z této jízdy…</div>') +
     fuelSummary(feed.fuel) +
     ((feed.partial || feed.historyError) && !feed.busy
-      ? '<div class="note">Začátek trasy nemusí být v historii HA úplný.</div>'
+      ? '<div class="note">Začátek trasy nemusí být v místním archivu úplný.</div>'
       : "")
   );
 }

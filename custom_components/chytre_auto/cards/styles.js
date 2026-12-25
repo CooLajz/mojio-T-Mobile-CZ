@@ -262,6 +262,72 @@ footer b {
   margin: 10px auto 0;
   padding: 0 12px;
 }
+.period-switch {
+  display: flex;
+  padding: 3px;
+  margin-top: 0.6em;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.period-switch button {
+  flex: 1;
+  justify-content: center;
+  font-size: clamp(13px, 2.8cqw, 18px);
+  font-weight: 580;
+  color: var(--muted);
+  min-height: 34px;
+  padding: 0.48em 0;
+  border-radius: 9px;
+}
+.period-switch button[aria-pressed=true] {
+  background: var(--mint);
+  color: #0c2626;
+}
+:host([light]) .period-switch button[aria-pressed=true] {
+  color: white;
+}
+.period-nav {
+  margin: 0.55em 0 0;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--small);
+  text-align: center;
+  gap: 5px;
+}
+.period-nav button {
+  width: 36px;
+  height: 36px;
+}
+.summary {
+  margin-top: 2em;
+  padding: 0.85em 0 0.1em;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.3em;
+  font-size: var(--small);
+  color: var(--muted);
+}
+.summary b {
+  display: block;
+  font-size: 1.65em;
+  letter-spacing: -0.02em;
+}
+.summary small {
+  font-size: 0.62em;
+  font-weight: 550;
+}
+.totals {
+  display: grid;
+  text-align: right;
+  gap: 0.24em;
+}
+.totals span:last-child {
+  color: var(--ink);
+  white-space: nowrap;
+}
 .columns {
   position: relative;
   height: clamp(110px, 19cqw, 142px);
@@ -294,15 +360,15 @@ footer b {
   position: relative;
   align-items: flex-end;
   justify-content: center;
-  min-width: 38px;
+  min-width: clamp(36px, 8.6cqw, 64px);
   flex: 1;
   outline-offset: 0;
   border-radius: 4px;
 }
 .bars i {
   display: block;
-  width: 75%;
-  background: var(--mint);
+  width: min(74%, 76px);
+  background: linear-gradient(var(--mint), color-mix(in srgb, var(--mint) 60%, transparent));
   border-radius: 4px 4px 0 0;
   font-style: normal;
   min-height: 2px;
@@ -322,6 +388,17 @@ footer b {
 .bars span {
   top: calc(100% + 6px);
   font-size: clamp(10px, 2.3cqw, 16px);
+}
+.bars b.absent {
+  bottom: 0;
+  color: var(--muted);
+}
+.bars:has(button[aria-pressed=true]) button[aria-pressed=false] i {
+  background: color-mix(in srgb, var(--mint) 40%, transparent);
+}
+.bars button[aria-pressed=true] span {
+  color: var(--mint);
+  font-weight: 700;
 }
 .bars button:hover i,
 .bars button:focus i {
@@ -718,7 +795,7 @@ footer b {
     margin-left: 0;
   }
   .bars button {
-    min-width: 34px;
+    min-width: 31px;
   }
 }
 `;

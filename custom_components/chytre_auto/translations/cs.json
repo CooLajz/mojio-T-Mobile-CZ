@@ -304,17 +304,73 @@
         "include_route": {
           "name": "Zahrnout trasu",
           "description": "Zahrne počáteční a cílovou adresu, souřadnice a kódovanou trasu."
+        },
+        "offset": {
+          "name": "Přeskočit jízdy",
+          "description": "Přeskočí zadaný počet nejnovějších dokončených jízd v archivu."
+        },
+        "completed_only": {
+          "name": "Pouze dokončené jízdy",
+          "description": "Čte místní archiv i během aktivní jízdy."
         }
       }
     },
     "get_activities": {
       "name": "Načíst události",
-      "description": "Vybere události vozidla z posledních 100 záznamů účtu.",
+      "description": "Vrátí události vybraného vozu z místního archivu.",
       "fields": {
         "limit": {
           "name": "Počet záznamů",
           "description": "Zadejte nejvyšší počet záznamů na vozidlo od 1 do 50."
+        },
+        "offset": {
+          "name": "Přeskočit události",
+          "description": "Počet nejnovějších událostí, které se mají vynechat."
         }
+      }
+    },
+    "get_consumption": {
+      "name": "Načíst přehled spotřeby",
+      "description": "Vrátí denní nebo měsíční spotřebu podle ujetých kilometrů v místním archivu.",
+      "fields": {
+        "period": {
+          "name": "Období",
+          "description": "Seskupí jízdy podle dne nebo měsíce odjezdu."
+        },
+        "min_km": {
+          "name": "Minimální délka",
+          "description": "Zahrne pouze delší jízdy."
+        },
+        "limit": {
+          "name": "Počet období",
+          "description": "Počet dní nebo měsíců od 1 do 50."
+        },
+        "offset": {
+          "name": "Přeskočit období",
+          "description": "Počet posledních období, která se mají vynechat."
+        }
+      }
+    },
+    "get_trip_history": {
+      "name": "Načíst průběh jízdy",
+      "description": "Vrátí místní záznamy rychlosti a polohy pro vybranou jízdu.",
+      "fields": {
+        "trip_start": {
+          "name": "Začátek jízdy",
+          "description": "Použijte čas trip_start z knihy jízd včetně časového pásma."
+        },
+        "live": {
+          "name": "Probíhající jízda",
+          "description": "Načte měření od odjezdu včetně výchozí hodnoty čítačů."
+        }
+      }
+    }
+  },
+  "selector": {
+    "period": {
+      "options": {
+        "day": "Dny",
+        "month": "Měsíce"
       }
     }
   }

@@ -13,13 +13,14 @@ import {
   speedStops,
   tripsFrom,
 } from "../custom_components/chytre_auto/cards/measurements.js";
-import { subscribe, related } from "../custom_components/chytre_auto/cards/feed.js";
+import { subscribe, related, PeriodFeed } from "../custom_components/chytre_auto/cards/feed.js";
 import {
   litres,
   fuelSummary,
   sampleSpeed,
   legend,
   graph,
+  periodStats,
 } from "../custom_components/chytre_auto/cards/views.js";
 import { TripMap, pickTrack } from "../custom_components/chytre_auto/cards/map.js";
 import { LiveTrack, liveView, updateLive } from "../custom_components/chytre_auto/cards/live.js";
@@ -38,6 +39,23 @@ const row = (s, v, lon, delta = 0) => ({
     longitude: lon,
   },
 });
+function stored(id, rows) {
+  return {
+    response: {
+      [id]: {
+        samples: rows.map(({ attributes: a }) => [
+          Date.parse(a.speed_time ?? a.fuel_time),
+          a.speed_kmh,
+          a.latitude,
+          a.longitude,
+          a.gps_accuracy,
+          a.fuel_total_l,
+          a.odometer_km,
+        ]),
+      },
+    },
+  };
+}
 const record = (date, dist, cons) => ({
   completed: true,
   trip_start: iso(date),
@@ -133,10 +151,11 @@ test("Sdílení jedné žádosti pro karty vozu, stará odpověď nepřepíše n
   const hass = {
     connection: {},
     callWS: async (q) => {
+      if (q.service === "get_trip_history")
+        return new Promise((done) => history.push((rows) => done(stored(id, rows[0]))));
       calls.push(q);
       return { response: { [id]: { trips: [record(120, 12, 8), record(0, 10, 6)] } } };
     },
-    callApi: () => new Promise((resolve) => history.push(resolve)),
   };
   const cards = ["jizdy", "rychlost"].map((kind) => ({ hass, kind, render: () => {} }));
   const feed = subscribe(cards[0], id);
@@ -144,8 +163,14 @@ test("Sdílení jedné žádosti pro karty vozu, stará odpověď nepřepíše n
   try {
     await feed.load();
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].service_data, { limit: 50, include_polyline: true });
+    assert.deepEqual(calls[0].service_data, {
+      limit: 50,
+      include_polyline: true,
+      completed_only: true,
+      offset: 0,
+    });
     const changed = feed.select(feed.trips[1]);
+    await Promise.resolve();
     history[1]([[row(5, 48, 14)]]);
     await changed;
     history[0]([[row(125, 12, 14)]]);
@@ -164,10 +189,14 @@ test("Živá karta spojí historii s novým bodem a vynechá GPS z předchozí j
     render: () => {},
     hass: {
       states,
-      callWS: async () => ({
-        response: { [id]: { trips: [{ active: true, completed: false, trip_start: iso(0) }] } },
-      }),
-      callApi: () => new Promise((resolve) => (finish = resolve)),
+      callWS: async (q) =>
+        q.service === "get_trip_history"
+          ? new Promise((done) => (finish = (rows) => done(stored(id, rows[0]))))
+          : {
+              response: {
+                [id]: { trips: [{ active: true, completed: false, trip_start: iso(0) }] },
+              },
+            },
     },
   };
   const live = (card.feed = new LiveTrack(card, { last_changed: iso(10) }));
@@ -217,12 +246,14 @@ test("Živá mapa po probuzení doplní chybějící část a ignoruje starou ot
     render: () => {},
     hass: {
       states,
-      callWS: async () => ({
-        response: {
-          [id]: { trips: [record(-100, 8, 6), { completed: false, trip_start: iso(-600) }] },
-        },
-      }),
-      callApi: async () => [[row(10, 30, 14.001), ...(++count === 2 ? [row(50, 50, 14.005)] : [])]],
+      callWS: async (q) =>
+        q.service === "get_trip_history"
+          ? stored(id, [row(10, 30, 14.001), ...(++count === 2 ? [row(50, 50, 14.005)] : [])])
+          : {
+              response: {
+                [id]: { trips: [record(-100, 8, 6), { completed: false, trip_start: iso(-600) }] },
+              },
+            },
     },
   };
   const live = (card.feed = new LiveTrack(card, { last_changed: iso(10) }));
@@ -291,7 +322,7 @@ function liveCard() {
 test("Parkování ukáže jeden bod bez trasy, časů, rychlosti a stahování historie", () => {
   const card = liveCard();
   let requests = 0;
-  card.hass.callApi = card.hass.callWS = () => {
+  card.hass.callWS = () => {
     requests++;
   };
   updateLive(card);
@@ -334,12 +365,18 @@ test("Po dojezdu nevrátí opožděná historie starou trasu a nová jízda zač
   const card = liveCard(),
     states = card.hass.states;
   let finish;
-  card.hass.callWS = async () => ({
-    response: {
-      [card.entity]: { trips: [{ active: true, trip_start: states.trip.last_changed }] },
-    },
-  });
-  card.hass.callApi = () => new Promise((resolve) => (finish = resolve));
+  let wait = true;
+  card.hass.callWS = async (q) =>
+    q.service === "get_trip_history"
+      ? wait
+        ? new Promise((done) => (finish = (rows) => done(stored(card.entity, rows[0]))))
+        : stored(card.entity, [])
+      : {
+          response: {
+            [card.entity]: { trips: [{ active: true, trip_start: states.trip.last_changed }] },
+          },
+        };
+
   updateLive(card);
   states.trip = { state: "on", last_changed: iso(5) };
   states.parking = { state: "off" };
@@ -361,7 +398,7 @@ test("Po dojezdu nevrátí opožděná historie starou trasu a nová jízda zač
   assert.match(card.html, /Zaparkováno/);
   states.trip = { state: "on", last_changed: iso(30) };
   states.parking = { state: "off" };
-  card.hass.callApi = async () => [[]];
+  wait = false;
   updateLive(card);
   assert.notEqual(card.feed, first);
   assert.deepEqual(card.feed.route, []);
@@ -448,10 +485,10 @@ test("Bez čítače má přednost aktuální cesta, dlouhodobý průměr je ozna
   assert.equal(litres(0.002), "&lt; 0,01 l");
   assert.equal(litres(1.247), "1,25 l");
 });
-test("Po otevření během jízdy použije Recorder stav před startem, parkování palivo skryje", async () => {
+test("Po otevření během jízdy použije archiv stav před startem, parkování palivo skryje", async () => {
   const card = liveCard();
   const states = card.hass.states;
-  let url;
+  let request;
   states.trip = { state: "on", last_changed: iso(0) };
   states.parking = { state: "off" };
   const startMs = Date.now() - 120000;
@@ -465,19 +502,21 @@ test("Po otevření během jízdy použije Recorder stav před startem, parková
     },
   });
   states[card.entity] = state(115000, 102.5, 4005);
-  card.hass.callWS = async () => ({
-    response: {
-      [card.entity]: { trips: [{ active: true, trip_start: new Date(startMs).toISOString() }] },
-    },
-  });
-  card.hass.callApi = async (method, path) => {
-    url = path;
-    return [[state(-5000, 102, 4000)]];
+  card.hass.callWS = async (q) => {
+    if (q.service === "get_trip_history") {
+      request = q.service_data;
+      return stored(card.entity, [state(-5000, 102, 4000)]);
+    }
+    return {
+      response: {
+        [card.entity]: { trips: [{ active: true, trip_start: new Date(startMs).toISOString() }] },
+      },
+    };
   };
   updateLive(card);
   try {
     await new Promise((resolve) => setImmediate(resolve));
-    assert.doesNotMatch(url, /skip_initial_state/);
+    assert.equal(request.live, true);
     assert.match(card.html, /0,50 l/);
     assert.match(card.html, /10,0 l\/100 km/);
   } finally {
@@ -562,7 +601,10 @@ test("Mezera přes 45 sekund nepřidá žádné rychlosti, chybějící GPS nevy
 });
 test("Karty sdílejí bod v obou směrech jen pro stejnou entitu a po změně jízdy jej smažou", async () => {
   const id = "device_tracker.poloha";
-  const hass = { connection: {}, callApi: async () => [[row(0, 10, 14), row(10, 30, 14.001)]] };
+  const hass = {
+    connection: {},
+    callWS: async () => stored(id, [row(0, 10, 14), row(10, 30, 14.001)]),
+  };
   const card = (kind) => ({
     hass,
     kind,
@@ -594,5 +636,93 @@ test("Karty sdílejí bod v obou směrech jen pro stejnou entitu a po změně j�
     feed.detach(map);
     feed.detach(chart);
     second.detach(other);
+  }
+});
+
+test("Přehled období váží kilometry a nepočítá prázdné dny jako nulu", () => {
+  const empty = { count: 0, distance: null, litres: null, missing: 1 };
+  assert.equal(periodStats([empty]).average, null);
+  assert.deepEqual(
+    periodStats([
+      empty,
+      { count: 2, distance: 20, litres: 2 },
+      { count: 1, distance: 80, litres: 4 },
+    ]),
+    { count: 3, distance: 100, litres: 6, average: 6, missing: 1 },
+  );
+});
+test("Měsíční karta používá souhrny z archivu bez načtení knihy a odmítne opožděný výsledek", async () => {
+  const id = "device_tracker.poloha",
+    calls = [],
+    replies = [];
+  const card = {
+    kind: "spotreba",
+    period: "month",
+    entity: id,
+    count: 12,
+    minimum: 2.5,
+    render() {},
+    hass: {
+      callWS: (q) => {
+        calls.push(q);
+        return new Promise((done) => replies.push((data) => done({ response: { [id]: data } })));
+      },
+    },
+  };
+  const feed = subscribe(card, id);
+  assert.ok(feed instanceof PeriodFeed);
+  try {
+    const first = feed.load(),
+      next = feed.load(12);
+    assert.equal(calls[0].service, "get_consumption");
+    assert.deepEqual(calls[1].service_data, {
+      period: "month",
+      min_km: 2.5,
+      limit: 12,
+      offset: 12,
+    });
+    const expected = { periods: [{ count: 5 }] };
+    replies[1](expected);
+    await next;
+    replies[0]({ periods: [{ count: 3 }] });
+    await first;
+    assert.equal(feed.current, expected);
+    assert.equal(feed.offset, 12);
+  } finally {
+    feed.detach();
+  }
+});
+test("Archivované měření jde otevřít bez historie HA i Mojio", async () => {
+  const id = "device_tracker.poloha",
+    requests = [];
+  const card = {
+    kind: "jizdy",
+    render() {},
+    hass: {
+      connection: {},
+      callWS: async (q) => {
+        requests.push(q.service);
+        return {
+          response: {
+            [id]: {
+              samples: [
+                [start + 2000, 40, 50, 14, 5],
+                [start + 12000, 60, 50, 14.001, 4],
+              ],
+            },
+          },
+        };
+      },
+    },
+  };
+  const feed = subscribe(card, id);
+  try {
+    await feed.select({ ...trip, trip_start: iso(0) });
+    assert.deepEqual(requests, ["get_trip_history"]);
+    assert.equal(feed.samples[5].v, 50);
+    assert.equal(feed.route.length, 2);
+    assert.equal(feed.historyError, false);
+  } finally {
+    feed.detach(card);
   }
 });

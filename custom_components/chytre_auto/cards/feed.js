@@ -7,17 +7,34 @@ import {
   timeline,
 } from "./measurements.js";
 
-export async function history(hass, entity, trip, includeInitial = false) {
-  const params = new URLSearchParams({
-    filter_entity_id: entity,
-    end_time: new Date(trip.end + 300000).toISOString(),
-    significant_changes_only: "0",
+export async function history(hass, entity, trip, live = false) {
+  const data = await hass.callWS({
+    type: "call_service",
+    domain: "chytre_auto",
+    service: "get_trip_history",
+    service_data: { trip_start: trip.trip_start ?? new Date(trip.start).toISOString(), live },
+    target: { entity_id: entity },
+    return_response: true,
   });
-  // Pro rozdíl čítačů potřebujeme i stav platný těsně před odjezdem.
-  if (!includeInitial) params.set("skip_initial_state", "1");
-  const url = "history/period/" + new Date(trip.start - 1000).toISOString() + "?" + params;
-  const raw = await hass.callApi("GET", url);
-  return raw[0] ?? [];
+  const rows = data.response?.[entity]?.samples;
+  if (!Array.isArray(rows)) throw Error("Chybí odpověď archivu");
+  return rows.map(([time, speed, lat, lon, accuracy, fuel, km]) => {
+    const iso = new Date(time).toISOString();
+    return {
+      attributes: {
+        speed_kmh: speed,
+        speed_time: iso,
+        latitude: lat,
+        longitude: lon,
+        gps_accuracy: accuracy,
+        position_time: iso,
+        fuel_total_l: fuel,
+        fuel_time: iso,
+        odometer_km: km,
+        odometer_time: iso,
+      },
+    };
+  });
 }
 
 export function vehicles(hass) {
@@ -49,10 +66,60 @@ export function related(hass, entity) {
   return byKey;
 }
 
+// Souhrny mají vlastní filtr a stránku. Změna období nesmí přepínat jízdu na mapě.
+export class PeriodFeed {
+  constructor(card) {
+    this.card = card;
+    this.hass = card.hass;
+    this.offset = 0;
+    this.request = 0;
+    this.pending = true;
+    this.timer = setTimeout(() => this.load(), 0);
+  }
+  detach() {
+    clearTimeout(this.timer);
+    this.request++;
+    this.card = null;
+  }
+  async load(offset = this.offset) {
+    clearTimeout(this.timer);
+    const card = this.card,
+      request = ++this.request;
+    const { entity, period, minimum, count } = card;
+    try {
+      const result = await this.hass.callWS({
+        type: "call_service",
+        domain: "chytre_auto",
+        service: "get_consumption",
+        service_data: { period, min_km: minimum, limit: count, offset },
+        target: { entity_id: entity },
+        return_response: true,
+      });
+      if (request !== this.request) return;
+      const data = result.response?.[entity];
+      if (!Array.isArray(data?.periods) || !data.periods.length) throw Error();
+      if (offset !== this.offset) card.selectedPeriod = null;
+      this.offset = offset;
+      this.current = data;
+      this.error = false;
+    } catch {
+      if (request !== this.request) return;
+      this.error = true;
+    }
+    this.pending = false;
+    card.render();
+    this.timer = setTimeout(
+      () => this.load(),
+      this.error ? 30000 : this.current?.complete ? 120000 : 10000,
+    );
+  }
+}
+
 const connections = new WeakMap();
 
 // Karty historie jednoho vozu sdílejí výběr, dotazy i pozici v grafu pouze v tomto okně.
 export function subscribe(card, entity) {
+  if (card.kind === "spotreba" && card.period !== "trip") return new PeriodFeed(card);
   const hass = card.hass,
     key = hass.connection ?? hass;
   if (!connections.has(key)) connections.set(key, new Map());
@@ -71,6 +138,7 @@ class Feed {
     this.remove = remove;
     this.cards = new Set();
     this.trips = [];
+    this.offset = 0;
     this.pending = true;
     this.historyId = 0;
     this.current = null;
@@ -124,7 +192,7 @@ class Feed {
     this.hover = sample;
     for (const c of this.cards) c.highlight(sample, follow);
   }
-  async load() {
+  async load(offset = this.offset) {
     if (this.busy || !this.cards.size) return;
     clearTimeout(this.timer);
     this.busy = true;
@@ -134,7 +202,7 @@ class Feed {
         type: "call_service",
         domain: "chytre_auto",
         service: "get_trips",
-        service_data: { limit: 50, include_polyline: include },
+        service_data: { limit: 50, include_polyline: include, completed_only: true, offset },
         target: { entity_id: this.entity },
         return_response: true,
       });
@@ -145,7 +213,11 @@ class Feed {
       this.loaded = true;
       this.hasRoutes = include;
       this.pending = false;
-      const latest = !this.current || this.current === this.trips[0];
+      const latest = offset !== this.offset || !this.current || this.current === this.trips[0];
+      this.more = result.response[this.entity].more;
+      this.online = result.response[this.entity].online;
+      this.complete = result.response[this.entity].complete;
+      this.offset = offset;
       const next = tripsFrom(records);
       const selected =
         (latest ? null : next.find((t) => t.start === this.current.start)) ?? next[0];
@@ -175,7 +247,13 @@ class Feed {
     } finally {
       this.busy = false;
       if (this.cards.size) {
-        const wait = this.error ? 30000 : this.map && !include ? 0 : 120000;
+        const wait = this.error
+          ? 30000
+          : this.map && !include
+            ? 0
+            : this.complete === false
+              ? 10000
+              : 120000;
         this.timer = setTimeout(() => this.load(), wait);
       }
     }

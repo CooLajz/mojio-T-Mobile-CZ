@@ -27,9 +27,36 @@ Od verze 0.2.0 se pět karet instaluje přímo s integrací. Po aktualizaci rest
 | **Přehled auta** | Stav jízdy, zónu, rychlost, tachometr, napětí baterie a zapalování. Klepnutím na zónu otevřete podrobnosti polohy. |
 | **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou, průměrnou spotřebou a množstvím paliva v litrech. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Tlačítkem vpravo nahoře otevřete mapu přes celé okno. |
 | **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
-| **Spotřeba** | Průměrnou spotřebu každé ze 7 posledních jízd delších než 1 km. Počet i hranici můžete změnit. Jízdy bez údaje o spotřebě se vynechají. Klepnutím na sloupec vyberete jízdu. |
+| **Spotřeba** | Denní a měsíční váženou spotřebu, počet jízd, vzdálenost a spotřebované litry. Můžete přepnout i na jednotlivé jízdy. |
 
-Kniha jízd, graf rychlosti a spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Pracují s posledními 50 záznamy z Mojio před filtrováním. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
+Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
+
+### Spotřeba podle dnů a měsíců
+
+Karta **Spotřeba** nabízí přepínač **Dny / Měsíce / Jízdy**. Ve výchozím nastavení zobrazí sedm kalendářních dnů včetně dneška a jízdy delší než 1 km. V editoru můžete zvolit výchozí pohled, počet sloupců a hranici délky. Přepínač přímo v kartě slouží k dočasné změně pohledu. Šipkami zobrazíte starší nebo novější období. Klepnutím na sloupec zobrazíte detail daného období, dalším klepnutím obnovíte celkový přehled.
+
+- Pro každý den či měsíc se sečtou litry a kilometry všech dokončených jízd splňujících podmínku. Spotřeba v l/100 km je `100 × součet litrů / součet kilometrů`. Stejně se počítá průměr za celé zobrazené období. Při jízdě 20 km za 10 l/100 km a další jízdě 80 km za 5 l/100 km je výsledkem 6 l/100 km.
+- Rozhoduje místní čas odjezdu v časovém pásmu Home Assistantu. Celá jízda přes půlnoc patří ke dni odjezdu. Dnešek a aktuální měsíc obsahují dosud dokončené jízdy.
+- Jízda dlouhá přesně `min_km` nevyhoví. U jízd bez spotřeby se vynechají litry i kilometry a karta uvede počet vynechaných jízd. Pomlčka označuje období bez použitelných záznamů. Filtr záměrně vyloučí krátké cesty, takže výsledek se může lišit od spotřeby celého vozu.
+- Nastavení `limit` určuje počet sloupců. Souhrny nezávisí na počtu řádků v knize jízd. Pohled **Jízdy** porovnává jednotlivé jízdy z aktuálně načtené stránky knihy.
+
+```yaml
+type: custom:chytre-auto-spotreba
+entity: device_tracker.muj_vuz_poloha
+period: month
+limit: 12
+min_km: 1
+```
+
+Hodnoty `period` jsou `day`, `month` a `trip`. Pokud chcete zobrazit denní i měsíční graf současně, přidejte kartu dvakrát s různou hodnotou `period`.
+
+### Místní archiv v Home Assistantu
+
+Od verze 0.2.3 se při prvním připojení automaticky vytvoří samostatná databáze SQLite pro každý účet v souboru `.storage/chytre_auto.<ID položky>.sqlite3` v konfiguraci Home Assistantu. Integrace nejprve uloží nejnovější dokončené jízdy a události. Zbytek dostupné historie Mojio stáhne po stránkách na pozadí. Při přerušení pokračuje z poslední uložené stránky. Po dobu importu jsou souhrny předběžné.
+
+Kniha jízd, denní i měsíční souhrny, starší trasy, naměřené rychlosti a seznam událostí se čtou místně i při výpadku Mojio. Načtení karty s historií nevyžaduje dotaz na Mojio. Integrace kontroluje nové záznamy a doplňuje změny posledních jízd. Starší archiv se celý opakovaně nestahuje. Pro nová data z vozu, aktuální jízdu a případně mapové podklady je stále potřeba připojení k internetu. Nové záznamy se ukládají, i když nemáte nástěnku otevřenou.
+
+**Soukromí a uchování dat.** Databáze zahrnuje i dostupné trasy, adresy a souřadnice začátku a konce cest, údaje o jízdách a měření polohy. Do archivu se neukládají přihlašovací údaje ani přístupové tokeny. Soubor není samostatně šifrován. Chraňte přístup ke konfiguraci i zálohám Home Assistantu. Archiv nemá časové omezení uchování. Při běžné aktualizaci či restartu zůstává zachován. Odebráním položky integrace smažete i její místní archiv. Původní úložiště posledních stavů se zachovává samostatně.
 
 ### Rychlost na mapě a v grafu
 
@@ -45,7 +72,7 @@ Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít m
 
 ### Živá mapa
 
-Když vůz parkuje, karta ukazuje jeho poslední známou polohu a zónu. Jakmile se zapne **Probíhá jízda**, přepne se na trasu. Při čekání na semaforu zůstává trasa viditelná i při nulové rychlosti. Pokud kartu otevřete až během jízdy, načte dosavadní body z historie Home Assistantu a dostupnou trasu z Mojio. Další body přibývají podle hlášení vozu. Dokud Mojio nepotvrdí začátek jízdy, karta vychází z času zapnutí stavu v Home Assistantu a upozorní na možnou neúplnost.
+Když vůz parkuje, karta ukazuje jeho poslední známou polohu a zónu. Jakmile se zapne **Probíhá jízda**, přepne se na trasu. Při čekání na semaforu zůstává trasa viditelná i při nulové rychlosti. Pokud kartu otevřete až během jízdy, načte dosavadní body z místní databáze a dostupnou trasu z Mojio. Další body přibývají podle hlášení vozu. Dokud Mojio nepotvrdí začátek jízdy, karta vychází z času zapnutí stavu v Home Assistantu a upozorní na možnou neúplnost.
 
 Od verze 0.2.1 si viditelnost řídíte sami v nastavení karty. **Pokud se karta přidaná ve verzi 0.2.0 při parkování stále skrývá**, otevřete **Upravit kartu → Viditelnost** a odstraňte podmínku **Probíhá jízda = zapnuto**. Aktualizace nemění uložené podmínky na Vaší nástěnce.
 
@@ -59,7 +86,7 @@ entity: device_tracker.muj_vuz_poloha
 ### Palivo za jízdu
 
 - V **Knize jízd** ukazuje sloupec **Palivo** množství v litrech za konkrétní cestu. Například při délce 21,5 km a průměru 5,8 l/100 km vychází 1,247 l. Karta zobrazí 1,25 l. Při výpočtu se používají původní hodnoty z Mojio před zaokrouhlením. Pokud údaje chybějí, zobrazí se pomlčka.
-- **Živá jízda** přednostně počítá rozdíl aktuálního a výchozího stavu počítadla spotřebovaného paliva v Mojio. Pro průměr v l/100 km potřebuje také časově odpovídající změnu tachometru. Po otevření uprostřed jízdy hledá výchozí hodnoty v Recorderu u entity **Poloha**. Tyto údaje se ukládají od verze 0.2.2.
+- **Živá jízda** přednostně počítá rozdíl aktuálního a výchozího stavu počítadla spotřebovaného paliva v Mojio. Pro průměr v l/100 km potřebuje také časově odpovídající změnu tachometru. Po otevření uprostřed jízdy načte výchozí hodnoty čítačů z místního archivu.
 - Když čítač chybí, je zastaralý nebo se vynuloval, využije karta dostupnou délku a průměr právě probíhající jízdy. Pokud je k dispozici jen dlouhodobý průměr vozu a vzdálenost, uvidíte **Odhad za jízdu** a **Průměr vozu**. Bez dostatečných údajů karta na data počká.
 - Mojio může množství paliva dopočítávat. Průběžná hodnota se může od dokončené jízdy lišit. Pro automatizace je dostupný senzor **Palivo spotřebované při poslední jízdě** v litrech.
 
@@ -86,9 +113,9 @@ cards:
 ### Přesnost a historie
 
 - Začátek, konec, souhrny a dostupná linie dokončené jízdy pocházejí z Mojio. Karty převádějí časy do časového pásma podle nastavení Home Assistantu.
-- Pro průběh rychlosti a GPS body ponechte entitu **Poloha** v Recorderu a zapněte historii HA. Karta využívá původní časy měření `speed_time` a `position_time`. U starších záznamů bez času rychlosti může zobrazit orientační graf podle času zápisu v HA.
+- Pro graf rychlosti a polohy se od verze 0.2.3 ukládají skutečná měření přímo z přijatých zpráv a kontrol REST podle původních časů. Zápis probíhá po dávkách přibližně po 30 sekundách a při řádném ukončení. Recorder není pro karty nutný. Integrace z něj nepřebírá starší data a nemění jeho nastavení.
 - Barva úseku plynule přechází mezi rychlostmi dvou sousedních měření. Rychlost párujeme s polohou při rozdílu nejvýše 5 sekund. Uvedená nepřesnost GPS i odchylka od trasy smí být nejvýše 50 m. Při mezeře přes 45 sekund se barevná čára přeruší. Šedá část trasy z Mojio znamená, že pro ni chybí spolehlivě přiřazená rychlost.
-- Po smazání historie Recorderem může u starších jízd zůstat jen souhrn a trasa z Mojio. Když Mojio trasu neposkytne, mapa využije dostupné body z HA.
+- U cest před zahájením místního záznamu nebo během výpadku mohou být dostupné jen souhrny a linie trasy z Mojio. Z ní nelze zpětně určit okamžitou rychlost. Pokud Mojio linii nemá, použije se dostupná místní historie GPS.
 - Mapa načítá podklad přes Home Assistant. Linie trasy se vykresluje v prohlížeči. Historie polohy i snímky nástěnky mohou prozradit místa, která navštěvujete.
 
 ## Aktualizace a ověření za jízdy
@@ -119,7 +146,7 @@ Pokud se začátek jízdy objeví se zpožděním, otevřete entitu **Zapalován
 
 Po prvním úspěšném načtení integrace uchovává poslední hodnoty každého vozidla v soukromém úložišti Home Assistantu. Při restartu nebo novém načtení je zobrazí před připojením k Mojio. Při výpadku nebo neúplné odpovědi zachová poslední známá měření. Stáří polohy a rychlosti ověřte podle původních časů měření. Při vyhodnocení údajů starších než pět minut se dříve aktivní jízda nebo pohyb změní na neznámý stav.
 
-Uložené hodnoty obsahují poslední polohu. Integrace do tohoto úložiště nekopíruje přihlašovací údaje, VIN, registrační značku ani trasu jízdy. Změny zapisuje dávkově během minuty a při řádném ukončení. Po odebrání integrace se uložené hodnoty příslušného účtu smažou. Historii spravuje Recorder samostatně. Při úplném znovunačtení integrace může Home Assistant na okamžik označit entity jako nedostupné.
+Uložené hodnoty obsahují poslední polohu. Integrace do tohoto úložiště nekopíruje přihlašovací údaje, VIN, registrační značku ani trasu jízdy. Změny zapisuje dávkově během minuty a při řádném ukončení. Po odebrání integrace se uložené hodnoty příslušného účtu smažou. Místní archiv jízd a historie entit v Recorderu jsou samostatné. Při úplném znovunačtení integrace může Home Assistant na okamžik označit entity jako nedostupné.
 
 ## Dostupné informace
 
@@ -133,7 +160,7 @@ Dostupnost údajů se liší podle vozidla a adaptéru. Hodnoty tachometru a spo
 
 ## Kniha jízd a události
 
-V nabídce **Vývojářské nástroje → Akce** vyberte entitu polohy požadovaného vozidla. V ukázkách nahraďte `device_tracker.muj_vuz_poloha` skutečným ID entity. Výsledky obou akcí jsou seskupené podle ID entity. Parametr `limit` přijímá hodnoty od 1 do 50.
+V nabídce **Vývojářské nástroje → Akce** vyberte entitu polohy požadovaného vozidla. V ukázkách nahraďte `device_tracker.muj_vuz_poloha` skutečným ID entity. Výsledky akcí jsou seskupené podle ID entity. Parametr `limit` přijímá hodnoty od 1 do 50.
 
 ```yaml
 action: chytre_auto.get_trips
@@ -146,7 +173,7 @@ data:
 response_variable: kniha_jizd
 ```
 
-Položky `trips` obsahují délku v km, časy v UTC, doby v sekundách, rychlosti v km/h, zrychlení v m/s², průměrnou spotřebu `trip_consumption` v l/100 km a množství paliva `trip_fuel_used` v litrech. Při nastavení `include_route: true` získáte také počáteční a cílové souřadnice, adresy a kódovanou trasu `polyline`, pokud je Mojio dodá. Pokud potřebujete pouze linii trasy, nastavte `include_polyline: true` a ponechte `include_route: false`. Výsledek pak zahrne `polyline` bez samostatných adres a souřadnic začátku a cíle. Citlivé údaje tak mohou být součástí výsledku akce a stopy automatizace. Běžnou historii polohy ukládá Home Assistant podle nastavení Recorderu.
+Položky `trips` obsahují délku v km, časy v UTC, doby v sekundách, rychlosti v km/h, zrychlení v m/s², průměrnou spotřebu `trip_consumption` v l/100 km a množství paliva `trip_fuel_used` v litrech. Při nastavení `include_route: true` získáte také počáteční a cílové souřadnice, adresy a kódovanou trasu `polyline`, pokud je Mojio dodá. Pokud potřebujete pouze linii trasy, nastavte `include_polyline: true` a ponechte `include_route: false`. Výsledek pak zahrne `polyline` bez samostatných adres a souřadnic začátku a cíle. Citlivé údaje tak mohou být součástí výsledku akce a stopy automatizace. Pro čtení pouze z archivu i během aktivní jízdy použijte `completed_only: true`. Parametr `offset` přeskočí zadaný počet posledních dokončených jízd.
 
 ```yaml
 action: chytre_auto.get_activities
@@ -157,7 +184,11 @@ data:
 response_variable: udalosti
 ```
 
-Pole `activities` obsahuje události vybraného vozu z posledních 100 záznamů účtu. Každá položka obsahuje název, typ a dostupný čas události.
+Pole `activities` obsahuje události vybraného vozu z místního archivu. Každá položka obsahuje název, typ a dostupný čas události. Starší stránky získáte pomocí `offset`.
+
+Akce `chytre_auto.get_consumption` vrátí v poli `periods` denní nebo měsíční souhrny. Zvolte `period: day` nebo `period: month`, nastavte `min_km` a `limit`. Pomocí `offset` přeskočíte poslední dny nebo měsíce. Pole `complete` udává dokončení importu dostupné historie, `online` stav spojení při poslední kontrole.
+
+Akce `chytre_auto.get_trip_history` použije hodnotu `trip_start` z knihy jízd. Pole `samples` obsahuje měření ve tvaru `[čas v ms od Unix epochy, km/h, šířka, délka, přesnost v m]`. Při nastavení `live: true` lze načíst průběh aktuální jízdy od zadaného času za posledních 48 hodin včetně čítačů paliva a kilometrů. Chybějící údaje mají hodnotu `null`.
 
 ## Kontroly a licence
 

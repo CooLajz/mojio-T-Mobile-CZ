@@ -1,0 +1,185 @@
+"""Archiv jízd, pokračování importu a přesnost vážených průměrů."""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from zoneinfo import ZoneInfo
+
+from custom_components.chytre_auto.api import MojioError
+from custom_components.chytre_auto.trip_store import HEAD, PAGE, ArchiveError, TripStore
+
+NOW = datetime(2026, 3, 30, 12, tzinfo=ZoneInfo("Europe/Prague"))
+
+
+def row(n, km=10, average=5, start=None):
+    stamp = start or NOW - timedelta(minutes=n)
+    return {
+        "Id": str(n),
+        "StartTimestamp": stamp.isoformat(),
+        "EndTimestamp": (stamp + timedelta(seconds=30)).isoformat(),
+        "Distance": {"Value": km, "Unit": "Kilometers"},
+        "FuelEfficiency": {"Value": average, "Unit": "LitersPer100Kilometers"},
+        "Completed": True,
+        "StartLocation": {"Address": {"FormattedAddress": "test"}},
+        "Polyline": "coded",
+    }
+
+
+class TripStoreTest(TestCase):
+    def setUp(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / "local.sqlite3"
+        self.store = TripStore(path, "test")
+        self.store.prepare()
+
+    def test_distance_weighting_and_missing(self):
+        s = self.store
+        records = [
+            row(1, 20, 10),
+            row(2, 80, 5),
+            row(3, 1, 100),
+            row(4, 5, None),
+            row(5, 0.5, 50),
+            {**row(6), "Completed": False},
+            {**row(7), "Deleted": True},
+        ]
+        s.save_page("a", records)
+        s.save_page("a", records)
+        s.save_page("b", [row(1, 100, 20)])
+        days = s.consumption("a", NOW, "day", 2, 0, 1)["periods"]
+        self.assertIsNone(days[0]["average"])
+        self.assertEqual(
+            days[1],
+            {
+                "start": "2026-03-30",
+                "count": 2,
+                "missing": 1,
+                "distance": 100,
+                "litres": 6,
+                "average": 6,
+            },
+        )
+        self.assertEqual(s.consumption("a", NOW, "month", 1, 0, 1)["periods"][0]["average"], 6)
+        self.assertEqual(s.consumption("b", NOW, "month", 1, 0, 1)["periods"][0]["average"], 20)
+        s.save_page("a", [{**row(1), "Deleted": True}, row(2, 90, 4)])
+        self.assertEqual(s.consumption("a", NOW, "day", 1, 0, 1)["periods"][0]["average"], 4)
+
+    def test_midnight_and_dst(self):
+        times = [
+            "2026-03-29T22:00:00Z",
+            "2026-03-29T21:59:50Z",
+            "2026-03-28T23:00:00Z",
+            "2026-03-28T22:59:59Z",
+            "2026-01-31T23:01:00Z",
+        ]
+        self.store.save_page(
+            "a", [row(i, start=datetime.fromisoformat(t)) for i, t in enumerate(times)]
+        )
+        days = self.store.consumption("a", NOW, "day", 3, 0, 0)["periods"]
+        self.assertEqual([x["count"] for x in days], [1, 2, 1])
+        prev = self.store.consumption("a", NOW, "month", 3, 1, 0)["periods"]
+        self.assertEqual([x["start"] for x in prev], ["2025-12-01", "2026-01-01", "2026-02-01"])
+        self.assertEqual([x["count"] for x in prev], [0, 0, 1])
+
+    def test_resume_and_catch_up_after_long_outage(self):
+        s = self.store
+        s.save_page("a", [row(i) for i in range(HEAD)])
+        self.assertFalse(s.trips("a", 10, 0, False, False)["complete"])
+        cursor = s.cursor("a")
+        self.assertEqual(cursor[2], 1)
+        s = TripStore(s.path, "test")
+        s.prepare()
+        self.assertEqual(s.cursor("a"), cursor)
+        with self.assertRaises(MojioError):
+            s.save_page("a", [row(i) for i in range(PAGE)], cursor)
+        self.assertEqual(s.cursor("a"), cursor)
+        s.save_page("a", [row(i) for i in range(HEAD, HEAD + PAGE)], cursor)
+        s.save_page("a", [row(HEAD + PAGE)], s.cursor("a"))
+        self.assertIsNone(s.cursor("a"))
+        s.save_page("a", [row(i) for i in range(-20, -20 + HEAD)])
+        self.assertIsNotNone(s.cursor("a"))
+        s.save_page("a", [row(i) for i in range(-20 + HEAD, 5)], s.cursor("a"))
+        self.assertIsNone(s.cursor("a"))
+        self.assertEqual(
+            s.consumption("a", NOW, "day", 1, 0, 0)["periods"][0]["count"], HEAD + PAGE + 21
+        )
+        page = s.trips("a", 10, 50, False, False)
+        self.assertTrue(page["complete"])
+        self.assertTrue(page["more"])
+        self.assertEqual(
+            page["trips"][0]["trip_start"],
+            (NOW - timedelta(minutes=30)).astimezone(UTC).isoformat(),
+        )
+
+    def test_route_privacy_and_sample_isolation(self):
+        self.store.save_page("a", [row(0)])
+        stamp = NOW.timestamp()
+        self.store.save_samples(
+            "a",
+            [
+                (stamp, 23, None, None, None, None, None),
+                (stamp, None, 50, 14, 2, None, None),
+                (stamp + 40, 30, None, None, None, None, None),
+            ],
+        )
+        self.store.save_samples("b", [(stamp, 45, None, None, None, None, None)])
+        self.assertEqual(self.store.history("a", NOW)["samples"], [[stamp * 1000, 23, 50, 14, 2]])
+        self.assertEqual(self.store.history("b", NOW)["samples"], [])
+        plain = self.store.trips("a", 1, 0, False, False)["trips"][0]
+        self.assertFalse(plain.keys() & {"start", "end", "polyline"})
+        line = self.store.trips("a", 1, 0, False, True)["trips"][0]
+        self.assertEqual(line["polyline"], "coded")
+        self.assertNotIn("start", line)
+        self.assertEqual(
+            self.store.trips("a", 1, 0, True, False)["trips"][0]["start"]["address"], "test"
+        )
+
+    def test_live_counters_before_departure(self):
+        t = datetime.now(UTC) - timedelta(seconds=60)
+        stamp = t.timestamp()
+        self.store.save_samples(
+            "a",
+            [
+                (stamp - 10, 15, 50, 14, 2, 50, None),
+                (stamp - 5, None, None, None, None, None, 300),
+                (stamp + 5, 35, 50, 14, 4, 50.2, 302),
+            ],
+        )
+        rows = self.store.history("a", t, True)["samples"]
+        self.assertEqual(len(rows), 3)
+        self.assertIsNone(rows[0][1])
+        self.assertEqual(rows[0][5], 50)
+        self.assertEqual(rows[1][6], 300)
+        self.assertEqual(rows[2][1], 35)
+
+    def test_unknown_format_and_other_account(self):
+        path = self.store.path
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(ArchiveError):
+            TripStore(path, "other").prepare()
+        with self.store.connect() as db:
+            db.execute("PRAGMA user_version=9")
+        before = path.read_bytes()
+        with self.assertRaises(ArchiveError):
+            self.store.prepare()
+        with self.assertRaises(ArchiveError):
+            self.store.remove()
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_activity_page_overlap(self):
+        def event(i):
+            return {
+                "Id": str(i),
+                "Target": {"Id": "a" if i % 2 else "b"},
+                "Name": str(i),
+                "Type": "Activity",
+                "Published": (NOW - timedelta(seconds=i)).isoformat(),
+            }
+
+        self.store.save_page("", [event(i) for i in range(HEAD)])
+        cursor = self.store.cursor("")
+        self.assertEqual(cursor[2], HEAD - 1)
+        self.store.save_page("", [event(i) for i in range(HEAD - 1, 31)], cursor)
+        self.assertTrue(self.store.activities("a", 10, 0)["complete"])
+        self.assertEqual(len(self.store.activities("a", 50, 0)["activities"]), 15)
+        self.assertEqual(self.store.activities("b", 1, 2)["activities"][0]["activity"], "4")

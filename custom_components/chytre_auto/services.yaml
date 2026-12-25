@@ -11,6 +11,17 @@ get_trips:
           min: 1
           max: 50
           mode: box
+    offset:
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 50000
+          mode: box
+    completed_only:
+      default: false
+      selector:
+        boolean:
     include_polyline:
       default: false
       selector:
@@ -33,3 +44,63 @@ get_activities:
           min: 1
           max: 50
           mode: box
+    offset:
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 50000
+          mode: box
+
+get_consumption:
+  target:
+    entity:
+      integration: chytre_auto
+      domain: device_tracker
+  fields:
+    period:
+      default: day
+      selector:
+        select:
+          options:
+            - day
+            - month
+          translation_key: period
+    min_km:
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 0.1
+          mode: box
+          unit_of_measurement: km
+    limit:
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box
+    offset:
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 12000
+          mode: box
+
+get_trip_history:
+  target:
+    entity:
+      integration: chytre_auto
+      domain: device_tracker
+  fields:
+    trip_start:
+      required: true
+      selector:
+        text:
+    live:
+      default: false
+      selector:
+        boolean:

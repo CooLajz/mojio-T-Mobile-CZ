@@ -7,8 +7,8 @@ import { liveView, updateLive } from "./live.js";
 
 const kinds = {
   prehled: ["Přehled auta", "Rychlost, parkování, tachometr, zapalování a baterie.", overview],
-  rychlost: ["Rychlost", "Průběh rychlosti vybrané jízdy podle historie HA.", graph],
-  spotreba: ["Spotřeba", "Porovnání posledních jízd podle jejich délky.", consumption],
+  rychlost: ["Rychlost", "Průběh rychlosti vybrané jízdy podle místního archivu.", graph],
+  spotreba: ["Spotřeba", "Denní a měsíční průměry a spotřeba jednotlivých jízd.", consumption],
   jizdy: ["Kniha jízd", "Mapa trasy a výběr dokončené jízdy.", book],
   zive: ["Živá jízda", "Poloha zaparkovaného vozu a živá trasa během jízdy.", liveView],
 };
@@ -30,7 +30,8 @@ class Editor extends HTMLElement {
         ({
           entity: "Poloha vozidla",
           name: "Název vozidla",
-          limit: "Počet jízd",
+          limit: this.kind === "spotreba" ? "Počet sloupců" : "Počet jízd",
+          period: "Výchozí zobrazení",
           min_km: "Jízdy delší než (km)",
         })[field.name];
       this.form.addEventListener("value-changed", (e) => {
@@ -62,10 +63,24 @@ class Editor extends HTMLElement {
         selector: { number: { min: 1, max: 50, step: 1, mode: "box" } },
       });
     if (kind === "spotreba")
-      schema.push({
-        name: "min_km",
-        selector: { number: { min: 0, max: 10000, step: 0.1, mode: "box" } },
-      });
+      schema.push(
+        {
+          name: "period",
+          selector: {
+            select: {
+              options: [
+                { label: "Dny", value: "day" },
+                { label: "Měsíce", value: "month" },
+                { label: "Jízdy", value: "trip" },
+              ],
+            },
+          },
+        },
+        {
+          name: "min_km",
+          selector: { number: { min: 0, max: 10000, step: 0.1, mode: "box" } },
+        },
+      );
     this.form.hass = this._hass;
     if (this.kind !== kind) {
       this.kind = kind;
@@ -83,7 +98,7 @@ class AutoCard extends HTMLElement {
     const entity = vehicles(hass)[0]?.entity_id ?? "";
     const config = { entity };
     if (this.kind === "jizdy") config.limit = 10;
-    if (this.kind === "spotreba") Object.assign(config, { limit: 7, min_km: 1 });
+    if (this.kind === "spotreba") Object.assign(config, { limit: 7, min_km: 1, period: "day" });
     return config;
   }
   constructor() {
@@ -100,9 +115,16 @@ class AutoCard extends HTMLElement {
       const key = e.target.dataset.action;
       if (key === "minimum" || key === "count") {
         this[key] = Number(e.target.value);
-        this.render();
+        if (key === "minimum" && this.period !== "trip") this.changePeriod(this.period);
+        else this.render();
       }
     });
+  }
+  changePeriod(period) {
+    this.release();
+    this.period = period;
+    this.selectedPeriod = null;
+    this.refresh(true);
   }
   setConfig(config) {
     if (config.entity && !/^device_tracker\.[a-z0-9_]+$/.test(config.entity))
@@ -111,14 +133,22 @@ class AutoCard extends HTMLElement {
       config.limit != null &&
       (!Number.isInteger(config.limit) || config.limit < 1 || config.limit > 50)
     )
-      throw new Error("Zvolte počet jízd od 1 do 50.");
+      throw new Error("Zvolte počet od 1 do 50.");
     if (config.min_km != null && (!Number.isFinite(config.min_km) || config.min_km < 0))
       throw new Error("Délka jízdy musí být nezáporné číslo.");
-    if (this.entity !== config.entity) this.release();
+    if (
+      this.kind === "spotreba" &&
+      config.period != null &&
+      !["day", "month", "trip"].includes(config.period)
+    )
+      throw new Error("Zvolte denní či měsíční přehled nebo jednotlivé jízdy.");
+    if (this.entity !== config.entity || this.kind === "spotreba") this.release();
+    this.period = config.period ?? "day";
+    this.selectedPeriod = null;
     this.entity = config.entity;
     this.config = config;
     this.minimum = config.min_km ?? 1;
-    this.count = config.limit ?? 10;
+    this.count = config.limit ?? (this.kind === "spotreba" ? 7 : 10);
     this.refresh(true);
   }
   set hass(value) {
@@ -147,7 +177,7 @@ class AutoCard extends HTMLElement {
     this.content.replaceChildren();
   }
   getCardSize() {
-    return { prehled: 4, rychlost: 5, spotreba: 4, jizdy: 12, zive: 7 }[this.kind];
+    return { prehled: 4, rychlost: 5, spotreba: 6, jizdy: 12, zive: 7 }[this.kind];
   }
   getGridOptions() {
     return { rows: "auto", columns: 12, min_columns: 6 };
@@ -215,18 +245,20 @@ class AutoCard extends HTMLElement {
     if (this.kind === "prehled" || this.kind === "zive") body = html(this);
     else if (feed.pending) body = '<div class="empty">Načítání jízd…</div>';
     else {
-      body = feed.current
-        ? html(this)
-        : feed.error
-          ? ""
-          : '<div class="empty">Zatím není k dispozici dokončená jízda.</div>';
+      body =
+        feed.current || this.kind === "spotreba"
+          ? html(this)
+          : feed.error
+            ? ""
+            : '<div class="empty">Zatím není k dispozici dokončená jízda.</div>';
       if (feed.error || (feed.historyError && this.kind !== "spotreba")) {
-        body += `<div class="note">${feed.error ? "Knihu jízd se nepodařilo aktualizovat." : "Nelze načíst historii polohy z HA."}
+        body += `<div class="note">${feed.error ? "Knihu jízd se nepodařilo aktualizovat." : "Nelze načíst historii polohy z archivu."}
           <button class="retry" data-action="retry">Zkusit znovu</button></div>`;
       }
     }
     const scroll = this.content.querySelector(".entries")?.scrollTop ?? 0;
     const bars = this.content.querySelector(".bars")?.scrollLeft;
+    const focused = this.shadowRoot.activeElement?.dataset.periodKey;
     this.content.innerHTML = body;
     const slot = this.content.querySelector(".map-slot");
     if (slot) {
@@ -252,7 +284,13 @@ class AutoCard extends HTMLElement {
       }
     }
     const columns = this.content.querySelector(".bars");
-    if (columns) columns.scrollLeft = bars ?? columns.scrollWidth;
+    if (columns) {
+      columns.scrollLeft = bars ?? columns.scrollWidth;
+      if (focused)
+        [...columns.querySelectorAll("button")]
+          .find((b) => b.dataset.periodKey === focused)
+          ?.focus({ preventScroll: true });
+    }
     const graph = this.content.querySelector(".chart");
     if (graph) this.bindChart(graph);
     if (feed?.hover) this.highlight(feed.hover);
@@ -321,6 +359,23 @@ class AutoCard extends HTMLElement {
     const button = e.target.closest("button");
     if (!button || button.disabled) return;
     const { action, index } = button.dataset;
+    if (button.dataset.period) {
+      if (this.period !== button.dataset.period) this.changePeriod(button.dataset.period);
+      return;
+    }
+    if (button.dataset.periodKey) {
+      this.selectedPeriod =
+        this.selectedPeriod === button.dataset.periodKey ? null : button.dataset.periodKey;
+      this.render();
+      return;
+    }
+    if (action === "older" || action === "newer") {
+      this.selectedPeriod = null;
+      this.feed.load(
+        Math.max(0, this.feed.offset + (action === "older" ? this.count : -this.count)),
+      );
+      return;
+    }
     if (action === "where") {
       this.dispatchEvent(
         new CustomEvent("hass-more-info", {

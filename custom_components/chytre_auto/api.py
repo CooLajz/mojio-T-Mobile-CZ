@@ -195,13 +195,17 @@ class MojioClient:
     async def devices(self) -> list[JSON]:
         return await self._list("mojios", 50)
 
-    async def activities(self) -> list[JSON]:
-        return await self._list("vehicles/activities", 100)
+    async def activities(self, count: int = 100, *, skip: int = 0) -> list[JSON]:
+        return await self._list("vehicles/activities", count, skip=skip, orderby="Published desc")
 
-    async def trips(self, vehicle_id: str, count: int = 2) -> list[JSON]:
-        return await self._list(
-            f"vehicles/{quote(vehicle_id, safe='')}/trips", count, orderby="StartTimestamp desc"
-        )
+    async def trips(
+        self, vehicle_id: str, count: int = 2, *, before: str | None = None, skip: int = 0
+    ) -> list[JSON]:
+        params = {"orderby": "StartTimestamp desc"}
+        if before is not None:
+            # Mojio používá lte. Přeskočíme jen již načtené záznamy se shodným časem.
+            params.update(filter=f"StartTimestamp lte '{before}'", skip=str(skip))
+        return await self._list(f"vehicles/{quote(vehicle_id, safe='')}/trips", count, **params)
 
     async def connect(self) -> aiohttp.ClientWebSocketResponse:
         token = await self._access_token()

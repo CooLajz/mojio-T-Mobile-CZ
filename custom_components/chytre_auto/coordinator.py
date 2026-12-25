@@ -14,8 +14,10 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import JSON, InvalidAuth, MojioClient, MojioError
+from .archive import Archive
 from .data import Car, activities_by_car, obj, timestamp
 from .state import restore, snapshot, state_store
+from .trip_store import ACTIVITIES, HEAD
 
 DOMAIN = "chytre_auto"
 _LOGGER = logging.getLogger(__name__)
@@ -101,9 +103,14 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self.push_times: dict[str, datetime] = {}
         self._next_details = 0.0
         self._trip_slots = asyncio.Semaphore(3)
+        self.archive = Archive(hass, entry, client)
+        self._trip_check = {}
+        self._trip_requested = {}
+        self._activity_ids = None
 
     async def async_prepare(self) -> None:
         """Při další aktivaci vystaví entity ještě před připojením k Mojio."""
+        await self.archive.prepare()
         stored = await self._store.async_load()
         if stored is not None:
             fleet, self.push_times = restore(stored, self.config_entry.unique_id)
@@ -125,17 +132,28 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
     async def async_close(self) -> None:
         # Zápis před novým načtením musí počkat i na případný rozpracovaný zápis.
         self._closed = True
+        await self.archive.close()
         await self._store.async_save(self._snapshot())
 
     async def _last_trip(self, vehicle: JSON, previous: JSON) -> JSON:
+        car = vehicle["Id"]
+        self._trip_requested[car] = vehicle.get("LastTripId")
+        self._trip_check[car] = monotonic() + 120
         async with self._trip_slots:
             try:
-                trips = await self.client.trips(vehicle["Id"])
+                trips = await self.client.trips(car, HEAD)
             except InvalidAuth:
                 raise
             except MojioError:
                 return previous
         trip = next((t for t in trips if t.get("Completed") and not t.get("Deleted")), {})
+        if await self.archive.head(car, trips):
+            # Po dojezdu se někdy ještě doplní spotřeba nebo trasa.
+            changed = trip.get("Id") != previous.get("Id")
+            if not vehicle.get("LastTripId") or vehicle["LastTripId"] == trip.get("Id"):
+                self._trip_check[car] = monotonic() + (
+                    300 if changed or not vehicle.get("LastTripId") else 21600
+                )
         # Trasa a adresy patří jen do výslovně vyžádané odpovědi knihy jízd.
         return {
             key: value
@@ -163,6 +181,10 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
 
         self.ready.set()
         self.rest_available = True
+        for car_id, car in fleet.items():
+            self.archive.capture(car_id, car)
+            self.archive.resume(car_id)
+        self.archive.resume(ACTIVITIES)
         if fleet != self.data:
             self._schedule_save()
         return fleet
@@ -183,7 +205,11 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
 
     async def _activities(self) -> dict[str, list[JSON]] | None:
         try:
-            return activities_by_car(await self.client.activities())
+            rows = await self.client.activities(HEAD)
+            ids = tuple((a.get("Id"), a.get("Published")) for a in rows)
+            if ids != self._activity_ids and await self.archive.head(ACTIVITIES, rows):
+                self._activity_ids = ids
+            return activities_by_car(rows)
         except InvalidAuth:
             raise
         except MojioError:
@@ -200,8 +226,8 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             for v in vehicles
             if not self.ready.is_set()
             or v["Id"] not in previous
-            or (v.get("LastTripId") and v["LastTripId"] != trips[v["Id"]].get("Id"))
-            or (not v.get("LastTripId") and details_due)
+            or (v.get("LastTripId") and v["LastTripId"] != self._trip_requested.get(v["Id"]))
+            or monotonic() >= self._trip_check.get(v["Id"], 0)
         ]
         devices = None
         activities = None
@@ -308,6 +334,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self._last_live[car_id] = monotonic()
         car = replace(old, vehicle=vehicle)
         car.keep_readings(old, source="websocket")
+        self.archive.capture(car_id, car)
         self.data = {**self.data, car_id: car}
         self._schedule_save()
         # Zachovat termín společné kontroly i při nepřetržité jízdě jednoho auta.

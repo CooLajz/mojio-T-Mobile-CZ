@@ -304,17 +304,73 @@
         "include_route": {
           "name": "Include route",
           "description": "Include start and end addresses, coordinates and encoded polyline."
+        },
+        "offset": {
+          "name": "Skip trips",
+          "description": "Skip this many recent completed trips in the archive."
+        },
+        "completed_only": {
+          "name": "Completed trips only",
+          "description": "Read the local archive even while driving."
         }
       }
     },
     "get_activities": {
       "name": "Get activities",
-      "description": "Select vehicle activities from the latest 100 account records.",
+      "description": "Return vehicle activities from the local archive.",
       "fields": {
         "limit": {
           "name": "Record limit",
           "description": "Maximum number of records per vehicle, from 1 to 50."
+        },
+        "offset": {
+          "name": "Skip activities",
+          "description": "Skip this many recent activities."
         }
+      }
+    },
+    "get_consumption": {
+      "name": "Get consumption summary",
+      "description": "Return daily or monthly distance-weighted consumption from the local archive.",
+      "fields": {
+        "period": {
+          "name": "Period",
+          "description": "Group trips by departure day or month."
+        },
+        "min_km": {
+          "name": "Distance threshold",
+          "description": "Include only trips longer than this distance."
+        },
+        "limit": {
+          "name": "Number of periods",
+          "description": "Number of days or months from 1 to 50."
+        },
+        "offset": {
+          "name": "Skip periods",
+          "description": "Skip this many recent periods."
+        }
+      }
+    },
+    "get_trip_history": {
+      "name": "Get trip samples",
+      "description": "Return locally saved speed and location samples for a trip.",
+      "fields": {
+        "trip_start": {
+          "name": "Trip start",
+          "description": "Use the trip_start time from the trip log including its time zone."
+        },
+        "live": {
+          "name": "Live trip",
+          "description": "Return readings since departure including initial counter values."
+        }
+      }
+    }
+  },
+  "selector": {
+    "period": {
+      "options": {
+        "day": "Days",
+        "month": "Months"
       }
     }
   }

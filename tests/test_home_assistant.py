@@ -39,6 +39,8 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             "Id": "last",
             "Completed": True,
             "Polyline": "test",
+            "StartTimestamp": "2026-01-01T10:00:00Z",
+            "EndTimestamp": "2026-01-01T10:02:00Z",
             "Duration": "00:02:00",
             "Distance": {"Unit": "Meters", "Value": 3000},
             "FuelEfficiency": {"Unit": "KilometerPerLiter", "Value": 12},
@@ -49,7 +51,17 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                 account_id=AsyncMock(return_value="account"),
                 vehicles=AsyncMock(return_value=[self.vehicle]),
                 devices=AsyncMock(return_value=[]),
-                activities=AsyncMock(return_value=[]),
+                activities=AsyncMock(
+                    return_value=[
+                        {
+                            "Id": "test",
+                            "Published": "2026-01-01T10:01:00Z",
+                            "Target": {"Id": "car"},
+                            "Type": "Trip",
+                            "NameMap": {"cs": "Jízda"},
+                        }
+                    ]
+                ),
                 trips=AsyncMock(return_value=[trip]),
                 connect=AsyncMock(side_effect=MojioError),
             )
@@ -383,3 +395,100 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         await coordinator.async_refresh()
         self.assertEqual(self._value("ignition", "binary_sensor"), "on")
         self.assertEqual(hass.states.get(ignition).attributes, attrs)
+
+    async def test_local_archive_survives_reload_without_mojio_or_recorder(self):
+        self.assertNotIn("recorder", self.hass.config.components)
+        tracker = self._id("location", "device_tracker")
+        hass = self.hass
+        coordinator = self.entry.runtime_data
+        path = coordinator.archive.store.path
+        coordinator._handle_message(
+            {
+                "Id": "car",
+                "Speed": {
+                    "Unit": "KilometersPerHour",
+                    "Value": 42,
+                    "Timestamp": "2026-01-01T10:00:15Z",
+                },
+            }
+        )
+        MojioClient.trips.reset_mock()
+        MojioClient.activities.reset_mock()
+        MojioClient.activities.side_effect = MojioError
+        MojioClient.trips.side_effect = MojioError
+        MojioClient.account_id.side_effect = MojioError
+        self.assertTrue(await hass.config_entries.async_reload(self.entry.entry_id))
+        await hass.async_block_till_done()
+
+        async def service(name, **args):
+            result = await hass.services.async_call(
+                DOMAIN, name, {"entity_id": tracker, **args}, blocking=True, return_response=True
+            )
+            return result[tracker]
+
+        book = await service("get_trips", completed_only=True, include_polyline=True)
+        self.assertFalse(book["online"])
+        self.assertEqual(book["trips"][0]["polyline"], "test")
+        history = await service("get_trip_history", trip_start=book["trips"][0]["trip_start"])
+        self.assertIn(42, [x[1] for x in history["samples"]])
+        events = await service("get_activities")
+        self.assertEqual(events["activities"][0]["activity"], "Jízda")
+        MojioClient.activities.assert_not_awaited()
+        with patch(
+            "custom_components.chytre_auto.device_tracker.dt_util.now",
+            return_value=datetime(2026, 1, 7, tzinfo=UTC),
+        ):
+            stats = await service("get_consumption", period="month", limit=1, min_km=1)
+        self.assertEqual(stats["periods"][0]["count"], 1)
+        self.assertAlmostEqual(stats["periods"][0]["average"], 100 / 12)
+        MojioClient.trips.assert_not_awaited()
+        await hass.config_entries.async_remove(self.entry.entry_id)
+        self.assertFalse(await hass.async_add_executor_job(path.exists))
+
+    async def test_background_backfill_and_repeated_local_read(self):
+        # Nově přidaný vůz má více než jednu stránku. Při otevření nástěnky
+        # po dokončení importu se žádný požadavek na cestu neopakuje.
+        tracker = self._id("location", "device_tracker")
+        base = datetime(2026, 1, 3, 12, tzinfo=UTC)
+
+        def trip(n):
+            t = base - timedelta(minutes=n)
+            return {
+                "Id": f"new-{n}",
+                "StartTimestamp": t.isoformat(),
+                "EndTimestamp": (t + timedelta(seconds=30)).isoformat(),
+                "Completed": True,
+                "VehicleId": "car",
+                "Polyline": f"route-{n}",
+                "Distance": {"Value": 3, "Unit": "Kilometers"},
+                "FuelEfficiency": {"Value": 10, "Unit": "KilometerPerLiter"},
+            }
+
+        self.vehicle["LastTripId"] = "new-0"
+        MojioClient.trips.reset_mock()
+        MojioClient.trips.side_effect = [
+            [trip(n) for n in range(12)],
+            [trip(n) for n in range(12, 65)],
+        ]
+        archive = self.entry.runtime_data.archive
+        await self.entry.runtime_data.async_refresh()
+        await asyncio.wait_for(archive._active["car"], timeout=5)
+        self.assertEqual(MojioClient.trips.await_count, 2)
+        self.assertEqual(MojioClient.trips.await_args.kwargs["skip"], 1)
+        for _ in range(3):
+            result = await self.hass.services.async_call(
+                DOMAIN,
+                "get_trips",
+                {
+                    "entity_id": tracker,
+                    "offset": 50,
+                    "include_polyline": True,
+                    "limit": 5,
+                    "completed_only": True,
+                },
+                blocking=True,
+                return_response=True,
+            )
+            self.assertEqual(result[tracker]["trips"][0]["polyline"], "route-50")
+            self.assertTrue(result[tracker]["complete"])
+        self.assertEqual(MojioClient.trips.await_count, 2)
