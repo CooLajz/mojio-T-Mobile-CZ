@@ -726,3 +726,130 @@ test("Archivované měření jde otevřít bez historie HA i Mojio", async () =>
     feed.detach(card);
   }
 });
+
+test("Sloupec spotřeby filtruje jen knihu stejného vozu, včetně dalších stránek", async () => {
+  const id = "device_tracker.vuz",
+    calls = [];
+  const hass = {
+    connection: {},
+    callWS: async ({ service, service_data: params, target }) => {
+      const entity = target.entity_id;
+      let result;
+      if (service === "get_consumption") {
+        result = { periods: [{ start: params.period === "day" ? "2026-03-29" : "2026-03-01" }] };
+      } else if (service === "get_trip_history") {
+        result = { samples: [] };
+      } else {
+        calls.push({ entity, ...params });
+        result = {
+          trips: [record(120, 12, 8)],
+          total: params.period ? 63 : undefined,
+          more: !params.offset,
+        };
+      }
+      return { response: { [entity]: result } };
+    },
+  };
+  const card = {
+    kind: "spotreba",
+    period: "day",
+    entity: id,
+    count: 7,
+    minimum: 1.5,
+    hass,
+    render() {},
+  };
+  const day = subscribe(card, id),
+    month = subscribe({ ...card, period: "month" }, id);
+  const book = { kind: "jizdy", hass, render() {} };
+  const other = subscribe(book, "device_tracker.druhy");
+  let feed;
+  try {
+    await Promise.all([day.load(), month.load(), other.load()]);
+    day.togglePeriod("2026-03-29");
+    assert.equal(calls.length, 1);
+    assert.equal(other.filter, null);
+    feed = subscribe(book, id);
+    await feed.load();
+    assert.deepEqual(calls.at(-1), {
+      entity: id,
+      limit: 50,
+      offset: 0,
+      completed_only: true,
+      include_polyline: true,
+      period: "2026-03-29",
+    });
+    assert.equal(feed.total, 63);
+    feed.setFilter({ ...feed.filter, included: true });
+    await Promise.resolve();
+    await feed.load(50);
+    assert.equal(calls.at(-1).period, "2026-03-29");
+    assert.equal(calls.at(-1).consumption_min_km, 1.5);
+    assert.equal(calls.at(-1).offset, 50);
+    month.togglePeriod("2026-03-01");
+    await Promise.resolve();
+    assert.equal(day.selectedPeriod, null);
+    assert.equal(month.selectedPeriod, "2026-03-01");
+    assert.equal(calls.at(-1).period, "2026-03");
+    assert.equal(calls.at(-1).offset, 0);
+    assert.ok(!("consumption_min_km" in calls.at(-1)));
+    month.togglePeriod("2026-03-01");
+    assert.equal(feed.filter, null);
+    assert.ok(!("period" in calls.at(-1)));
+    assert.equal(calls.filter((q) => q.entity !== id).length, 1);
+  } finally {
+    feed?.detach(book);
+    other.detach(book);
+    day.detach();
+    month.detach();
+  }
+});
+
+test("Rychlé změny filtru nepřevezmou starý seznam ani pozdní trasu", async () => {
+  const id = "device_tracker.poloha",
+    lists = [],
+    histories = [];
+  const hass = {
+    callWS: ({ service }) =>
+      new Promise((resolve) => {
+        (service === "get_trips" ? lists : histories).push((data) =>
+          resolve({ response: { [id]: data } }),
+        );
+      }),
+  };
+  const book = { kind: "jizdy", hass, render() {} },
+    feed = subscribe(book, id);
+  const summary = subscribe({ kind: "spotreba", period: "day", minimum: 1, hass, render() {} }, id);
+  clearTimeout(summary.timer);
+  summary.current = { periods: [{ start: "2026-03-29" }, { start: "2026-03-30" }] };
+  try {
+    const initial = feed.load();
+    summary.togglePeriod("2026-03-29");
+    lists[1]({ trips: [record(0, 8, 7)], total: 1 });
+    await Promise.resolve();
+    assert.equal(feed.current.trip_distance, 8);
+    summary.togglePeriod("2026-03-30");
+    assert.equal(feed.current, null);
+    assert.equal(feed.pending, true);
+    lists[0]({ trips: [record(120, 12, 5)] });
+    await initial;
+    assert.equal(feed.busy, true);
+    lists[2]({ trips: [], total: 0 });
+    await Promise.resolve();
+    histories[0]({ samples: [[start, 44, 50, 14, 4]] });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(feed.trips.length, 0);
+    assert.equal(feed.total, 0);
+    assert.equal(feed.samples.length, 0);
+    assert.equal(feed.pending, false);
+    assert.equal(summary.selectedPeriod, "2026-03-30");
+    summary.detach();
+    assert.equal(feed.filter, null);
+    lists[3]({ trips: [record(240, 9, 7)] });
+    await Promise.resolve();
+    assert.equal(feed.current.trip_distance, 9);
+  } finally {
+    feed.detach(book);
+    if (summary.card) summary.detach();
+  }
+});

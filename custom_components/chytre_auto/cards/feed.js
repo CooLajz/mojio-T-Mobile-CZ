@@ -66,19 +66,36 @@ export function related(hass, entity) {
   return byKey;
 }
 
-// Souhrny mají vlastní filtr a stránku. Změna období nesmí přepínat jízdu na mapě.
+// Souhrny si ponechají vlastní stránku. Pouze výběr sloupce se sdílí s knihou vozu.
 export class PeriodFeed {
-  constructor(card) {
+  constructor(card, book) {
     this.card = card;
+    this.book = book;
+    book.summaries.add(this);
     this.hass = card.hass;
     this.offset = 0;
     this.request = 0;
     this.pending = true;
     this.timer = setTimeout(() => this.load(), 0);
   }
+  get selectedPeriod() {
+    return this.book.filter?.source === this ? this.book.filter.key : null;
+  }
+  togglePeriod(key) {
+    if (!this.current?.periods.some((row) => row.start === key)) return;
+    if (this.selectedPeriod === key) {
+      this.book.setFilter(null);
+      return;
+    }
+    const { period, minimum } = this.card;
+    this.book.setFilter({ source: this, key, period, minimum, included: false });
+  }
   detach() {
     clearTimeout(this.timer);
     this.request++;
+    this.book.summaries.delete(this);
+    if (this.selectedPeriod) this.book.setFilter(null);
+    this.book.cleanup();
     this.card = null;
   }
   async load(offset = this.offset) {
@@ -98,7 +115,8 @@ export class PeriodFeed {
       if (request !== this.request) return;
       const data = result.response?.[entity];
       if (!Array.isArray(data?.periods) || !data.periods.length) throw Error();
-      if (offset !== this.offset) card.selectedPeriod = null;
+      if (this.selectedPeriod && !data.periods.some((row) => row.start === this.selectedPeriod))
+        this.book.setFilter(null);
       this.offset = offset;
       this.current = data;
       this.error = false;
@@ -119,13 +137,13 @@ const connections = new WeakMap();
 
 // Karty historie jednoho vozu sdílejí výběr, dotazy i pozici v grafu pouze v tomto okně.
 export function subscribe(card, entity) {
-  if (card.kind === "spotreba" && card.period !== "trip") return new PeriodFeed(card);
   const hass = card.hass,
     key = hass.connection ?? hass;
   if (!connections.has(key)) connections.set(key, new Map());
   const feeds = connections.get(key);
   if (!feeds.has(entity)) feeds.set(entity, new Feed(entity, () => feeds.delete(entity)));
   const feed = feeds.get(entity);
+  if (card.kind === "spotreba" && card.period !== "trip") return new PeriodFeed(card, feed);
   feed.cards.add(card);
   feed.hass = hass;
   feed.schedule();
@@ -137,12 +155,11 @@ class Feed {
     this.entity = entity;
     this.remove = remove;
     this.cards = new Set();
-    this.trips = [];
-    this.offset = 0;
-    this.pending = true;
+    this.summaries = new Set();
+    this.filter = null;
+    this.listId = 0;
     this.historyId = 0;
-    this.current = null;
-    this.clearHistory();
+    this.invalidate();
   }
   get map() {
     return [...this.cards].some((c) => c.kind === "jizdy");
@@ -163,10 +180,37 @@ class Feed {
   }
   detach(card) {
     this.cards.delete(card);
-    if (!this.cards.size) {
-      this.remove();
-      clearTimeout(this.timer);
-      this.clearHistory();
+    this.cleanup();
+  }
+  cleanup() {
+    if (this.cards.size) return;
+    this.invalidate();
+    if (!this.summaries.size) this.remove();
+  }
+  invalidate() {
+    clearTimeout(this.timer);
+    this.listId++;
+    this.busy = false;
+    this.loaded = false;
+    this.pending = true;
+    this.error = false;
+    this.offset = 0;
+    this.trips = [];
+    this.current = null;
+    this.total = null;
+    this.more = false;
+    this.clearHistory();
+  }
+  setFilter(next) {
+    const previous = this.filter;
+    this.filter = next;
+    this.invalidate();
+    for (const summary of this.summaries) {
+      if (summary === previous?.source || summary === next?.source) summary.card.render();
+    }
+    if (this.cards.size) {
+      this.notify();
+      this.load();
     }
   }
   schedule() {
@@ -196,17 +240,24 @@ class Feed {
     if (this.busy || !this.cards.size) return;
     clearTimeout(this.timer);
     this.busy = true;
+    const id = ++this.listId;
     const include = this.map;
+    const filter = this.filter;
+    const params = { limit: 50, include_polyline: include, completed_only: true, offset };
+    if (filter) {
+      params.period = filter.period === "month" ? filter.key.slice(0, 7) : filter.key;
+      if (filter.included) params.consumption_min_km = filter.minimum;
+    }
     try {
       const result = await this.hass.callWS({
         type: "call_service",
         domain: "chytre_auto",
         service: "get_trips",
-        service_data: { limit: 50, include_polyline: include, completed_only: true, offset },
+        service_data: params,
         target: { entity_id: this.entity },
         return_response: true,
       });
-      if (!this.cards.size) return;
+      if (id !== this.listId || !this.cards.size) return;
       const records = result.response?.[this.entity]?.trips;
       if (!Array.isArray(records)) throw new Error("Chybí odpověď služby");
       this.error = false;
@@ -215,6 +266,7 @@ class Feed {
       this.pending = false;
       const latest = offset !== this.offset || !this.current || this.current === this.trips[0];
       this.more = result.response[this.entity].more;
+      this.total = result.response[this.entity].total;
       this.online = result.response[this.entity].online;
       this.complete = result.response[this.entity].complete;
       this.offset = offset;
@@ -228,7 +280,7 @@ class Feed {
         selected.end === this.current.end &&
         selected.polyline === this.current.polyline;
       this.trips = next;
-      // Krátce po dojezdu může Recorder ještě doplnit zpožděné vzorky.
+      // Krátce po dojezdu může archiv ještě doplnit zpožděné vzorky.
       if (
         same &&
         this.historyRequested &&
@@ -241,12 +293,14 @@ class Feed {
         this.select(selected);
       }
     } catch {
-      this.error = true;
-      this.pending = false;
-      this.notify();
+      if (id === this.listId) {
+        this.error = true;
+        this.pending = false;
+        this.notify();
+      }
     } finally {
-      this.busy = false;
-      if (this.cards.size) {
+      if (id === this.listId) this.busy = false;
+      if (id === this.listId && this.cards.size) {
         const wait = this.error
           ? 30000
           : this.map && !include

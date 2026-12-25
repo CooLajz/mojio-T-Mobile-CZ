@@ -67,6 +67,10 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
                 vol.Optional("live", default=False): cv.boolean,
             }
         if action == "get_trips":
+            fields[vol.Optional("period")] = cv.string
+            fields[vol.Optional("consumption_min_km")] = vol.All(
+                vol.Coerce(float), vol.Range(min=0, max=10000)
+            )
             fields[vol.Optional("completed_only", default=False)] = cv.boolean
             fields[vol.Optional("include_route", default=False)] = cv.boolean
             fields[vol.Optional("include_polyline", default=False)] = cv.boolean

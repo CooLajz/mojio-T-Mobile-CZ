@@ -7,7 +7,13 @@ from unittest import TestCase
 from zoneinfo import ZoneInfo
 
 from custom_components.chytre_auto.api import MojioError
-from custom_components.chytre_auto.trip_store import HEAD, PAGE, ArchiveError, TripStore
+from custom_components.chytre_auto.trip_store import (
+    HEAD,
+    PAGE,
+    ArchiveError,
+    TripStore,
+    period_bounds,
+)
 
 NOW = datetime(2026, 3, 30, 12, tzinfo=ZoneInfo("Europe/Prague"))
 
@@ -80,6 +86,56 @@ class TripStoreTest(TestCase):
         prev = self.store.consumption("a", NOW, "month", 3, 1, 0)["periods"]
         self.assertEqual([x["start"] for x in prev], ["2025-12-01", "2026-01-01", "2026-02-01"])
         self.assertEqual([x["count"] for x in prev], [0, 0, 1])
+
+        bounds = period_bounds("2026-03-29", NOW.tzinfo)
+        self.assertEqual(bounds[1] - bounds[0], 23 * 3600)
+        filtered = self.store.trips("a", 10, 0, False, False, bounds)
+        self.assertEqual(filtered["total"], days[1]["count"])
+        self.assertEqual(
+            [x["trip_start"] for x in filtered["trips"]],
+            [datetime.fromisoformat(t).isoformat() for t in times[1:3]],
+        )
+        begin, end = period_bounds("2026-10-25", NOW.tzinfo)
+        self.assertEqual(end - begin, 25 * 3600)
+        self.assertEqual(
+            period_bounds("2025-12", NOW.tzinfo)[1], period_bounds("2026-01-01", NOW.tzinfo)[0]
+        )
+        for bad in ("2026", "2026-13", "2026-02-29", "2026-3", "2026-03-01T10:00"):
+            with self.assertRaises(ValueError):
+                period_bounds(bad, NOW.tzinfo)
+
+    def test_filter_before_pagination_and_match_average(self):
+        stamp = NOW.replace(month=2, day=15)
+        trips = [row(i, start=stamp - timedelta(minutes=i)) for i in range(63)]
+        trips.extend(
+            [
+                row(63, km=1, start=stamp - timedelta(hours=2)),
+                row(64, average=None, start=stamp - timedelta(hours=3)),
+            ]
+        )
+        self.store.save_page("a", [row(100 + i) for i in range(60)] + trips)
+        self.store.save_page("b", [row(1, start=stamp)])
+        bounds = period_bounds("2026-02", NOW.tzinfo)
+        first = self.store.trips("a", 50, 0, False, True, bounds)
+        last = self.store.trips("a", 50, 50, False, True, bounds)
+        self.assertTrue(first["more"])
+        self.assertFalse(last["more"])
+        self.assertEqual(first["total"], 65)
+        self.assertEqual(last["total"], 65)
+        self.assertEqual(
+            [t["trip_start"] for t in first["trips"] + last["trips"]],
+            [
+                datetime.fromisoformat(t["StartTimestamp"]).astimezone(UTC).isoformat()
+                for t in trips
+            ],
+        )
+        self.assertNotIn("start", first["trips"][0])
+        self.assertEqual(first["trips"][0]["polyline"], "coded")
+        summary = self.store.consumption("a", NOW, "month", 1, 1, 1)["periods"][0]
+        included = self.store.trips("a", 50, 50, False, False, bounds, 1)
+        self.assertEqual(included["total"], summary["count"])
+        self.assertEqual(len(included["trips"]), 13)
+        self.assertEqual(summary["missing"], 1)
 
     def test_resume_and_catch_up_after_long_outage(self):
         s = self.store

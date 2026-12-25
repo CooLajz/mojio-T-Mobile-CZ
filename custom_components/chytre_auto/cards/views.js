@@ -66,6 +66,9 @@ export function formatter(hass) {
 }
 
 const icons = {
+  calendar:
+    '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h3"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
   pin: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.6"/>',
   meter:
     '<path d="M2 19a10.5 10.5 0 1 1 20 0M5 10l1 1m6-5v1m7 3-6 6M2 19h2m16 0h2"/><circle cx="12" cy="17" r="1"/>',
@@ -290,24 +293,26 @@ function bars(rows) {
 }
 
 const tripCount = (n) => (n === 1 ? "1 jízda" : n + " " + (n >= 2 && n <= 4 ? "jízdy" : "jízd"));
+function periodLabel(key, monthly, short = false, compact = false) {
+  // Datum odjezdu již odpovídá časovému pásmu HA.
+  const [y, m, d] = key.split("-").map(Number);
+  if (monthly)
+    return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("cs-CZ", {
+      month: short ? "short" : "long",
+      year: short ? undefined : "numeric",
+      timeZone: "UTC",
+    });
+  if (short && compact) return d + ".";
+  return d + ". " + m + "." + (short ? "" : " " + y);
+}
 function periodView(card) {
   const { feed } = card,
     data = feed.current,
     rows = data.periods;
   const monthly = card.period === "month";
-  // Identifikátor dne je již z časového pásma HA, nesmí se převádět podruhé.
-  const label = (row, short = false) => {
-    const [y, m, d] = row.start.split("-").map(Number);
-    if (monthly)
-      return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("cs-CZ", {
-        month: short ? "short" : "long",
-        year: short ? undefined : "numeric",
-        timeZone: "UTC",
-      });
-    if (short && card.width < 380 && rows.length <= 7) return d + ".";
-    return d + ". " + m + "." + (short ? "" : " " + y);
-  };
-  const selected = rows.find((row) => row.start === card.selectedPeriod);
+  const label = (row, short = false) =>
+    periodLabel(row.start, monthly, short, card.width < 380 && rows.length <= 7);
+  const selected = rows.find((row) => row.start === feed.selectedPeriod);
   const stats = periodStats(selected ? [selected] : rows);
   const range = rows.length === 1 ? label(rows[0]) : label(rows[0]) + " – " + label(rows.at(-1));
   const title = selected ? label(selected) : range;
@@ -380,9 +385,37 @@ export function legend(colored) {
       <div>${speedStops.map(([v]) => `<span style="left:${speedRatio(v) * 100}%">${v}</span>`).join("")}</div>
     </div><span>km/h</span></div>`;
 }
+function bookFilter(feed) {
+  const filter = feed.filter;
+  if (!filter) return "";
+  const period = periodLabel(filter.key, filter.period === "month");
+  const count = Number.isInteger(feed.total) ? " · " + tripCount(feed.total) : "";
+  const km = number(filter.minimum, Number.isInteger(filter.minimum) ? 0 : 1, " km");
+  return `<div class="book-filter">
+    <div><strong>${icon("calendar")}${period}${count}</strong>
+      <button data-action="clear-period" aria-label="Zrušit filtr období">Zrušit filtr ${icon("close")}</button></div>
+    <button data-action="included" role="switch" aria-checked="${filter.included}">
+      <i aria-hidden="true"></i>Jen jízdy z průměru${filter.minimum ? " (nad " + km + ")" : ""}</button>
+    </div>`;
+}
+
 export function book(card) {
   const { feed, fmt, count } = card;
   const heading = `<header><h2>Kniha jízd</h2>${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}</header>`;
+  const filter = bookFilter(feed);
+  if (!feed.current) {
+    const message = feed.pending
+      ? "Načítání jízd…"
+      : feed.filter?.included
+        ? "Do průměru za toto období nevstupuje žádná jízda."
+        : "V tomto období nejsou žádné dokončené jízdy.";
+    return (
+      heading +
+      filter +
+      (feed.error ? "" : '<div class="empty">' + message + "</div>") +
+      (feed.pending ? "" : archiveNotice(feed))
+    );
+  }
   const map = feed.route.length
     ? '<div class="map-slot"></div>' + legend(feed.lines.length)
     : `<div class="empty">${feed.loading ? "Načítání trasy…" : "Pro tuto jízdu chybí trasa."}</div>`;
@@ -397,6 +430,7 @@ export function book(card) {
     .join("");
   return (
     heading +
+    filter +
     map +
     `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>
     <div class="entries">${rows}</div></div>

@@ -14,6 +14,7 @@ from .data import (
     trip_details,
 )
 from .entity import CarEntity, setup_entities
+from .trip_store import period_bounds
 
 PARALLEL_UPDATES = 0
 
@@ -87,18 +88,39 @@ class CarTracker(CarEntity, TrackerEntity):
         return await self._read(self.coordinator.archive.store.history, when, live)
 
     async def async_get_trips(
-        self, limit, include_route, include_polyline=False, completed_only=False, offset=0
+        self,
+        limit,
+        include_route,
+        include_polyline=False,
+        completed_only=False,
+        offset=0,
+        period=None,
+        consumption_min_km=None,
     ):
+        try:
+            bounds = period_bounds(period, dt_util.now().tzinfo) if period is not None else None
+        except (ValueError, OverflowError):
+            raise HomeAssistantError(
+                "Zadejte den ve formátu RRRR-MM-DD nebo měsíc ve formátu RRRR-MM."
+            ) from None
         car = self.coordinator.data.get(self.car_id)
         current = car.vehicle.get("CurrentTrip") if car else None
         if (
             completed_only
+            or bounds is not None
+            or consumption_min_km is not None
             or offset
             or not self.coordinator.rest_available
             or not (current or self.values.get("driving"))
         ):
             return await self._read(
-                self.coordinator.archive.store.trips, limit, offset, include_route, include_polyline
+                self.coordinator.archive.store.trips,
+                limit,
+                offset,
+                include_route,
+                include_polyline,
+                bounds,
+                consumption_min_km,
             )
         self._check_account()
         try:

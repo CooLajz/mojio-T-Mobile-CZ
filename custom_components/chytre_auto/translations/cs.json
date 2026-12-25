@@ -312,6 +312,14 @@
         "completed_only": {
           "name": "Pouze dokončené jízdy",
           "description": "Čte místní archiv i během aktivní jízdy."
+        },
+        "period": {
+          "name": "Den nebo měsíc odjezdu",
+          "description": "Zadejte RRRR-MM-DD nebo RRRR-MM. Jízdy se řadí podle odjezdu v časovém pásmu Home Assistantu."
+        },
+        "consumption_min_km": {
+          "name": "Pouze jízdy zahrnuté do průměru",
+          "description": "Zadejte hranici délky v km. Zahrnou se pouze delší jízdy s údajem o spotřebě."
         }
       }
     },

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
@@ -38,6 +39,20 @@ def periods(today: date, monthly: bool, limit: int, offset: int) -> list[date]:
         return date(year, month + 1, 1)
 
     return [boundary(n) for n in range(offset + limit - 1, offset - 2, -1)]
+
+
+def period_edges(dates, zone) -> list[float]:
+    return [datetime.combine(day, datetime.min.time(), zone).timestamp() for day in dates]
+
+
+def period_bounds(key: str, zone) -> tuple[float, float]:
+    """Stejné půlnoční hranice pro sloupec spotřeby i stránku knihy jízd."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?", key):
+        raise ValueError
+    monthly = len(key) == 7
+    day = date.fromisoformat(key + "-01" if monthly else key)
+    begin, end = period_edges(periods(day, monthly, 1, 0), zone)
+    return begin, end
 
 
 class TripStore:
@@ -227,11 +242,35 @@ class TripStore:
                 **self._status(db, ACTIVITIES),
             }
 
-    def trips(self, car, limit, offset, include_route, include_polyline):
+    def trips(
+        self,
+        car,
+        limit,
+        offset,
+        include_route,
+        include_polyline,
+        bounds=None,
+        consumption_min_km=None,
+    ):
+        where = "car=?"
+        args = [car]
+        if bounds is not None:
+            where += " AND start>=? AND start<?"
+            args.extend(bounds)
+        if consumption_min_km is not None:
+            where += " AND km>? AND fuel IS NOT NULL"
+            args.append(consumption_min_km)
         with self.connect() as db:
+            # Filtr patří před stránkování i výběr nejnovějších 50 záznamů.
+            db.execute("BEGIN")
+            total = (
+                db.execute(f"SELECT count(*) FROM trips WHERE {where}", args).fetchone()[0]
+                if bounds is not None
+                else None
+            )
             rows = db.execute(
-                "SELECT info FROM trips WHERE car=? ORDER BY start DESC,id LIMIT ? OFFSET ?",
-                (car, limit + 1, offset),
+                f"SELECT info FROM trips WHERE {where} ORDER BY start DESC,id LIMIT ? OFFSET ?",
+                (*args, limit + 1, offset),
             ).fetchall()
             result = []
             for (info,) in rows[:limit]:
@@ -242,11 +281,16 @@ class TripStore:
                     if not include_polyline:
                         record.pop("polyline", None)
                 result.append(record)
-            return {"trips": result, "more": len(rows) > limit, **self._status(db, car)}
+            return {
+                "trips": result,
+                "more": len(rows) > limit,
+                **({"total": total} if total is not None else {}),
+                **self._status(db, car),
+            }
 
     def consumption(self, car, now, period, limit, offset, min_km):
         dates = periods(now.date(), period == "month", limit, offset)
-        edges = [datetime.combine(d, datetime.min.time(), now.tzinfo).timestamp() for d in dates]
+        edges = period_edges(dates, now.tzinfo)
         groups = []
         with self.connect() as db:
             for i, day in enumerate(dates[:-1]):

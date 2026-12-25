@@ -18,6 +18,17 @@ get_trips:
           min: 0
           max: 50000
           mode: box
+    period:
+      selector:
+        text:
+    consumption_min_km:
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 0.1
+          mode: box
+          unit_of_measurement: km
     completed_only:
       default: false
       selector:

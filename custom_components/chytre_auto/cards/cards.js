@@ -123,7 +123,6 @@ class AutoCard extends HTMLElement {
   changePeriod(period) {
     this.release();
     this.period = period;
-    this.selectedPeriod = null;
     this.refresh(true);
   }
   setConfig(config) {
@@ -144,7 +143,6 @@ class AutoCard extends HTMLElement {
       throw new Error("Zvolte denní či měsíční přehled nebo jednotlivé jízdy.");
     if (this.entity !== config.entity || this.kind === "spotreba") this.release();
     this.period = config.period ?? "day";
-    this.selectedPeriod = null;
     this.entity = config.entity;
     this.config = config;
     this.minimum = config.min_km ?? 1;
@@ -243,14 +241,17 @@ class AutoCard extends HTMLElement {
       html = kinds[this.kind][2];
     let body;
     if (this.kind === "prehled" || this.kind === "zive") body = html(this);
-    else if (feed.pending) body = '<div class="empty">Načítání jízd…</div>';
+    else if (feed.pending && !(this.kind === "jizdy" && feed.filter))
+      body = '<div class="empty">Načítání jízd…</div>';
     else {
       body =
-        feed.current || this.kind === "spotreba"
+        feed.current || this.kind === "spotreba" || (this.kind === "jizdy" && feed.filter)
           ? html(this)
           : feed.error
             ? ""
-            : '<div class="empty">Zatím není k dispozici dokončená jízda.</div>';
+            : feed.filter
+              ? '<div class="empty">Pro vybrané období nejsou k dispozici jízdy.</div>'
+              : '<div class="empty">Zatím není k dispozici dokončená jízda.</div>';
       if (feed.error || (feed.historyError && this.kind !== "spotreba")) {
         body += `<div class="note">${feed.error ? "Knihu jízd se nepodařilo aktualizovat." : "Nelze načíst historii polohy z archivu."}
           <button class="retry" data-action="retry">Zkusit znovu</button></div>`;
@@ -258,8 +259,12 @@ class AutoCard extends HTMLElement {
     }
     const scroll = this.content.querySelector(".entries")?.scrollTop ?? 0;
     const bars = this.content.querySelector(".bars")?.scrollLeft;
-    const focused = this.shadowRoot.activeElement?.dataset.periodKey;
+    const focused = this.shadowRoot.activeElement?.dataset;
     this.content.innerHTML = body;
+    if (focused?.action === "included" || focused?.action === "clear-period")
+      this.content
+        .querySelector(`[data-action="${focused.action}"]`)
+        ?.focus({ preventScroll: true });
     const slot = this.content.querySelector(".map-slot");
     if (slot) {
       if (!this.map) {
@@ -286,9 +291,9 @@ class AutoCard extends HTMLElement {
     const columns = this.content.querySelector(".bars");
     if (columns) {
       columns.scrollLeft = bars ?? columns.scrollWidth;
-      if (focused)
+      if (focused?.periodKey)
         [...columns.querySelectorAll("button")]
-          .find((b) => b.dataset.periodKey === focused)
+          .find((b) => b.dataset.periodKey === focused.periodKey)
           ?.focus({ preventScroll: true });
     }
     const graph = this.content.querySelector(".chart");
@@ -364,13 +369,19 @@ class AutoCard extends HTMLElement {
       return;
     }
     if (button.dataset.periodKey) {
-      this.selectedPeriod =
-        this.selectedPeriod === button.dataset.periodKey ? null : button.dataset.periodKey;
-      this.render();
+      this.feed.togglePeriod(button.dataset.periodKey);
+      return;
+    }
+    if (action === "clear-period") {
+      this.feed.setFilter(null);
+      return;
+    }
+    if (action === "included") {
+      const filter = this.feed.filter;
+      this.feed.setFilter({ ...filter, included: !filter.included });
       return;
     }
     if (action === "older" || action === "newer") {
-      this.selectedPeriod = null;
       this.feed.load(
         Math.max(0, this.feed.offset + (action === "older" ? this.count : -this.count)),
       );

@@ -13,6 +13,7 @@ from homeassistant import bootstrap, loader
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.chytre_auto import DOMAIN
@@ -267,6 +268,17 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         self.assertNotIn("start", trip)
         self.assertNotIn("end", trip)
 
+        MojioClient.trips.reset_mock()
+        result = await self.hass.services.async_call(
+            DOMAIN,
+            "get_trips",
+            {"entity_id": tracker, "period": "2026-01"},
+            blocking=True,
+            return_response=True,
+        )
+        self.assertEqual(result[tracker]["total"], 1)
+        MojioClient.trips.assert_not_awaited()
+
     async def test_config_flow_entities_and_history(self):
         """Prověří nastavení, entity a historii při nedostupném WebSocketu."""
         tracker = self._id("location", "device_tracker")
@@ -428,6 +440,14 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
 
         book = await service("get_trips", completed_only=True, include_polyline=True)
         self.assertFalse(book["online"])
+        day = await service("get_trips", period="2026-01-01", include_polyline=True)
+        self.assertEqual(day["trips"], book["trips"])
+        month = await service("get_trips", period="2026-01", consumption_min_km=3)
+        self.assertEqual(month["total"], 0)
+        self.assertEqual(month["trips"], [])
+        self.assertEqual((await service("get_trips", period="2025-12"))["total"], 0)
+        with self.assertRaises(HomeAssistantError):
+            await service("get_trips", period="2026-02-30")
         self.assertEqual(book["trips"][0]["polyline"], "test")
         history = await service("get_trip_history", trip_start=book["trips"][0]["trip_start"])
         self.assertIn(42, [x[1] for x in history["samples"]])

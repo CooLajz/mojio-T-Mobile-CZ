@@ -312,6 +312,14 @@
         "completed_only": {
           "name": "Completed trips only",
           "description": "Read the local archive even while driving."
+        },
+        "period": {
+          "name": "Departure day or month",
+          "description": "Enter YYYY-MM-DD or YYYY-MM. Trips are grouped by departure in the Home Assistant time zone."
+        },
+        "consumption_min_km": {
+          "name": "Only trips included in consumption",
+          "description": "Set a distance threshold in km. Include only longer trips with known fuel use."
         }
       }
     },
