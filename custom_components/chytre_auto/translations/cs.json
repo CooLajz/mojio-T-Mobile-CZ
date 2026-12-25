@@ -1,0 +1,311 @@
+{
+  "title": "Chytré auto – T-Mobile CZ",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Chytré auto – T-Mobile CZ",
+        "description": "Zadejte přihlašovací údaje ke službě Chytré auto, které používáte na českém webu Mojio.",
+        "data": {
+          "username": "E-mail, telefon nebo uživatelské jméno",
+          "password": "Heslo"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Obnovení přihlášení",
+        "description": "Zadejte aktuální údaje ke stejnému účtu Chytré auto.",
+        "data": {
+          "username": "E-mail, telefon nebo uživatelské jméno",
+          "password": "Heslo"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Přihlášení se nezdařilo. Ověřte údaje na webu Chytré auto.",
+      "cannot_connect": "Služba Mojio není dostupná. Zkuste to prosím později.",
+      "no_vehicles": "K účtu není připojeno žádné vozidlo."
+    },
+    "abort": {
+      "already_configured": "Tento účet už je nastavený.",
+      "unique_id_mismatch": "Přihlaste se ke stejnému účtu jako při prvním nastavení.",
+      "reauth_successful": "Přihlášení bylo obnoveno."
+    }
+  },
+  "entity": {
+    "device_tracker": {
+      "location": {
+        "name": "Poloha"
+      }
+    },
+    "binary_sensor": {
+      "driving": {
+        "name": "Probíhá jízda"
+      },
+      "ignition": {
+        "name": "Zapalování"
+      },
+      "parked": {
+        "name": "Zaparkováno"
+      },
+      "idling": {
+        "name": "Volnoběh"
+      },
+      "tow": {
+        "name": "Odtah"
+      },
+      "disturbance": {
+        "name": "Otřes"
+      },
+      "accident": {
+        "name": "Nehoda"
+      },
+      "harsh_event": {
+        "name": "Prudký manévr"
+      },
+      "crash_alerts": {
+        "name": "Upozornění na nehodu"
+      },
+      "engine_warning": {
+        "name": "Kontrolka motoru"
+      },
+      "battery_connected": {
+        "name": "Připojení autobaterie"
+      },
+      "adapter_connected": {
+        "name": "Připojení adaptéru"
+      },
+      "websocket": {
+        "name": "Spojení s Mojio přes WebSocket"
+      },
+      "moving": {
+        "name": "V pohybu"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Stav vozidla",
+        "state": {
+          "stopped": "Stojí",
+          "parked": "Zaparkováno",
+          "driving": "Jede",
+          "moving": "V pohybu",
+          "idling": "Volnoběh",
+          "offline": "Bez spojení"
+        }
+      },
+      "speed": {
+        "name": "Rychlost"
+      },
+      "rpm": {
+        "name": "Otáčky motoru"
+      },
+      "battery": {
+        "name": "Napětí autobaterie"
+      },
+      "battery_risk": {
+        "name": "Riziko vybití autobaterie",
+        "state": {
+          "none": "Žádné",
+          "low": "Nízké",
+          "medium": "Střední",
+          "high": "Vysoké"
+        }
+      },
+      "diagnostic_codes": {
+        "name": "Počet chybových kódů"
+      },
+      "odometer": {
+        "name": "Stav tachometru podle Mojio"
+      },
+      "virtual_odometer": {
+        "name": "Vzdálenost od instalace"
+      },
+      "initial_odometer": {
+        "name": "Výchozí stav tachometru"
+      },
+      "consumption": {
+        "name": "Spotřeba podle Mojio"
+      },
+      "virtual_consumption": {
+        "name": "Vypočtená průměrná spotřeba"
+      },
+      "fuel_used": {
+        "name": "Vypočtené množství spotřebovaného paliva"
+      },
+      "fuel_level": {
+        "name": "Hladina paliva"
+      },
+      "acceleration": {
+        "name": "Zrychlení"
+      },
+      "deceleration": {
+        "name": "Zpomalení"
+      },
+      "heading": {
+        "name": "Směr jízdy"
+      },
+      "altitude": {
+        "name": "Nadmořská výška"
+      },
+      "accuracy": {
+        "name": "Přesnost polohy"
+      },
+      "position_time": {
+        "name": "Čas zaměření polohy"
+      },
+      "last_contact": {
+        "name": "Poslední spojení"
+      },
+      "parked_since": {
+        "name": "Začátek parkování"
+      },
+      "signal": {
+        "name": "Síla mobilního signálu"
+      },
+      "satellites": {
+        "name": "Počet satelitů GPS"
+      },
+      "gps_status": {
+        "name": "Stav GPS",
+        "state": {
+          "locked": "Poloha zaměřena",
+          "unlocked": "Bez zaměření",
+          "searching": "Vyhledávání"
+        }
+      },
+      "gps_hdop": {
+        "name": "Horizontální přesnost GPS (HDOP)"
+      },
+      "gps_speed": {
+        "name": "Rychlost podle GPS"
+      },
+      "gps_hardware_accuracy": {
+        "name": "Přesnost přijímače GPS"
+      },
+      "adapter_contact": {
+        "name": "Poslední spojení adaptéru"
+      },
+      "adapter_model": {
+        "name": "Model adaptéru"
+      },
+      "firmware": {
+        "name": "Firmware adaptéru"
+      },
+      "model_year": {
+        "name": "Modelový rok"
+      },
+      "engine": {
+        "name": "Motor"
+      },
+      "fuel_type": {
+        "name": "Druh paliva"
+      },
+      "transmission": {
+        "name": "Převodovka"
+      },
+      "cylinders": {
+        "name": "Počet válců"
+      },
+      "activity": {
+        "name": "Poslední událost"
+      },
+      "activity_time": {
+        "name": "Čas poslední události"
+      },
+      "trip_start": {
+        "name": "Začátek poslední jízdy"
+      },
+      "trip_end": {
+        "name": "Konec poslední jízdy"
+      },
+      "trip_distance": {
+        "name": "Délka poslední jízdy"
+      },
+      "trip_duration": {
+        "name": "Doba poslední jízdy"
+      },
+      "trip_average_speed": {
+        "name": "Průměrná rychlost při poslední jízdě"
+      },
+      "trip_max_speed": {
+        "name": "Nejvyšší rychlost při poslední jízdě"
+      },
+      "trip_max_rpm": {
+        "name": "Nejvyšší otáčky při poslední jízdě"
+      },
+      "trip_consumption": {
+        "name": "Spotřeba při poslední jízdě"
+      },
+      "trip_acceleration": {
+        "name": "Nejvyšší zrychlení při poslední jízdě"
+      },
+      "trip_deceleration": {
+        "name": "Nejvyšší zpomalení při poslední jízdě"
+      },
+      "trip_harsh_accelerations": {
+        "name": "Prudká zrychlení při poslední jízdě"
+      },
+      "trip_harsh_brakes": {
+        "name": "Prudká brzdění při poslední jízdě"
+      },
+      "trip_idling": {
+        "name": "Počet stání na volnoběh při poslední jízdě"
+      },
+      "speed_time": {
+        "name": "Čas měření rychlosti"
+      },
+      "vin": {
+        "name": "VIN"
+      },
+      "license_plate": {
+        "name": "Registrační značka"
+      },
+      "accelerometer_x": {
+        "name": "Zrychlení v ose X"
+      },
+      "accelerometer_y": {
+        "name": "Zrychlení v ose Y"
+      },
+      "accelerometer_z": {
+        "name": "Zrychlení v ose Z"
+      },
+      "accelerometer_magnitude": {
+        "name": "Velikost zrychlení z akcelerometru"
+      },
+      "trip_harsh_turns": {
+        "name": "Prudká zatáčení při poslední jízdě"
+      },
+      "trip_idle_duration": {
+        "name": "Doba volnoběhu při poslední jízdě"
+      },
+      "push_time": {
+        "name": "Poslední zpráva z WebSocketu"
+      }
+    }
+  },
+  "services": {
+    "get_trips": {
+      "name": "Načíst knihu jízd",
+      "description": "Vrátí nejnovější jízdy vybraných vozidel.",
+      "fields": {
+        "limit": {
+          "name": "Počet záznamů",
+          "description": "Zadejte nejvyšší počet záznamů na vozidlo od 1 do 50."
+        },
+        "include_route": {
+          "name": "Zahrnout trasu",
+          "description": "Zahrne počáteční a cílovou adresu, souřadnice a kódovanou trasu."
+        }
+      }
+    },
+    "get_activities": {
+      "name": "Načíst události",
+      "description": "Vybere události vozidla z posledních 100 záznamů účtu.",
+      "fields": {
+        "limit": {
+          "name": "Počet záznamů",
+          "description": "Zadejte nejvyšší počet záznamů na vozidlo od 1 do 50."
+        }
+      }
+    }
+  }
+}

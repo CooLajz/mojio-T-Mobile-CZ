@@ -1,0 +1,53 @@
+name: Ověření integrace
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    name: HACS · vlastní integrace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
+        with:
+          category: integration
+          comment: "false"
+
+  hassfest:
+    name: Home Assistant · Hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
+
+  tests:
+    name: Home Assistant · ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [minimum, stable]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Instalace Home Assistantu
+        run: |
+          requirement=homeassistant
+          if [[ "${{ matrix.version }}" == "minimum" ]]; then
+            minimum=$(jq -er .homeassistant hacs.json)
+            requirement="homeassistant==$minimum"
+          fi
+          python -m pip install "$requirement"
+      - name: Testy integrace
+        run: python -m unittest discover -s tests -v

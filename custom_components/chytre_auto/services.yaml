@@ -1,0 +1,31 @@
+get_trips:
+  target:
+    entity:
+      integration: chytre_auto
+      domain: device_tracker
+  fields:
+    limit:
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box
+    include_route:
+      default: false
+      selector:
+        boolean:
+
+get_activities:
+  target:
+    entity:
+      integration: chytre_auto
+      domain: device_tracker
+  fields:
+    limit:
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box

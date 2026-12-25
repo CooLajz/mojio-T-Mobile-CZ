@@ -1,0 +1,311 @@
+{
+  "title": "Chytré auto – T-Mobile CZ",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Chytré auto – T-Mobile CZ",
+        "description": "Enter your credentials for the Czech Chytré auto web portal.",
+        "data": {
+          "username": "Email, phone or username",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "Enter the current credentials for the same Chytré auto account.",
+        "data": {
+          "username": "Email, phone or username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Sign-in failed. Check your credentials in the web portal.",
+      "cannot_connect": "Mojio is unavailable. Try again later.",
+      "no_vehicles": "There are no vehicles on this account."
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "unique_id_mismatch": "Sign in with the original account.",
+      "reauth_successful": "Sign-in restored."
+    }
+  },
+  "entity": {
+    "device_tracker": {
+      "location": {
+        "name": "Location"
+      }
+    },
+    "binary_sensor": {
+      "driving": {
+        "name": "Driving"
+      },
+      "ignition": {
+        "name": "Ignition"
+      },
+      "parked": {
+        "name": "Parked"
+      },
+      "idling": {
+        "name": "Idling"
+      },
+      "tow": {
+        "name": "Tow detected"
+      },
+      "disturbance": {
+        "name": "Disturbance"
+      },
+      "accident": {
+        "name": "Crash detected"
+      },
+      "harsh_event": {
+        "name": "Harsh event"
+      },
+      "crash_alerts": {
+        "name": "Crash alerts enabled"
+      },
+      "engine_warning": {
+        "name": "Check engine"
+      },
+      "battery_connected": {
+        "name": "Battery connection"
+      },
+      "adapter_connected": {
+        "name": "Adapter connection"
+      },
+      "websocket": {
+        "name": "Mojio WebSocket connection"
+      },
+      "moving": {
+        "name": "Moving"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Vehicle status",
+        "state": {
+          "stopped": "Stopped",
+          "parked": "Parked",
+          "driving": "Driving",
+          "moving": "Moving",
+          "idling": "Idling",
+          "offline": "Offline"
+        }
+      },
+      "speed": {
+        "name": "Speed"
+      },
+      "rpm": {
+        "name": "Engine speed"
+      },
+      "battery": {
+        "name": "Battery voltage"
+      },
+      "battery_risk": {
+        "name": "Battery risk",
+        "state": {
+          "none": "None",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "diagnostic_codes": {
+        "name": "Diagnostic code count"
+      },
+      "odometer": {
+        "name": "Mojio odometer"
+      },
+      "virtual_odometer": {
+        "name": "Distance since installation"
+      },
+      "initial_odometer": {
+        "name": "Initial odometer"
+      },
+      "consumption": {
+        "name": "Fuel consumption"
+      },
+      "virtual_consumption": {
+        "name": "Calculated average fuel consumption"
+      },
+      "fuel_used": {
+        "name": "Calculated fuel used"
+      },
+      "fuel_level": {
+        "name": "Fuel level"
+      },
+      "acceleration": {
+        "name": "Acceleration"
+      },
+      "deceleration": {
+        "name": "Deceleration"
+      },
+      "heading": {
+        "name": "Heading"
+      },
+      "altitude": {
+        "name": "Altitude"
+      },
+      "accuracy": {
+        "name": "Position accuracy"
+      },
+      "position_time": {
+        "name": "Position timestamp"
+      },
+      "last_contact": {
+        "name": "Last contact"
+      },
+      "parked_since": {
+        "name": "Parked since"
+      },
+      "signal": {
+        "name": "Cellular signal bars"
+      },
+      "satellites": {
+        "name": "GPS satellites"
+      },
+      "gps_status": {
+        "name": "GPS status",
+        "state": {
+          "locked": "Locked",
+          "unlocked": "Unlocked",
+          "searching": "Searching"
+        }
+      },
+      "gps_hdop": {
+        "name": "GPS horizontal dilution of precision"
+      },
+      "gps_speed": {
+        "name": "GPS speed"
+      },
+      "gps_hardware_accuracy": {
+        "name": "GPS receiver accuracy"
+      },
+      "adapter_contact": {
+        "name": "Last adapter contact"
+      },
+      "adapter_model": {
+        "name": "Adapter model"
+      },
+      "firmware": {
+        "name": "Adapter firmware"
+      },
+      "model_year": {
+        "name": "Model year"
+      },
+      "engine": {
+        "name": "Engine"
+      },
+      "fuel_type": {
+        "name": "Fuel type"
+      },
+      "transmission": {
+        "name": "Transmission"
+      },
+      "cylinders": {
+        "name": "Cylinder count"
+      },
+      "activity": {
+        "name": "Last activity"
+      },
+      "activity_time": {
+        "name": "Last activity time"
+      },
+      "trip_start": {
+        "name": "Last trip start"
+      },
+      "trip_end": {
+        "name": "Last trip end"
+      },
+      "trip_distance": {
+        "name": "Last trip distance"
+      },
+      "trip_duration": {
+        "name": "Last trip duration"
+      },
+      "trip_average_speed": {
+        "name": "Last trip average speed"
+      },
+      "trip_max_speed": {
+        "name": "Last trip maximum speed"
+      },
+      "trip_max_rpm": {
+        "name": "Last trip maximum RPM"
+      },
+      "trip_consumption": {
+        "name": "Last trip fuel consumption"
+      },
+      "trip_acceleration": {
+        "name": "Last trip maximum acceleration"
+      },
+      "trip_deceleration": {
+        "name": "Last trip maximum deceleration"
+      },
+      "trip_harsh_accelerations": {
+        "name": "Last trip harsh accelerations"
+      },
+      "trip_harsh_brakes": {
+        "name": "Last trip harsh braking events"
+      },
+      "trip_idling": {
+        "name": "Last trip idle events"
+      },
+      "speed_time": {
+        "name": "Speed timestamp"
+      },
+      "vin": {
+        "name": "VIN"
+      },
+      "license_plate": {
+        "name": "License plate"
+      },
+      "accelerometer_x": {
+        "name": "X-axis acceleration"
+      },
+      "accelerometer_y": {
+        "name": "Y-axis acceleration"
+      },
+      "accelerometer_z": {
+        "name": "Z-axis acceleration"
+      },
+      "accelerometer_magnitude": {
+        "name": "Accelerometer magnitude"
+      },
+      "trip_harsh_turns": {
+        "name": "Last trip harsh turns"
+      },
+      "trip_idle_duration": {
+        "name": "Last trip idle duration"
+      },
+      "push_time": {
+        "name": "Last WebSocket message"
+      }
+    }
+  },
+  "services": {
+    "get_trips": {
+      "name": "Get trips",
+      "description": "Return the most recent trips of the selected vehicles.",
+      "fields": {
+        "limit": {
+          "name": "Record limit",
+          "description": "Maximum number of records per vehicle, from 1 to 50."
+        },
+        "include_route": {
+          "name": "Include route",
+          "description": "Include start and end addresses, coordinates and encoded polyline."
+        }
+      }
+    },
+    "get_activities": {
+      "name": "Get activities",
+      "description": "Select vehicle activities from the latest 100 account records.",
+      "fields": {
+        "limit": {
+          "name": "Record limit",
+          "description": "Maximum number of records per vehicle, from 1 to 50."
+        }
+      }
+    }
+  }
+}

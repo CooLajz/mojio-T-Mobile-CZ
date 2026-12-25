@@ -1,0 +1,56 @@
+"""Stavy jízdy, výstrahy a připojení."""
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass as Class,
+)
+from homeassistant.components.binary_sensor import (
+    BinarySensorEntity,
+    BinarySensorEntityDescription,
+)
+from homeassistant.const import EntityCategory
+
+from .entity import CarEntity, setup_entities
+
+PARALLEL_UPDATES = 0
+DIAGNOSTIC = EntityCategory.DIAGNOSTIC
+
+BINARY_SENSORS = (
+    BinarySensorEntityDescription(key="driving", icon="mdi:car-arrow-right"),
+    BinarySensorEntityDescription(key="moving", device_class=Class.MOVING),
+    BinarySensorEntityDescription(key="ignition", icon="mdi:car-key"),
+    BinarySensorEntityDescription(key="parked", icon="mdi:parking"),
+    BinarySensorEntityDescription(key="idling", icon="mdi:engine-outline"),
+    BinarySensorEntityDescription(key="tow", device_class=Class.PROBLEM, icon="mdi:tow-truck"),
+    BinarySensorEntityDescription(key="disturbance", device_class=Class.VIBRATION),
+    BinarySensorEntityDescription(
+        key="accident", device_class=Class.PROBLEM, icon="mdi:car-emergency"
+    ),
+    BinarySensorEntityDescription(key="harsh_event", icon="mdi:car-brake-alert"),
+    BinarySensorEntityDescription(
+        key="engine_warning", device_class=Class.PROBLEM, icon="mdi:engine"
+    ),
+    BinarySensorEntityDescription(
+        key="battery_connected", device_class=Class.CONNECTIVITY, icon="mdi:car-battery"
+    ),
+    BinarySensorEntityDescription(
+        key="adapter_connected", device_class=Class.CONNECTIVITY, entity_category=DIAGNOSTIC
+    ),
+    BinarySensorEntityDescription(
+        key="crash_alerts", icon="mdi:bell-alert", entity_category=DIAGNOSTIC
+    ),
+    BinarySensorEntityDescription(
+        key="websocket", device_class=Class.CONNECTIVITY, entity_category=DIAGNOSTIC
+    ),
+)
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    setup_entities(entry, async_add_entities, CarBinarySensor, BINARY_SENSORS)
+
+
+class CarBinarySensor(CarEntity, BinarySensorEntity):
+    @property
+    def is_on(self) -> bool | None:
+        if self.key == "websocket":
+            return self.coordinator.connected
+        return self.values.get(self.key)

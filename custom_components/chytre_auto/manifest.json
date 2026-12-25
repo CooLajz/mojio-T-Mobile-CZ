@@ -1,0 +1,20 @@
+{
+  "domain": "chytre_auto",
+  "name": "Chytré auto – T-Mobile CZ",
+  "categories": [
+    "vehicles_transport.cars_evs"
+  ],
+  "codeowners": [
+    "@CooLajz"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
+  "documentation": "https://github.com/CooLajz/mojio-T-Mobile-CZ#readme",
+  "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/CooLajz/mojio-T-Mobile-CZ/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

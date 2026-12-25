@@ -1,0 +1,294 @@
+"""Převody měření Mojio pro senzory a knihu jízd."""
+
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from math import isfinite
+from typing import Any
+
+from .api import JSON
+
+STALE_AFTER = timedelta(minutes=5)
+
+
+def obj(value: Any) -> JSON:
+    return value if isinstance(value, dict) else {}
+
+
+def number(value: Any) -> float | None:
+    if type(value) in (float, int) and isfinite(value):
+        return value
+    return None
+
+
+def flag(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def timestamp(value: Any) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        if parsed.tzinfo:
+            return parsed.astimezone(UTC)
+    return None
+
+
+def measurement(field: Any, units: dict[str, float]) -> float | None:
+    """Upřednostní základní jednotku včetně platné nulové hodnoty."""
+    field = obj(field)
+    for prefix in ("Base", ""):
+        value = number(field.get(prefix + "Value"))
+        unit = field.get(prefix + "Unit")
+        factor = units.get(unit) if isinstance(unit, str) else None
+        if value is not None and factor is not None:
+            return round(value * factor, 4)
+    return None
+
+
+KM = {"Meters": 0.001, "Kilometers": 1, "Miles": 1.609344}
+METERS = {"Meters": 1, "Feet": 0.3048}
+KPH = {"KilometersPerHour": 1, "MilesPerHour": 1.609344, "MetersPerSecond": 3.6}
+RPM = {"RevolutionsPerMinute": 1}
+ACCELERATION = {"KilometersPerHourPerSecond": 1 / 3.6, "MetersPerSecondSquared": 1}
+
+
+def consumption(field: Any) -> float | None:
+    km_per_litre = measurement(field, {"KilometerPerLiter": 1, "KilometersPerLiter": 1})
+    if km_per_litre is not None:
+        return round(100 / km_per_litre, 2) if km_per_litre > 0 else None
+    return measurement(field, {"LitersPer100Kilometers": 1})
+
+
+def duration(value: Any) -> float | None:
+    """Mojio používá formát TimeSpan, u delších jízd včetně počtu dnů."""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"(?:(\d+)\.)?(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)", value)
+    if not match:
+        return None
+    days, hours, minutes, seconds = match.groups()
+    return int(days or 0) * 86400 + int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def coordinates(location: JSON) -> tuple[float | None, float | None]:
+    lat, lng = number(location.get("Lat")), number(location.get("Lng"))
+    if lat is None or lng is None or abs(lat) > 90 or abs(lng) > 180 or (lat == lng == 0):
+        return None, None
+    return lat, lng
+
+
+def driving(vehicle: JSON, now: datetime) -> bool | None:
+    """Rozliší aktivní jízdu od parkování. Po ztrátě kontaktu ukončí platnost kladného stavu."""
+    status = obj(vehicle.get("VehicleStatus")).get("Value")
+    parked = flag(obj(vehicle.get("ParkedState")).get("Value"))
+    if parked or status in ("Stopped", "Parked"):
+        return False
+    last_contact = timestamp(vehicle.get("LastContactTime"))
+    if last_contact is None or now - last_contact > STALE_AFTER:
+        return None
+    if status in ("Driving", "Moving") or vehicle.get("CurrentTrip"):
+        return True
+    if parked is False and obj(vehicle.get("IgnitionState")).get("Value") is True:
+        return True
+    return None
+
+
+def moving(vehicle: JSON, now: datetime) -> bool | None:
+    """Rozliší skutečný pohyb od čekání v průběhu jízdy."""
+    speed = obj(vehicle.get("Speed"))
+    value = measurement(speed, KPH)
+    if obj(vehicle.get("ParkedState")).get("Value") is True:
+        return False
+    measured = timestamp(speed.get("Timestamp"))
+    if value is None or measured is None or now - measured > STALE_AFTER:
+        return None
+    return value > 0
+
+
+def trip_values(trip: JSON) -> JSON:
+    distance = measurement(trip.get("Distance"), KM)
+    seconds = duration(trip.get("Duration"))
+    speed = None
+    if distance is not None and seconds and seconds > 0:
+        speed = round(distance * 3600 / seconds, 2)
+    result = {
+        "trip_start": timestamp(trip.get("StartTimestamp")),
+        "trip_end": timestamp(trip.get("EndTimestamp")),
+        "trip_distance": distance,
+        "trip_duration": seconds,
+        "trip_average_speed": speed,
+        "trip_max_speed": measurement(trip.get("MaxSpeed"), KPH),
+        "trip_max_rpm": measurement(trip.get("MaxRPM"), RPM),
+        "trip_acceleration": measurement(trip.get("MaxAcceleration"), ACCELERATION),
+        "trip_deceleration": measurement(trip.get("MaxDeceleration"), ACCELERATION),
+        "trip_consumption": consumption(trip.get("FuelEfficiency")),
+        "trip_harsh_accelerations": number(trip.get("HarshAcclCount")),
+        "trip_harsh_brakes": number(trip.get("HarshDecelCount")),
+        "trip_idling": number(trip.get("IdlingCount")),
+    }
+    if isinstance(events := trip.get("IdleEvents"), list):
+        if result["trip_idling"] is None:
+            result["trip_idling"] = len(events)
+        durations = [
+            measurement(
+                obj(obj(e).get("IdleState")).get("Duration"),
+                {
+                    "Milliseconds": 0.001,
+                    "Seconds": 1,
+                    "Minutes": 60,
+                },
+            )
+            for e in events
+        ]
+        if None not in durations:
+            result["trip_idle_duration"] = sum(durations)
+    # U počtu nula Mojio často vynechá souhrn, ale vrátí seznam manévrů.
+    if isinstance(harsh := trip.get("HarshEvents"), list):
+        types = [obj(obj(e).get("HarshEventState")).get("EventType") for e in harsh]
+        if None not in types:
+            for key, event in (
+                ("trip_harsh_accelerations", "Acceleration"),
+                ("trip_harsh_brakes", "Deceleration"),
+                ("trip_harsh_turns", "Turning"),
+            ):
+                if result.get(key) is None:
+                    result[key] = types.count(event)
+    return result
+
+
+def trip_details(trip: JSON, include_route: bool) -> JSON:
+    """Citlivou trasu vrací pouze na vyžádání mimo stav senzorů."""
+    result = trip_values(trip)
+    for key in ("trip_start", "trip_end"):
+        if result[key]:
+            result[key] = result[key].isoformat()
+    result["completed"] = flag(trip.get("Completed"))
+    for side in ("Start", "End"):
+        result[side.lower() + "_odometer_km"] = measurement(trip.get(side + "Odometer"), KM)
+        if include_route:
+            location = obj(trip.get(side + "Location"))
+            lat, lng = coordinates(location)
+            result[side.lower()] = {
+                "latitude": lat,
+                "longitude": lng,
+                "address": obj(location.get("Address")).get("FormattedAddress"),
+            }
+    if include_route:
+        result["polyline"] = trip.get("Polyline")
+    return result
+
+
+def activity_values(activity: JSON) -> JSON:
+    names = obj(activity.get("NameMap"))
+    name = names.get("cs") or names.get("en") or activity.get("Name") or activity.get("Type")
+    return {
+        "activity": name[:255] if isinstance(name, str) else None,
+        "activity_time": timestamp(activity.get("Published"))
+        or timestamp(activity.get("StartTime")),
+    }
+
+
+def activities_by_car(activities: list[JSON]) -> dict[str, list[JSON]]:
+    result: dict[str, list[JSON]] = {}
+    for activity in activities:
+        car_id = obj(activity.get("Target")).get("Id")
+        if isinstance(car_id, str):
+            result.setdefault(car_id, []).append(activity)
+    for items in result.values():
+        items.sort(key=lambda item: item.get("Published") or "", reverse=True)
+    return result
+
+
+@dataclass
+class Car:
+    """Aktuální snímek vozidla, adaptéru a poslední dokončené jízdy."""
+
+    vehicle: JSON
+    device: JSON
+    trip: JSON
+    activity: JSON
+
+    values: JSON = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.values = self.readings(datetime.now(UTC))
+
+    def readings(self, now: datetime) -> JSON:
+        v = self.vehicle
+        d = self.device
+        location = obj(v.get("Location"))
+        battery = obj(v.get("Battery"))
+        gps = obj(d.get("GPSRadio"))
+        details = obj(v.get("VinDetails"))
+        codes = v.get("DiagnosticCodes")
+        lat, lng = coordinates(location)
+        result = {
+            "latitude": lat,
+            "longitude": lng,
+            "status": obj(v.get("VehicleStatus")).get("Value"),
+            "driving": driving(v, now),
+            "moving": moving(v, now),
+            "ignition": flag(obj(v.get("IgnitionState")).get("Value")),
+            "parked": flag(obj(v.get("ParkedState")).get("Value")),
+            "idling": flag(obj(v.get("IdleState")).get("Value")),
+            "tow": flag(obj(v.get("TowState")).get("Value")),
+            "disturbance": flag(obj(v.get("DisturbanceState")).get("Value")),
+            "accident": flag(obj(v.get("AccidentState")).get("Value")),
+            "harsh_event": flag(obj(v.get("HarshEventState")).get("Value")),
+            "crash_alerts": flag(v.get("IsCrashDetectionAlertActivated")),
+            "engine_warning": flag(v.get("MilStatus")),
+            "battery_connected": flag(battery.get("Connected")),
+            "adapter_connected": flag(obj(d.get("ConnectedState")).get("Value")),
+            "battery": measurement(battery, {"Volts": 1, "MilliVolts": 0.001}),
+            "battery_risk": battery.get("RiskSeverity"),
+            "diagnostic_codes": len(codes) if isinstance(codes, list) else None,
+            "speed": measurement(v.get("Speed"), KPH),
+            "rpm": measurement(v.get("RPM"), RPM),
+            "odometer": measurement(v.get("Odometer"), KM),
+            "virtual_odometer": measurement(v.get("VirtualOdometer"), KM),
+            "initial_odometer": measurement(v.get("InitialOdometer"), KM),
+            "consumption": consumption(v.get("FuelEfficiency")),
+            "virtual_consumption": consumption(v.get("VirtualFuelEfficiency")),
+            "fuel_used": measurement(v.get("VirtualFuelConsumption"), {"Liter": 1, "Liters": 1}),
+            "fuel_level": measurement(v.get("FuelLevel"), {"Percent": 1, "Percentage": 1, "%": 1}),
+            "acceleration": measurement(v.get("Acceleration"), ACCELERATION),
+            "deceleration": measurement(v.get("Deceleration"), ACCELERATION),
+            "heading": measurement(
+                v.get("Heading") or location.get("Heading"), {"Degree": 1, "Degrees": 1}
+            ),
+            "altitude": number(location.get("Altitude")),
+            "accuracy": measurement(location.get("Accuracy"), METERS),
+            "gps_status": location.get("Status"),
+            "position_time": timestamp(location.get("Timestamp")),
+            "last_contact": timestamp(v.get("LastContactTime")),
+            "speed_time": timestamp(obj(v.get("Speed")).get("Timestamp")),
+            "parked_since": timestamp(obj(v.get("ParkedState")).get("Timestamp"))
+            if obj(v.get("ParkedState")).get("Value")
+            else None,
+            "adapter_contact": timestamp(d.get("LastContactTime")),
+            "signal": number(obj(d.get("CellularRadio")).get("ReceiveSignalBars")),
+            "satellites": number(gps.get("NumberOfSatellitesForPositionFix")),
+            "gps_hdop": number(gps.get("HorizontalDilutionOfPrecision")),
+            "gps_speed": measurement(gps.get("Speed"), KPH),
+            "gps_hardware_accuracy": number(gps.get("HardwareAccuracyInMeters")),
+            "model_year": number(details.get("Year")),
+            "vin": v.get("VIN"),
+            "license_plate": v.get("LicensePlate"),
+            "engine": details.get("Engine"),
+            "fuel_type": details.get("FuelType"),
+            "transmission": details.get("Transmission"),
+            "cylinders": number(details.get("Cylinders")),
+            "adapter_model": d.get("HardwareType"),
+            "firmware": d.get("MainFirmware"),
+            **trip_values(self.trip),
+            **activity_values(self.activity),
+        }
+        accelerometer = obj(v.get("Accelerometer"))
+        for axis in ("X", "Y", "Z", "Magnitude"):
+            result["accelerometer_" + axis.lower()] = measurement(
+                accelerometer.get(axis), {"GUnits": 9.80665}
+            )
+        return result

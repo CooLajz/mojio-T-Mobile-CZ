@@ -1,0 +1,54 @@
+"""Chytré auto – T-Mobile CZ."""
+
+import voluptuous as vol
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import service
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
+
+from .api import MojioClient, restrict_socket_redirects
+from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
+
+PLATFORMS = (Platform.DEVICE_TRACKER, Platform.BINARY_SENSOR, Platform.SENSOR)
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+def create_client(hass: HomeAssistant, data, *, auto_cleanup=True) -> MojioClient:
+    session = async_create_clientsession(
+        hass, auto_cleanup=auto_cleanup, middlewares=(restrict_socket_redirects,)
+    )
+    return MojioClient(session, data[CONF_USERNAME], data[CONF_PASSWORD])
+
+
+async def async_setup(hass: HomeAssistant, config) -> bool:
+    for action in ("get_trips", "get_activities"):
+        fields = {
+            vol.Optional("limit", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=50))
+        }
+        if action == "get_trips":
+            fields[vol.Optional("include_route", default=False)] = cv.boolean
+        service.async_register_platform_entity_service(
+            hass,
+            DOMAIN,
+            action,
+            entity_domain=Platform.DEVICE_TRACKER,
+            func="async_" + action,
+            schema=fields,
+            supports_response=SupportsResponse.ONLY,
+        )
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool:
+    client = create_client(hass, entry.data)
+    coordinator = ChytreAutoCoordinator(hass, entry, client)
+    await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_create_background_task(hass, coordinator.run_socket(), "Mojio WebSocket")
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool:
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
