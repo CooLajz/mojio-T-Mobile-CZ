@@ -1,11 +1,14 @@
 """Zavedení integrace do Home Assistantu bez připojení k účtu Mojio."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from homeassistant import bootstrap, loader
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED
@@ -81,6 +84,111 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
 
     def _value(self, key, platform="sensor"):
         return self.hass.states.get(self._id(key, platform)).state
+
+    async def _open_socket(self):
+        """Skutečné spojení s místním serverem, který odpovídá na PING i bez dat."""
+        sockets = []
+
+        async def handler(request):
+            socket = web.WebSocketResponse()
+            await socket.prepare(request)
+            sockets.append(socket)
+            async for _ in socket:
+                pass
+            return socket
+
+        app = web.Application()
+        app.router.add_get("/", handler)
+        server = await self.enterAsyncContext(TestServer(app))
+
+        async def connect():
+            return await self.entry.runtime_data.client.session.ws_connect(server.make_url("/"))
+
+        MojioClient.connect.reset_mock()
+        MojioClient.connect.side_effect = connect
+        self.clock = self.enterContext(
+            patch("custom_components.chytre_auto.coordinator.monotonic", return_value=1000)
+        )
+        self.assertTrue(await self.hass.config_entries.async_reload(self.entry.entry_id))
+        self.addAsyncCleanup(self.hass.config_entries.async_unload, self.entry.entry_id)
+        await self._wait_for(lambda: self.entry.runtime_data.connected)
+        return self.entry.runtime_data, sockets
+
+    async def _wait_for(self, condition):
+        async with asyncio.timeout(3):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+    def _drive(self):
+        self.vehicle.update(
+            {
+                "LastContactTime": datetime.now(UTC).isoformat(),
+                "VehicleStatus": {"Value": "Driving"},
+                "IgnitionState": {"Value": True},
+                "ParkedState": {"Value": False},
+            }
+        )
+
+    async def test_silent_socket_reconnects_for_one_driving_car(self):
+        """Druhý vůz neudrží nefunkční odběr a obnovu vyvolá jen potvrzená jízda."""
+        other = {**self.vehicle, "Id": "other", "Name": "Druhé auto"}
+        MojioClient.vehicles.return_value = [self.vehicle, other]
+        coordinator, sockets = await self._open_socket()
+        self._drive()
+        self.clock.return_value = 1029
+        await coordinator.async_refresh()
+        self.assertEqual(self._value("driving", "binary_sensor"), "on")
+        self.assertFalse(coordinator.last_silence_reconnect)
+        await sockets[0].send_json({"Id": "other", "Battery": {"Value": 13}})
+        await self._wait_for(lambda: "other" in coordinator.push_times)
+        self.clock.return_value = 1030
+        await coordinator.async_refresh()
+        await self._wait_for(
+            lambda: len(sockets) == 2 and sockets[0].closed and coordinator.connected
+        )
+        self.assertEqual(set(coordinator.last_silence_reconnect), {"car"})
+        sensor = self.hass.states.get(self._id("websocket", "binary_sensor"))
+        self.assertEqual(sensor.state, "on")
+        self.assertIn("last_silence_reconnect_at", sensor.attributes)
+        self.assertEqual(self._value("driving", "binary_sensor"), "on")
+        self.assertEqual(float(self._value("battery")), 12)
+        self.assertNotIn("car", coordinator.push_times)
+
+        # Po obnovení přijímá nové spojení skutečné zprávy a REST běží dále.
+        await sockets[1].send_json({"Id": "car", "Battery": {"Value": 13.6}})
+        await self._wait_for(lambda: "car" in coordinator.push_times)
+        self.assertEqual(float(self._value("battery")), 13.6)
+        self.clock.return_value = 1329
+        await coordinator.async_refresh()
+        self.assertFalse(sockets[1].closed)
+        self.assertEqual(MojioClient.connect.await_count, 2)
+        self.clock.return_value = 1330
+        self._drive()
+        await coordinator.async_refresh()
+        await self._wait_for(
+            lambda: len(sockets) == 3 and sockets[1].closed and coordinator.connected
+        )
+        self.assertEqual(MojioClient.connect.await_count, 3)
+
+    async def test_socket_kept_for_parked_live_and_stale_data(self):
+        coordinator, sockets = await self._open_socket()
+        self.clock.return_value = 1100
+        await coordinator.async_refresh()  # zaparkováno
+        self._drive()
+        await sockets[0].send_json(self.vehicle)
+        await self._wait_for(lambda: "car" in coordinator.push_times)
+        self.clock.return_value = 1129
+        await coordinator.async_refresh()  # nedávná zpráva
+        self.clock.return_value = 1140
+        MojioClient.vehicles.side_effect = MojioError
+        await coordinator.async_refresh()  # hodnota zachovaná při výpadku REST
+        self.assertEqual(self._value("driving", "binary_sensor"), "on")
+        MojioClient.vehicles.side_effect = None
+        self.vehicle["LastContactTime"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        await coordinator.async_refresh()  # opožděná odpověď, novější zpráva má přednost
+        self.assertFalse(coordinator.last_silence_reconnect)
+        self.assertEqual(MojioClient.connect.await_count, 1)
+        self.assertFalse(sockets[0].closed)
 
     async def test_config_flow_entities_and_history(self):
         """Prověří nastavení, entity a historii při nedostupném WebSocketu."""

@@ -54,6 +54,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class CarBinarySensor(CarEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self):
+        if self.key == "websocket":
+            when = self.coordinator.last_silence_reconnect.get(self.car_id)
+            return {"last_silence_reconnect_at": when.isoformat()} if when else None
         if self.key != "ignition" or not self.values.get("ignition_source"):
             return None
         measured = self.values.get("ignition_measured")

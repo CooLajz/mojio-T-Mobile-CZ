@@ -35,6 +35,10 @@ Při první jízdě porovnejte **Poslední zprávu z WebSocketu** a **Čas zamě
 
 Živé zprávy integrace zpracovává ihned po přijetí. Přibližně každých 30 sekund ověřuje stav všech vozidel i přes REST, včetně zaparkovaných vozů. Údaje adaptéru a události kontroluje přibližně po dvou minutách. Při výpadku WebSocketu opakuje pokusy o spojení po 5 sekundách a interval postupně prodlužuje až na 5 minut. Zpoždění na straně adaptéru nebo Mojio může být delší než interval kontroly.
 
+Pokud REST potvrdí probíhající jízdu a přes otevřený WebSocket už alespoň 30 sekund nepřišla aktualizace daného vozu, integrace spojení automaticky obnoví. Ticho měří pro každý vůz zvlášť od otevření spojení nebo od poslední přijaté aktualizace. Kontrola probíhá při načtení přes REST. Zaparkovaný vůz obnovu nevyvolá. Spojení je společné pro celý účet, proto se při chybějících datech obnovuje nejvýše jednou za pět minut. Během obnovy zůstávají poslední měření dostupná.
+
+U vozu, který obnovu vyvolal, najdete v atributech entity **Spojení s Mojio přes WebSocket** čas posledního takového pokusu `last_silence_reconnect_at`. Atribut se zobrazí po prvním pokusu a platí do restartu nebo znovunačtení integrace.
+
 Pokud se začátek jízdy objeví se zpožděním, otevřete entitu **Zapalování**. Po první zjištěné změně mezi zapnutým a vypnutým stavem najdete v atributech zdroj změny `last_change_source` (`websocket` nebo `rest`), čas měření podle Mojio `last_change_measured_at` a čas zjištění změny integrací `last_change_detected_at`. Čas měření může chybět. Při zapnutém zapalování a nulové rychlosti může být **Probíhá jízda** zapnuté a **V pohybu** vypnuté.
 
 ## Obnova po restartu

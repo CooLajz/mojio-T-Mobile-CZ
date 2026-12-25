@@ -21,6 +21,8 @@ DOMAIN = "chytre_auto"
 _LOGGER = logging.getLogger(__name__)
 POLL_INTERVAL = timedelta(seconds=30)
 DETAILS_INTERVAL = timedelta(minutes=2)
+PUSH_SILENCE_SECONDS = 30
+RECONNECT_COOLDOWN_SECONDS = 300
 DEVICE_FIELDS = (
     "ConnectedState",
     "LastContactTime",
@@ -85,6 +87,12 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         )
         self.client = client
         self.connected = False
+        self._socket: aiohttp.ClientWebSocketResponse | None = None
+        self._socket_opened = 0.0
+        self._last_live: dict[str, float] = {}
+        self._next_reconnect = 0.0
+        self._restart_requested = False
+        self.last_silence_reconnect: dict[str, datetime] = {}
         self.rest_available = False
         self.ready = asyncio.Event()
         self._store = state_store(hass, entry)
@@ -212,6 +220,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
 
         # Zpráva WebSocketu mohla dorazit i během načítání doplňkových údajů.
         fleet = {}
+        driving_ids: set[str] = set()
         for vehicle in vehicles:
             car_id = vehicle["Id"]
             old = (self.data or {}).get(car_id)
@@ -229,11 +238,50 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             if activities is not None:
                 activity = next(iter(activities.get(car_id, [])), {})
             car = Car(vehicle, device, trips.get(car_id, {}), activity)
+            # Vyřazený starší snímek a hodnoty obnovené z disku jízdu nepotvrzují.
+            if car.values["driving"] is True and (old is None or vehicle is not old.vehicle):
+                driving_ids.add(car_id)
             if old:
                 car.keep_readings(old, source="rest")
             fleet[car_id] = old if old == car else car
         self.push_times = {k: t for k, t in self.push_times.items() if k in fleet}
+        self._last_live = {k: t for k, t in self._last_live.items() if k in fleet}
+        self.last_silence_reconnect = {
+            k: t for k, t in self.last_silence_reconnect.items() if k in fleet
+        }
+        self._check_socket(driving_ids)
         return fleet
+
+    def _check_socket(self, driving_ids: set[str]) -> None:
+        """Obnoví společné spojení, pokud se od jedoucího vozu nedostávají data."""
+        socket = self._socket
+        if (
+            not driving_ids
+            or socket is None
+            or socket.closed
+            or self._restart_requested
+            or self._closed
+            or self.hass.is_stopping
+        ):
+            return
+        now = monotonic()
+        if now < self._next_reconnect:
+            return
+        silent = {
+            car_id
+            for car_id in driving_ids
+            if now - self._last_live.get(car_id, self._socket_opened) >= PUSH_SILENCE_SECONDS
+        }
+        if not silent:
+            return
+        self._restart_requested = True
+        self._next_reconnect = now + RECONNECT_COOLDOWN_SECONDS
+        self.last_silence_reconnect.update(dict.fromkeys(silent, datetime.now(UTC)))
+        _LOGGER.info("REST potvrdil jízdu bez živých dat, obnovuji spojení s Mojio.")
+        # Ukončení odblokuje čtení v _listen. Nové spojení naváže pouze run_socket.
+        self.config_entry.async_create_background_task(
+            self.hass, socket.close(), "Obnovení WebSocketu Mojio"
+        )
 
     def _set_connected(self, connected: bool) -> None:
         if self.connected != connected:
@@ -257,6 +305,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         if vehicle is old.vehicle:
             return
         self.push_times[car_id] = datetime.now(UTC)
+        self._last_live[car_id] = monotonic()
         car = replace(old, vehicle=vehicle)
         car.keep_readings(old, source="websocket")
         self.data = {**self.data, car_id: car}
@@ -271,6 +320,9 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
 
     async def _listen(self) -> None:
         async with await self.client.connect() as socket:
+            self._socket = socket
+            self._socket_opened = monotonic()
+            self._last_live.clear()
             self._set_connected(True)
             async for msg in socket:
                 if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
@@ -288,7 +340,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             await self.async_refresh()
             await self.ready.wait()
         delay = 5
-        while not self.hass.is_stopping:
+        while not self._closed and not self.hass.is_stopping:
             start = monotonic()
             try:
                 await self._listen()
@@ -299,9 +351,15 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
                 _LOGGER.debug("WebSocket není dostupný, pokračuje pravidelné načítání.")
             finally:
                 was_connected = self.connected
+                self._socket = None
                 self._set_connected(False)
-            if self.hass.is_stopping:
+            if self._closed or self.hass.is_stopping:
                 return
+            if self._restart_requested:
+                # REST právě uspěl. První pokus o obnovu může proběhnout ihned.
+                self._restart_requested = False
+                delay = 5
+                continue
             if was_connected:
                 await self.async_request_refresh()
             if monotonic() - start > 60:
