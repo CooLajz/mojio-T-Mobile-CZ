@@ -294,6 +294,10 @@
           "name": "Record limit",
           "description": "Maximum number of records per vehicle, from 1 to 50."
         },
+        "include_polyline": {
+          "name": "Include polyline",
+          "description": "Returns the encoded route. To include addresses as well, select Include route."
+        },
         "include_route": {
           "name": "Include route",
           "description": "Include start and end addresses, coordinates and encoded polyline."

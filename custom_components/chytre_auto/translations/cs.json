@@ -294,6 +294,10 @@
           "name": "Počet záznamů",
           "description": "Zadejte nejvyšší počet záznamů na vozidlo od 1 do 50."
         },
+        "include_polyline": {
+          "name": "Zahrnout čáru trasy",
+          "description": "Vrátí kódovanou trasu. Pro přidání adres zvolte také možnost Zahrnout trasu."
+        },
         "include_route": {
           "name": "Zahrnout trasu",
           "description": "Zahrne počáteční a cílovou adresu, souřadnice a kódovanou trasu."

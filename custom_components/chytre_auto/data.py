@@ -160,7 +160,7 @@ def trip_values(trip: JSON) -> JSON:
     return result
 
 
-def trip_details(trip: JSON, include_route: bool) -> JSON:
+def trip_details(trip: JSON, include_route: bool, *, include_polyline: bool = False) -> JSON:
     """Citlivou trasu vrací pouze na vyžádání mimo stav senzorů."""
     result = trip_values(trip)
     for key in ("trip_start", "trip_end"):
@@ -177,7 +177,7 @@ def trip_details(trip: JSON, include_route: bool) -> JSON:
                 "longitude": lng,
                 "address": obj(location.get("Address")).get("FormattedAddress"),
             }
-    if include_route:
+    if include_route or include_polyline:
         result["polyline"] = trip.get("Polyline")
     return result
 

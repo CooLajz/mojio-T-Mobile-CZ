@@ -40,27 +40,37 @@ class CarTracker(CarEntity, TrackerEntity):
     @property
     def extra_state_attributes(self):
         when = self.values.get("position_time")
+        measured = self.values.get("speed_time")
         return {
             "position_time": when.isoformat() if when else None,
             "heading": self.values.get("heading"),
             "speed_kmh": self.values.get("speed"),
+            "speed_time": measured.isoformat() if measured else None,
         }
 
     def _check_account(self) -> None:
         if not self.coordinator.ready.is_set() or not self.available:
             raise HomeAssistantError("Vyčkejte na ověření účtu a načtení vozidel z Mojio.")
 
-    async def async_get_trips(self, limit, include_route):
+    async def async_get_trips(self, limit, include_route, include_polyline=False):
         self._check_account()
         try:
             trips = await self.coordinator.client.trips(self.car_id, limit)
         except MojioError as err:
             raise HomeAssistantError("Knihu jízd se nepodařilo načíst.") from err
-        return {
-            "trips": [
-                trip_details(trip, include_route) for trip in trips if not trip.get("Deleted")
-            ]
-        }
+        car = self.coordinator.data.get(self.car_id)
+        current = car.vehicle.get("CurrentTrip") if car else None
+        if isinstance(current, dict):
+            current = current.get("Id")
+        records = []
+        for trip in trips:
+            if trip.get("Deleted"):
+                continue
+            record = trip_details(trip, include_route, include_polyline=include_polyline)
+            if current and current == trip.get("Id") and not record["completed"]:
+                record["active"] = True
+            records.append(record)
+        return {"trips": records}
 
     async def async_get_activities(self, limit):
         self._check_account()

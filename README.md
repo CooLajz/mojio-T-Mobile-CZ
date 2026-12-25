@@ -17,6 +17,63 @@ V Home Assistantu 2026.11 a novějším můžete přidat veřejný repozitář p
 
 Přihlašovací údaje ukládá Home Assistant v konfiguraci integrace. Po změně hesla postupujte podle výzvy k obnovení přihlášení. Integrace ověří, že jde o stejný účet. Přístupové tokeny a cookies používá pouze v paměti. Mojio vyžaduje pro webové přihlášení rozsah `full`. Integrace využívá přihlášení a čtení dat.
 
+## Karty na nástěnku
+
+Od verze 0.2.0 se pět karet instaluje přímo s integrací. Po aktualizaci restartujte Home Assistant a znovu načtěte nástěnku v prohlížeči nebo aplikaci. V nabídce **Upravit nástěnku → Přidat kartu** vyhledejte **Chytré auto**. V editoru vyberte entitu **Poloha** svého vozu. Soubory JavaScriptu se registrují automaticky.
+
+| Karta | Co zobrazuje |
+| --- | --- |
+| **Živá jízda** | Během jízdy uvidíte start A, aktuální polohu, rychlost a čas posledního zaměření GPS. Mapa upraví měřítko podle celé dosavadní trasy. Po zaparkování se karta skryje. |
+| **Přehled auta** | Stav jízdy, zónu, rychlost, tachometr, napětí baterie a zapalování. Klepnutím na zónu otevřete podrobnosti polohy. |
+| **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou a spotřebou. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Třetí tlačítko mapy vrátí celou trasu do záběru. |
+| **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
+| **Spotřeba** | Průměrnou spotřebu každé ze 7 posledních jízd delších než 1 km. Počet i hranici můžete změnit. Jízdy bez údaje o spotřebě se vynechají. Klepnutím na sloupec vyberete jízdu. |
+
+Kniha jízd, graf rychlosti a spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Pracují s posledními 50 záznamy z Mojio před filtrováním. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
+
+### Živá mapa
+
+Kartu řídí stav **Probíhá jízda**. Při čekání na semaforu tedy může zůstat viditelná i při nulové rychlosti. Pokud ji otevřete až během jízdy, načte dosavadní body z historie Home Assistantu a dostupnou trasu z Mojio. Další body přibývají podle hlášení vozu. Dokud Mojio nepotvrdí začátek jízdy, karta vychází z času zapnutí stavu v Home Assistantu a upozorní na možnou neúplnost.
+
+Při přidání z nabídky karet se podmínka viditelnosti nastaví podle vybraného vozu. Pokud píšete YAML ručně, nahraďte obě ID skutečnými entitami **Poloha** a **Probíhá jízda** téhož vozu. Podmínka uvolní při parkování také místo v rozvržení nástěnky.
+
+```yaml
+type: custom:chytre-auto-zive
+entity: device_tracker.muj_vuz_poloha
+visibility:
+  - condition: state
+    entity: binary_sensor.muj_vuz_probiha_jizda
+    state: "on"
+```
+
+### Příklad společné sestavy
+
+Vložte do ruční karty a nahraďte ID polohy na všech čtyřech místech. Jednotlivé karty můžete přidat také samostatně. Parametr `limit` přijímá 1 až 50 jízd, `min_km` udává hranici délky v kilometrech.
+
+```yaml
+type: vertical-stack
+cards:
+  - type: custom:chytre-auto-prehled
+    entity: device_tracker.muj_vuz_poloha
+  - type: custom:chytre-auto-rychlost
+    entity: device_tracker.muj_vuz_poloha
+  - type: custom:chytre-auto-spotreba
+    entity: device_tracker.muj_vuz_poloha
+    min_km: 1
+    limit: 7
+  - type: custom:chytre-auto-jizdy
+    entity: device_tracker.muj_vuz_poloha
+    limit: 10
+```
+
+### Přesnost a historie
+
+- Začátek, konec, souhrny a dostupná linie dokončené jízdy pocházejí z Mojio. Karty převádějí časy do časového pásma podle nastavení Home Assistantu.
+- Pro průběh rychlosti a GPS body ponechte entitu **Poloha** v Recorderu a zapněte historii HA. Karta využívá původní časy měření `speed_time` a `position_time`. U starších záznamů bez času rychlosti může zobrazit orientační graf podle času zápisu v HA.
+- Barva úseku odpovídá průměru dvou sousedních měření. Rychlost párujeme s polohou při rozdílu nejvýše 5 sekund. Uvedená nepřesnost GPS i odchylka od trasy smí být nejvýše 50 m. Při mezeře přes 45 sekund se barevná čára přeruší. Šedá část trasy z Mojio znamená, že pro ni chybí spolehlivě přiřazená rychlost.
+- Po smazání historie Recorderem může u starších jízd zůstat jen souhrn a trasa z Mojio. Když Mojio trasu neposkytne, mapa využije dostupné body z HA.
+- Mapa načítá podklad přes Home Assistant. Linie trasy se vykresluje v prohlížeči. Historie polohy i snímky nástěnky mohou prozradit místa, která navštěvujete.
+
 ## Aktualizace a ověření za jízdy
 
 Home Assistant otevírá jedno odchozí spojení WebSocket pro celý účet. Povolte odchozí provoz na TCP portu 443 k `tmobile-cz-identity.moj.io` a `tmobile-cz-api.moj.io`. Postačí běžné připojení k internetu za NAT.
@@ -68,10 +125,11 @@ target:
 data:
   limit: 5
   include_route: false
+  include_polyline: false
 response_variable: kniha_jizd
 ```
 
-Položky `trips` obsahují délku v km, časy v UTC, doby v sekundách, rychlosti v km/h, zrychlení v m/s² a spotřebu v L/100 km. Při nastavení `include_route: true` získáte také počáteční a cílové souřadnice, adresy a kódovanou trasu `polyline`, pokud je Mojio dodá. Citlivé údaje tak mohou být součástí výsledku akce a stopy automatizace. Běžnou historii polohy ukládá Home Assistant podle nastavení Recorderu.
+Položky `trips` obsahují délku v km, časy v UTC, doby v sekundách, rychlosti v km/h, zrychlení v m/s² a spotřebu v L/100 km. Při nastavení `include_route: true` získáte také počáteční a cílové souřadnice, adresy a kódovanou trasu `polyline`, pokud je Mojio dodá. Pokud potřebujete pouze linii trasy, nastavte `include_polyline: true` a ponechte `include_route: false`. Výsledek pak zahrne `polyline` bez samostatných adres a souřadnic začátku a cíle. Citlivé údaje tak mohou být součástí výsledku akce a stopy automatizace. Běžnou historii polohy ukládá Home Assistant podle nastavení Recorderu.
 
 ```yaml
 action: chytre_auto.get_activities
@@ -86,6 +144,6 @@ Pole `activities` obsahuje události vybraného vozu z posledních 100 záznamů
 
 ## Kontroly a licence
 
-Při každém pushi a pull requestu prověří GitHub Actions repozitář pomocí HACS a Hassfestu. Testy používají nejnižší podporovanou verzi Home Assistantu podle `hacs.json` a aktuální stabilní verzi. Pracují se smyšlenými daty. [Výsledky kontrol](https://github.com/CooLajz/mojio-T-Mobile-CZ/actions/workflows/validate.yaml)
+Při každém pushi a pull requestu prověří GitHub Actions repozitář pomocí HACS a Hassfestu. Testy používají nejnižší podporovanou verzi Home Assistantu podle `hacs.json` a aktuální stabilní verzi. Testy karet ověřují také časové párování, barevné úseky a obnovu živé trasy. Všechny testy pracují se smyšlenými daty. [Výsledky kontrol](https://github.com/CooLajz/mojio-T-Mobile-CZ/actions/workflows/validate.yaml)
 
 Zdrojový kód je k dispozici pod [licencí MIT](LICENSE).

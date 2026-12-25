@@ -190,6 +190,47 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         self.assertEqual(MojioClient.connect.await_count, 1)
         self.assertFalse(sockets[0].closed)
 
+    async def test_card_data_without_addresses(self):
+        tracker = self._id("location", "device_tracker")
+        when = datetime.now(UTC).replace(microsecond=0)
+        self.entry.runtime_data._handle_message(
+            {
+                "Id": "car",
+                "Speed": {"Timestamp": when.isoformat(), "Unit": "KilometersPerHour", "Value": 0},
+                "Location": {
+                    "Timestamp": (when - timedelta(seconds=3)).isoformat(),
+                    "Lat": 50,
+                    "Lng": 15,
+                },
+                "CurrentTrip": "active",
+            }
+        )
+        attrs = self.hass.states.get(tracker).attributes
+        self.assertEqual(attrs["speed_time"], when.isoformat())
+        self.assertEqual(attrs["speed_kmh"], 0)
+        self.assertEqual(attrs["position_time"], (when - timedelta(seconds=3)).isoformat())
+        MojioClient.trips.return_value = [
+            {
+                "Id": "active",
+                "Completed": False,
+                "StartTimestamp": when.isoformat(),
+                "StartLocation": {"Address": {"FormattedAddress": "private"}},
+                "Polyline": "line",
+            }
+        ]
+        result = await self.hass.services.async_call(
+            DOMAIN,
+            "get_trips",
+            {"entity_id": tracker, "include_polyline": True},
+            blocking=True,
+            return_response=True,
+        )
+        trip = result[tracker]["trips"][0]
+        self.assertEqual(trip["polyline"], "line")
+        self.assertTrue(trip["active"])
+        self.assertNotIn("start", trip)
+        self.assertNotIn("end", trip)
+
     async def test_config_flow_entities_and_history(self):
         """Prověří nastavení, entity a historii při nedostupném WebSocketu."""
         tracker = self._id("location", "device_tracker")

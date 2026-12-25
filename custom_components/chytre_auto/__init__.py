@@ -1,11 +1,16 @@
 """Chytré auto – T-Mobile CZ."""
 
+from pathlib import Path
+
 import voluptuous as vol
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.loader import async_get_integration
+from homeassistant.setup import async_when_setup
 
 from .api import MojioClient, restrict_socket_redirects
 from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
@@ -22,13 +27,27 @@ def create_client(hass: HomeAssistant, data, *, auto_cleanup=True) -> MojioClien
     return MojioClient(session, data[CONF_USERNAME], data[CONF_PASSWORD])
 
 
+async def _async_register_cards(hass: HomeAssistant, _component: str) -> None:
+    """Jedna verze modulu pro všechny účty. Bez frontendu zůstane integrace funkční."""
+    from homeassistant.components.frontend import add_extra_js_url
+
+    version = (await async_get_integration(hass, DOMAIN)).version
+    url = f"/chytre_auto/cards/{version}"
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(url, str(Path(__file__).parent / "cards"), cache_headers=True)]
+    )
+    add_extra_js_url(hass, f"{url}/cards.js")
+
+
 async def async_setup(hass: HomeAssistant, config) -> bool:
+    async_when_setup(hass, "frontend", _async_register_cards)
     for action in ("get_trips", "get_activities"):
         fields = {
             vol.Optional("limit", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=50))
         }
         if action == "get_trips":
             fields[vol.Optional("include_route", default=False)] = cv.boolean
+            fields[vol.Optional("include_polyline", default=False)] = cv.boolean
         service.async_register_platform_entity_service(
             hass,
             DOMAIN,

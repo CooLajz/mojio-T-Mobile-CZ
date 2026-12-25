@@ -11,6 +11,10 @@ get_trips:
           min: 1
           max: 50
           mode: box
+    include_polyline:
+      default: false
+      selector:
+        boolean:
     include_route:
       default: false
       selector:

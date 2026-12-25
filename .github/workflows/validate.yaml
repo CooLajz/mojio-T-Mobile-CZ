@@ -49,5 +49,7 @@ jobs:
             requirement="homeassistant==$minimum"
           fi
           python -m pip install "$requirement"
+      - name: Testy karet
+        run: node --test tests/test_cards.mjs
       - name: Testy integrace
         run: python -m unittest discover -s tests -v
