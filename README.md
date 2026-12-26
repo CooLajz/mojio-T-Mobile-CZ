@@ -19,15 +19,16 @@ Přihlašovací údaje ukládá Home Assistant v konfiguraci integrace. Po změn
 
 ## Karty na nástěnku
 
-Od verze 0.2.0 se pět karet instaluje přímo s integrací. Po aktualizaci restartujte Home Assistant a znovu načtěte nástěnku v prohlížeči nebo aplikaci. V nabídce **Upravit nástěnku → Přidat kartu** vyhledejte **Chytré auto**. V editoru vyberte entitu **Poloha** svého vozu. Soubory JavaScriptu se registrují automaticky.
+Karty se instalují přímo s integrací. Po aktualizaci restartujte Home Assistant a znovu načtěte nástěnku v prohlížeči nebo aplikaci. V nabídce **Upravit nástěnku → Přidat kartu** vyhledejte **Chytré auto**. V editoru vyberte entitu **Poloha** svého vozu. Soubory JavaScriptu se registrují automaticky.
 
 | Karta | Co zobrazuje |
 | --- | --- |
 | **Živá jízda** | Při parkování uvidíte polohu vozu bez trasy a časů. Během jízdy se zobrazí start A, aktuální poloha, rychlost, čas posledního zaměření GPS a průběžná spotřeba. Mapa upraví měřítko podle celé dosavadní trasy. |
-| **Přehled auta** | Stav jízdy, zónu, rychlost, tachometr, napětí baterie a zapalování. Klepnutím na zónu otevřete podrobnosti polohy. |
+| **Přehled auta** | Stav jízdy, zónu, rychlost, uplynulý čas a ujeté kilometry během jízdy, napětí baterie a zapalování. U zaparkovaného vozu uvidíte, od kdy stojí. Klepnutím na zónu otevřete podrobnosti polohy. |
 | **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou, průměrnou spotřebou a množstvím paliva v litrech. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Tlačítkem vpravo nahoře otevřete mapu přes celé okno. |
 | **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
 | **Spotřeba** | Denní a měsíční váženou spotřebu, počet jízd, vzdálenost a spotřebované litry. Můžete přepnout i na jednotlivé jízdy. |
+| **Ujeté kilometry** | Denní a měsíční součty vzdáleností dokončených jízd z místního archivu. Výběrem sloupce vyfiltrujete období v Knize jízd. |
 
 Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
 
@@ -54,6 +55,19 @@ min_km: 1
 
 Hodnoty `period` jsou `day`, `month` a `trip`. Pokud chcete zobrazit denní i měsíční graf současně, přidejte kartu dvakrát s různou hodnotou `period`.
 
+### Ujeté kilometry
+
+Karta **Ujeté kilometry** sčítá vzdálenosti dokončených jízd podle data odjezdu v časovém pásmu Home Assistantu. Zahrnuje i krátké cesty a cesty bez údajů o spotřebě. Počet jízd s chybějící vzdáleností uvádí pod grafem.
+
+Přepínačem **Dny / Měsíce** změníte zobrazení a šipkami přejdete na starší nebo novější období. Klepnutím na sloupec se v **Knize jízd** stejného vozu zobrazí dokončené jízdy z vybraného dne nebo měsíce. Ve výchozím nastavení karta zobrazí sedm dní.
+
+```yaml
+type: custom:chytre-auto-kilometry
+entity: device_tracker.muj_vuz_poloha
+period: month
+limit: 12
+```
+
 ### Místní archiv v Home Assistantu
 
 Od verze 0.2.3 se při prvním připojení automaticky vytvoří samostatná databáze SQLite pro každý účet v souboru `.storage/chytre_auto.<ID položky>.sqlite3` v konfiguraci Home Assistantu. Integrace nejprve uloží nejnovější dokončené jízdy a události. Zbytek dostupné historie Mojio stáhne po stránkách na pozadí. Při přerušení pokračuje z poslední uložené stránky. Po dobu importu jsou souhrny předběžné.
@@ -66,10 +80,11 @@ Kniha jízd, denní i měsíční souhrny, starší trasy, naměřené rychlosti
 
 Na stejné nástěnce zvolte pro karty **Kniha jízd** a **Rychlost** stejnou entitu polohy. Přesuňte ukazatel nad graf nebo se grafu dotkněte. Na trase se zvýrazní odpovídající místo s rychlostí a časem. Když ukážete na barevnou část trasy nebo na ni klepnete, zvýrazní se stejný okamžik v grafu. Šipkami vlevo a vpravo můžete procházet graf po sekundách. Klávesou **Esc** výběr bodu zrušíte.
 
-V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou stupnici podle jízdy**. Karta **Rychlost** pro stejnou entitu polohy převezme stejné barvy. Na mapě je rozsah uvedený v legendě.
+V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou stupnici podle jízdy**. Karta **Rychlost** pro stejnou entitu polohy převezme stejné barvy. Na mapě je rozsah uvedený v legendě s popisky v celých km/h.
 
 - U pevné stupnice nastavte maximum v km/h. Výchozí hodnota je **180 km/h**. Každé vozidlo může mít v Knize jízd jinou hodnotu. Rychlost na maximu a vyšší má stejnou červenou barvu a v grafu se zobrazí skutečná naměřená hodnota.
 - Dynamická stupnice používá maximum ze vzorků vybrané jízdy. U probíhající jízdy se může s novým maximem přepočítat. Graf používá také rychlosti bez přiřazené polohy, takže některé hodnoty lze zobrazit pouze v grafu.
+- Samostatná karta **Živá jízda** má vlastní volbu stupnice v editoru. Výchozí maximum je 180 km/h. V dynamickém režimu se použije nejvyšší dosud naměřená rychlost probíhající jízdy.
 - Stupnice určuje barvy. **Rychlostní limit** dál slouží ke zvýraznění úseků, které limit překročily.
 
 V YAML odpovídají nastavení volby `speed_scale: fixed` s hodnotou `speed_scale_max: 110` nebo `speed_scale: dynamic`.
@@ -108,6 +123,8 @@ Když vůz parkuje, karta ukazuje jeho poslední známou polohu a zónu. Jakmile
 
 Od verze 0.2.1 si viditelnost řídíte sami v nastavení karty. **Pokud se karta přidaná ve verzi 0.2.0 při parkování stále skrývá**, otevřete **Upravit kartu → Viditelnost** a odstraňte podmínku **Probíhá jízda = zapnuto**. Aktualizace nemění uložené podmínky na Vaší nástěnce.
 
+Tlačítkem v pravém horním rohu otevřete živou mapu přes celé okno. Při jízdě je na ní k dispozici aktuální barevná stupnice a volba **Sledovat auto**.
+
 V ukázce nahraďte ID entity polohy skutečným ID svého vozu.
 
 ```yaml
@@ -124,7 +141,7 @@ entity: device_tracker.muj_vuz_poloha
 
 ### Příklad společné sestavy
 
-Vložte do ruční karty a nahraďte ID polohy na všech čtyřech místech. Jednotlivé karty můžete přidat také samostatně. Parametr `limit` přijímá 1 až 50 jízd, `min_km` udává hranici délky v kilometrech.
+Vložte do ruční karty a nahraďte ID polohy u všech karet. Jednotlivé karty můžete přidat také samostatně. Parametr `limit` přijímá 1 až 50 sloupců v grafu nebo jízd v knize. U spotřeby udává `min_km` hranici délky v kilometrech.
 
 ```yaml
 type: vertical-stack
@@ -136,6 +153,10 @@ cards:
   - type: custom:chytre-auto-spotreba
     entity: device_tracker.muj_vuz_poloha
     min_km: 1
+    limit: 7
+  - type: custom:chytre-auto-kilometry
+    entity: device_tracker.muj_vuz_poloha
+    period: day
     limit: 7
   - type: custom:chytre-auto-jizdy
     entity: device_tracker.muj_vuz_poloha
@@ -221,6 +242,8 @@ response_variable: udalosti
 Pole `activities` obsahuje události vybraného vozu z místního archivu. Každá položka obsahuje název, typ a dostupný čas události. Starší stránky získáte pomocí `offset`.
 
 Akce `chytre_auto.get_consumption` vrátí v poli `periods` denní nebo měsíční souhrny. Zvolte `period: day` nebo `period: month`, nastavte `min_km` a `limit`. Pomocí `offset` přeskočíte poslední dny nebo měsíce. Pole `complete` udává dokončení importu dostupné historie, `online` stav spojení při poslední kontrole.
+
+Akce `chytre_auto.get_distance` vrátí denní nebo měsíční součty z místního archivu se stejnými poli `period`, `limit` a `offset` na vstupu. Výstupní položky `periods` uvádějí začátek období (`start`), ujeté kilometry (`distance`), počet započtených jízd (`count`) a počet jízd bez vzdálenosti (`missing`).
 
 Akce `chytre_auto.get_trip_history` použije hodnotu `trip_start` z knihy jízd. Pole `samples` obsahuje měření ve tvaru `[čas v ms od Unix epochy, km/h, šířka, délka, přesnost v m]`. Při nastavení `live: true` lze načíst průběh aktuální jízdy od zadaného času za posledních 48 hodin včetně čítačů paliva a kilometrů. Chybějící údaje mají hodnotu `null`. Pole `headings` obsahuje samostatná měření ve tvaru `[čas v ms od Unix epochy, směr ve stupních]`. Směr se ukládá s časem z adaptéru nebo s časem GPS bodu, jehož součástí je.
 

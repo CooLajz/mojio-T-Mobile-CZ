@@ -46,7 +46,7 @@ def period_edges(dates, zone) -> list[float]:
 
 
 def period_bounds(key: str, zone) -> tuple[float, float]:
-    """Stejné půlnoční hranice pro sloupec spotřeby i stránku knihy jízd."""
+    """Stejné půlnoční hranice pro souhrny i stránku knihy jízd."""
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?", key):
         raise ValueError
     monthly = len(key) == 7
@@ -294,33 +294,53 @@ class TripStore:
                 **self._status(db, car),
             }
 
-    def consumption(self, car, now, period, limit, offset, min_km):
+    def _period_summary(self, car, now, period, limit, offset, summarize):
         dates = periods(now.date(), period == "month", limit, offset)
         edges = period_edges(dates, now.tzinfo)
-        groups = []
         with self.connect() as db:
-            for i, day in enumerate(dates[:-1]):
-                count, km, fuel, missing = db.execute(
-                    """
-                    SELECT count(fuel), sum(CASE WHEN fuel IS NOT NULL THEN km END), sum(fuel),
-                           count(*)-count(fuel)
-                    FROM trips WHERE car=? AND start>=? AND start<? AND km>?""",
-                    (car, edges[i], edges[i + 1], min_km),
-                ).fetchone()
-                groups.append(
-                    {
-                        "start": day.isoformat(),
-                        "count": count,
-                        "missing": missing,
-                        "distance": km,
-                        "litres": fuel,
-                        "average": 100 * fuel / km if km else None,
-                    }
-                )
+            db.execute("BEGIN")
+            groups = [
+                {"start": day.isoformat(), **summarize(db, (car, edges[i], edges[i + 1]))}
+                for i, day in enumerate(dates[:-1])
+            ]
             older = db.execute(
                 "SELECT 1 FROM trips WHERE car=? AND start<? LIMIT 1", (car, edges[0])
             ).fetchone()
             return {"periods": groups, "more": bool(older), **self._status(db, car)}
+
+    def consumption(self, car, now, period, limit, offset, min_km):
+        def summarize(db, bounds):
+            count, km, fuel, missing = db.execute(
+                """
+                SELECT count(fuel), sum(CASE WHEN fuel IS NOT NULL THEN km END), sum(fuel),
+                       count(*)-count(fuel)
+                FROM trips WHERE car=? AND start>=? AND start<? AND km>?""",
+                (*bounds, min_km),
+            ).fetchone()
+            return {
+                "count": count,
+                "missing": missing,
+                "distance": km,
+                "litres": fuel,
+                "average": 100 * fuel / km if km else None,
+            }
+
+        return self._period_summary(car, now, period, limit, offset, summarize)
+
+    def distance(self, car, now, period, limit, offset):
+        def summarize(db, bounds):
+            count, km, missing = db.execute(
+                """
+                SELECT count(km), sum(km), count(*)-count(km)
+                FROM (
+                    SELECT CASE WHEN km >= 0 THEN km END AS km
+                    FROM trips WHERE car=? AND start>=? AND start<?
+                )""",
+                bounds,
+            ).fetchone()
+            return {"count": count, "missing": missing, "distance": km if count or missing else 0}
+
+        return self._period_summary(car, now, period, limit, offset, summarize)
 
     def save_samples(self, car, samples):
         with self.connect() as db:

@@ -47,17 +47,19 @@ async def _async_register_cards(hass: HomeAssistant, _component: str) -> None:
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
     async_when_setup(hass, "frontend", _async_register_cards)
-    for action in ("get_trips", "get_activities", "get_consumption", "get_trip_history"):
+    summaries = ("get_consumption", "get_distance")
+    for action in ("get_trips", "get_activities", *summaries, "get_trip_history"):
         fields = {
             vol.Optional("limit", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=50))
         }
-        if action in ("get_trips", "get_consumption", "get_activities"):
+        if action in ("get_trips", "get_activities", *summaries):
             fields[vol.Optional("offset", default=0)] = vol.All(
                 vol.Coerce(int),
-                vol.Range(min=0, max=12000 if action == "get_consumption" else 50000),
+                vol.Range(min=0, max=12000 if action in summaries else 50000),
             )
-        if action == "get_consumption":
+        if action in summaries:
             fields[vol.Optional("period", default="day")] = vol.In(["day", "month"])
+        if action == "get_consumption":
             fields[vol.Optional("min_km", default=1.0)] = vol.All(
                 vol.Coerce(float), vol.Range(min=0, max=10000)
             )

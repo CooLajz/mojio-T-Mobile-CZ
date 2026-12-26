@@ -3,16 +3,20 @@ import { LiveTrack, liveTrack } from "./live-track.js";
 import { gpsPoint } from "./measurements.js";
 import { speed, vehicleName, zoneButton, fuelSummary } from "./views.js";
 
+export function syncDrive(card, driving, average, force, previous) {
+  const { hass, entity, feed } = card;
+  if (!(feed instanceof LiveTrack) || feed.driveSince !== driving.last_changed) {
+    if (feed instanceof LiveTrack) feed.detach(card);
+    card.feed = liveTrack(hass, entity, driving, card, () => card.render(), previous);
+  }
+  card.feed.sync(hass, average, force || card.feed !== feed);
+}
+
 export function updateLive(card, force = false) {
   const { hass, entity, feed } = card;
   const { driving, parked, virtual_consumption } = related(hass, entity);
   if (driving?.state === "on") {
-    if (!(feed instanceof LiveTrack) || feed.driveSince !== driving.last_changed) {
-      if (feed instanceof LiveTrack) feed.detach(card);
-      card.feed = liveTrack(hass, entity, driving, card, () => card.render(), feed?.tracker);
-    }
-    const average = Number(virtual_consumption?.state);
-    card.feed.sync(hass, average, force || card.feed !== feed);
+    syncDrive(card, driving, Number(virtual_consumption?.state), force, feed?.tracker);
     return;
   }
 

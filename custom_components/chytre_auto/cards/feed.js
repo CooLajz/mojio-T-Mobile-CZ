@@ -10,7 +10,7 @@ import {
   positionAt,
   sampleAt,
   measuredPeak,
-  DEFAULT_SPEED_MAX,
+  speedScaleMaximum,
 } from "./measurements.js";
 
 import { history, liveTrack } from "./live-track.js";
@@ -65,8 +65,14 @@ export class PeriodFeed {
       this.book.setFilter(null);
       return;
     }
-    const { period, minimum } = this.card;
-    this.book.setFilter({ source: this, key, period, minimum, included: false });
+    const { kind, period, minimum } = this.card;
+    this.book.setFilter({
+      source: this,
+      key,
+      period,
+      minimum: kind === "spotreba" ? minimum : undefined,
+      included: false,
+    });
   }
   detach() {
     clearTimeout(this.timer);
@@ -80,13 +86,15 @@ export class PeriodFeed {
     clearTimeout(this.timer);
     const card = this.card,
       request = ++this.request;
-    const { entity, period, minimum, count } = card;
+    const { entity, kind, period, minimum, count } = card;
+    const service_data = { period, limit: count, offset };
+    if (kind === "spotreba") service_data.min_km = minimum;
     try {
       const result = await this.hass.callWS({
         type: "call_service",
         domain: "chytre_auto",
-        service: "get_consumption",
-        service_data: { period, min_km: minimum, limit: count, offset },
+        service: kind === "kilometry" ? "get_distance" : "get_consumption",
+        service_data,
         target: { entity_id: entity },
         return_response: true,
       });
@@ -121,7 +129,8 @@ export function subscribe(card, entity) {
   const feeds = connections.get(key);
   if (!feeds.has(entity)) feeds.set(entity, new Feed(entity, () => feeds.delete(entity)));
   const feed = feeds.get(entity);
-  if (card.kind === "spotreba" && card.period !== "trip") return new PeriodFeed(card, feed);
+  if (card.kind === "kilometry" || (card.kind === "spotreba" && card.period !== "trip"))
+    return new PeriodFeed(card, feed);
   feed.cards.add(card);
   feed.hass = hass;
   if (
@@ -146,11 +155,7 @@ class Feed {
     this.invalidate();
   }
   get colorMaximum() {
-    const maximum =
-      this.bookScale?.mode === "dynamic"
-        ? (this.speedPeak ?? this.current?.trip_max_speed)
-        : this.bookScale?.maximum;
-    return Number.isFinite(maximum) && maximum > 0 ? maximum : DEFAULT_SPEED_MAX;
+    return speedScaleMaximum(this.bookScale, this.speedPeak ?? this.current?.trip_max_speed);
   }
   useBookScale(book) {
     const previous = this.bookScale;
@@ -238,7 +243,7 @@ class Feed {
     this.route = track.route;
     this.segments = track.segments;
     this.lines = track.lines;
-    this.speedPeak = measuredPeak(track.samples);
+    this.speedPeak = track.speedPeak;
     this.samples = timeline(track.samples, track.lines);
     this.heading = track.heading;
     this.livePoint = track.point;

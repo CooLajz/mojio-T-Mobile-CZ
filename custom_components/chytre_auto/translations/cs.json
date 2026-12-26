@@ -359,6 +359,24 @@
         }
       }
     },
+    "get_distance": {
+      "name": "Načíst ujeté kilometry",
+      "description": "Vrátí součet ujetých kilometrů po dnech nebo měsících z místního archivu.",
+      "fields": {
+        "period": {
+          "name": "Období",
+          "description": "Seskupí jízdy podle dne nebo měsíce odjezdu."
+        },
+        "limit": {
+          "name": "Počet období",
+          "description": "Počet dní nebo měsíců od 1 do 50."
+        },
+        "offset": {
+          "name": "Přeskočit období",
+          "description": "Počet posledních období, která se mají vynechat."
+        }
+      }
+    },
     "get_trip_history": {
       "name": "Načíst průběh jízdy",
       "description": "Vrátí místní záznamy rychlosti a polohy pro vybranou jízdu.",

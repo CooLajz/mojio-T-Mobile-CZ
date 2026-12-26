@@ -224,6 +224,18 @@ nav button,
   white-space: nowrap;
   font-size: clamp(13px, 3.45cqw, 24px);
 }
+.stat b .drive-progress {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.6em;
+  font-size: inherit;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.drive-progress span {
+  font-size: inherit;
+  color: inherit;
+}
 .chart {
   width: 100%;
   display: block;
@@ -334,6 +346,15 @@ footer b {
   position: relative;
   height: clamp(110px, 19cqw, 142px);
   margin: calc(var(--small) * 1.25) 0 1.4em calc(var(--small) * 2.65);
+}
+.kilometry .columns {
+  margin-left: calc(var(--small) * 4.65);
+}
+.kilometry .scale span {
+  text-indent: -4.4em;
+}
+.kilometry .bars button {
+  min-width: clamp(43px, 10cqw, 74px);
 }
 .scale,
 .bars {
@@ -644,6 +665,9 @@ footer b {
 .map-dialog .zoom {
   bottom: calc(128px + env(safe-area-inset-bottom, 0px));
 }
+.map-dialog:has(.map-key[hidden]) .zoom {
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+}
 .replay:not([hidden]) {
   display: flex;
   align-items: center;
@@ -859,6 +883,7 @@ footer b {
 }
 @media (max-height: 390px) {
   .map-dialog .zoom,
+  .map-dialog:has(.map-key[hidden]) .zoom,
   .map-dialog:has(.map-follow:not([hidden])) .zoom,
   .map-dialog:has(.replay:not([hidden])) .zoom {
     display: flex;

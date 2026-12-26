@@ -1,7 +1,7 @@
-import { icon, legend, sampleSpeed } from "./views.js";
+import { icon, legend, sampleSpeed, speed } from "./views.js";
 import {
   sampleAt,
-  DEFAULT_SPEED_MAX,
+  speedScaleMaximum,
   scaledSpeedStops,
   speedColor,
   speedSections,
@@ -169,20 +169,20 @@ export class TripMap {
       this.tip.hidden = true;
       this.tip.innerHTML = "<b></b><span></span>";
       node.append(this.tip);
-      const button = document.createElement("button");
-      button.className = "map-toggle";
-      button.setAttribute("aria-label", expanded ? "Zavřít mapu" : "Otevřít mapu přes celé okno");
-      const path = expanded
-        ? "M6 6l12 12M6 18L18 6"
-        : "M10 4h-6v6M4 4l6 6M14 20h6v-6m0 6-6-6M14 4h6v6M20 4l-6 6M4 14v6h6m-6 0 6-6";
-      button.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
-      button.onclick = expanded ? () => node.closest("dialog").close() : () => this.openDialog();
-      node.prepend(button);
-      if (expanded) {
-        this.caption = document.createElement("div");
-        this.caption.className = "trip-caption";
-        node.append(this.caption);
-      }
+    }
+    const button = document.createElement("button");
+    button.className = "map-toggle";
+    button.setAttribute("aria-label", expanded ? "Zavřít mapu" : "Otevřít mapu přes celé okno");
+    const path = expanded
+      ? "M6 6l12 12M6 18L18 6"
+      : "M10 4h-6v6M4 4l6 6M14 20h6v-6m0 6-6-6M14 4h6v6M20 4l-6 6M4 14v6h6m-6 0 6-6";
+    button.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+    button.onclick = expanded ? () => node.closest("dialog").close() : () => this.openDialog();
+    node.prepend(button);
+    if (expanded) {
+      this.caption = document.createElement("div");
+      this.caption.className = "trip-caption";
+      node.append(this.caption);
     }
     this.tiles = node.querySelector(".tiles");
     this.svg = node.querySelector(".route");
@@ -282,7 +282,10 @@ export class TripMap {
     if (this.dialog) return;
     const dialog = document.createElement("dialog");
     dialog.className = "map-dialog";
-    dialog.setAttribute("aria-label", "Trasa vybrané jízdy");
+    dialog.setAttribute(
+      "aria-label",
+      this.card.kind === "zive" ? "Živá mapa vozidla" : "Trasa vybrané jízdy",
+    );
     const map = document.createElement("div");
     map.className = "map";
     dialog.append(map);
@@ -336,6 +339,9 @@ export class TripMap {
       feed.heading,
       feed.livePoint,
       feed.positionOnly,
+      feed.name,
+      feed.status,
+      feed.v,
       this.card.speedLimit,
       this.colorMaximum,
       this.card.fmt,
@@ -359,14 +365,23 @@ export class TripMap {
       .setAttribute("aria-label", stationary ? "Vycentrovat na vozidlo" : "Zobrazit celou trasu");
     this.trip = feed.current;
     this.route = feed.route;
-    if (this.expanded)
-      this.caption.textContent = live
-        ? this.trip.disconnected
-          ? "Čeká na stav vozidla"
-          : this.trip.finishing
-            ? "Čeká na dokončení"
-            : "Probíhající jízda"
-        : this.card.fmt.period(this.trip);
+    if (this.expanded) {
+      if (this.card.kind === "zive") {
+        this.caption.textContent = stationary
+          ? feed.status
+          : Number.isFinite(feed.v)
+            ? "Živá jízda · " + speed(feed.v)
+            : "Živá jízda";
+      } else {
+        this.caption.textContent = live
+          ? this.trip.disconnected
+            ? "Čeká na stav vozidla"
+            : this.trip.finishing
+              ? "Čeká na dokončení"
+              : "Probíhající jízda"
+          : this.card.fmt.period(this.trip);
+      }
+    }
     this.updateLimit();
     this.updatePlayback(false);
     this.updateFollowControl();
@@ -439,7 +454,9 @@ export class TripMap {
     }
   }
   get colorMaximum() {
-    return this.card.kind === "jizdy" ? this.card.feed.colorMaximum : DEFAULT_SPEED_MAX;
+    const { feed, kind, speedScale } = this.card;
+    if (kind === "jizdy") return feed.colorMaximum;
+    return speedScaleMaximum(speedScale, feed.speedPeak ?? feed.trip?.trip_max_speed);
   }
   updateLimit() {
     const { feed, speedLimit: limit } = this.card;
@@ -451,7 +468,8 @@ export class TripMap {
     // Při výběru myší nesmí nejbližší sekunda patřit pomalejšímu průjezdu stejnou cestou.
     this.pickSamples =
       active && this.tip ? feed.samples.filter((s) => s.mapPoint && s.v > limit) : feed.samples;
-    this.key.querySelector(".speed-controls").hidden = !active && !hasData;
+    this.key.querySelector(".speed-controls").hidden =
+      (this.expanded && this.card.kind === "zive") || (!active && !hasData);
     const input = this.key.querySelector("input");
     if (input.value !== String(limit ?? "")) input.value = limit ?? "";
     this.key.querySelector(".speed-clear").disabled = !active;
@@ -459,7 +477,9 @@ export class TripMap {
       button.setAttribute("aria-pressed", Number(button.dataset.speed) === limit);
     this.key.querySelector(".speed-info").innerHTML = active
       ? sectionLabel(this.sections, limit, hasData)
-      : legend(feed.lines.length, this.colorMaximum);
+      : this.card.kind === "zive" && !this.expanded
+        ? ""
+        : legend(feed.lines.length, this.colorMaximum);
   }
   fit() {
     if (!this.route?.length || !this.node.clientWidth) return;

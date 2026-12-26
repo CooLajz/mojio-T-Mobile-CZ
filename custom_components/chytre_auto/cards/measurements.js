@@ -54,6 +54,11 @@ export const OVER_LIMIT_COLOR = "#ff3057";
 export const sampleColor = (v, limit, maximum) =>
   limit != null && v > limit ? OVER_LIMIT_COLOR : speedColor(v, maximum);
 
+export function speedScaleMaximum(scale, peak) {
+  const maximum = scale?.mode === "dynamic" ? peak : scale?.maximum;
+  return Number.isFinite(maximum) && maximum > 0 ? maximum : DEFAULT_SPEED_MAX;
+}
+
 export function measuredPeak(samples) {
   let peak;
   for (const { v } of samples) {
@@ -250,7 +255,7 @@ function counter(rows, field, clock, start, end, lower, initial) {
   return last > base ? { delta: Math.round((last - base) * 10000) / 10000, time: when } : null;
 }
 
-export function liveFuel(rows, start, end, trip, previousEnd, vehicleAverage) {
+export function tripDistanceCounter(rows, start, end, trip, previousEnd) {
   const lower = Number.isFinite(previousEnd) ? previousEnd : -Infinity;
   const odo = trip?.start_odometer_km;
   const distance = counter(
@@ -262,11 +267,24 @@ export function liveFuel(rows, start, end, trip, previousEnd, vehicleAverage) {
     lower,
     Number.isFinite(odo) && odo >= 0 ? odo : null,
   );
-  const fuel = counter(rows, "fuel_total_l", "fuel_time", start, end, lower, null);
-  const reported = trip?.trip_distance;
   // Nekombinovat nevyplněný počáteční tachometr (např. nulu) se stavem celého vozu.
   const possibleKm = 1 + (350 * (end - start)) / 3600000;
-  const measuredKm = distance?.delta <= possibleKm ? distance.delta : 0;
+  return distance?.delta <= possibleKm ? distance : null;
+}
+
+export function liveFuel(
+  rows,
+  start,
+  end,
+  trip,
+  previousEnd,
+  vehicleAverage,
+  distance = tripDistanceCounter(rows, start, end, trip, previousEnd),
+) {
+  const lower = Number.isFinite(previousEnd) ? previousEnd : -Infinity;
+  const fuel = counter(rows, "fuel_total_l", "fuel_time", start, end, lower, null);
+  const reported = trip?.trip_distance;
+  const measuredKm = distance?.delta ?? 0;
   const km = Math.max(measuredKm, Number.isFinite(reported) ? reported : 0);
   // Při zpoždění jednoho z čítačů nepoužívat rozdílné úseky pro výpočet průměru.
   if (fuel && end - fuel.time <= 120000) {

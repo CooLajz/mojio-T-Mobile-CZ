@@ -101,6 +101,35 @@ get_consumption:
           max: 12000
           mode: box
 
+get_distance:
+  target:
+    entity:
+      integration: chytre_auto
+      domain: device_tracker
+  fields:
+    period:
+      default: day
+      selector:
+        select:
+          options:
+            - day
+            - month
+          translation_key: period
+    limit:
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box
+    offset:
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 12000
+          mode: box
+
 get_trip_history:
   target:
     entity:

@@ -82,6 +82,11 @@ class CarTracker(CarEntity, TrackerEntity):
             self.coordinator.archive.store.consumption, dt_util.now(), period, limit, offset, min_km
         )
 
+    async def async_get_distance(self, limit, offset, period):
+        return await self._read(
+            self.coordinator.archive.store.distance, dt_util.now(), period, limit, offset
+        )
+
     async def async_get_trip_history(self, trip_start, live=False):
         when = timestamp(trip_start)
         if not when:

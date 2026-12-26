@@ -1,17 +1,33 @@
 import { subscribe, related, vehicles } from "./feed.js";
-import { overview, graph, consumption, book, formatter, sampleSpeed } from "./views.js";
+import {
+  overview,
+  graph,
+  consumption,
+  distance,
+  book,
+  formatter,
+  sampleSpeed,
+  driveClock,
+} from "./views.js";
 import { DEFAULT_SPEED_MAX, sampleAt, sampleColor } from "./measurements.js";
 import { styles } from "./styles.js";
 import { TripMap } from "./map.js";
-import { liveView, updateLive } from "./live.js";
+import { liveView, syncDrive, updateLive } from "./live.js";
 
 const kinds = {
-  prehled: ["Přehled auta", "Rychlost, parkování, tachometr, zapalování a baterie.", overview],
+  prehled: [
+    "Přehled auta",
+    "Rychlost, průběh jízdy, doba parkování, zapalování a baterie.",
+    overview,
+  ],
   rychlost: ["Rychlost", "Průběh rychlosti vybrané jízdy podle místního archivu.", graph],
   spotreba: ["Spotřeba", "Denní a měsíční průměry a spotřeba jednotlivých jízd.", consumption],
+  kilometry: ["Ujeté kilometry", "Denní a měsíční součty vzdáleností z knihy jízd.", distance],
   jizdy: ["Kniha jízd", "Mapa trasy a výběr dokončené jízdy.", book],
   zive: ["Živá jízda", "Poloha zaparkovaného vozu a živá trasa během jízdy.", liveView],
 };
+
+const isSummaryCard = (kind) => kind === "spotreba" || kind === "kilometry";
 
 class Editor extends HTMLElement {
   setConfig(config) {
@@ -30,7 +46,7 @@ class Editor extends HTMLElement {
         ({
           entity: "Poloha vozidla",
           name: "Název vozidla",
-          limit: this.kind === "spotreba" ? "Počet sloupců" : "Počet jízd",
+          limit: isSummaryCard(this.kind) ? "Počet sloupců" : "Počet jízd",
           period: "Výchozí zobrazení",
           min_km: "Jízdy delší než (km)",
           speed_scale: "Stupnice rychlosti",
@@ -65,7 +81,7 @@ class Editor extends HTMLElement {
       },
     ];
     if (["prehled", "zive"].includes(kind)) schema.push({ name: "name", selector: { text: {} } });
-    if (["jizdy", "spotreba"].includes(kind))
+    if (kind === "jizdy" || isSummaryCard(kind))
       schema.push({
         name: "limit",
         selector: { number: { min: 1, max: 50, step: 1, mode: "box" } },
@@ -75,7 +91,7 @@ class Editor extends HTMLElement {
         name: "speed_limit",
         selector: { number: { min: 0, max: 999, step: 1, mode: "box" } },
       });
-    if (kind === "jizdy") {
+    if (kind === "jizdy" || kind === "zive") {
       schema.push({
         name: "speed_scale",
         selector: {
@@ -93,25 +109,19 @@ class Editor extends HTMLElement {
           selector: { number: { min: 1, max: 999, step: 1, mode: "box" } },
         });
     }
+    if (isSummaryCard(kind)) {
+      const options = [
+        { label: "Dny", value: "day" },
+        { label: "Měsíce", value: "month" },
+      ];
+      if (kind === "spotreba") options.push({ label: "Jízdy", value: "trip" });
+      schema.push({ name: "period", selector: { select: { options } } });
+    }
     if (kind === "spotreba")
-      schema.push(
-        {
-          name: "period",
-          selector: {
-            select: {
-              options: [
-                { label: "Dny", value: "day" },
-                { label: "Měsíce", value: "month" },
-                { label: "Jízdy", value: "trip" },
-              ],
-            },
-          },
-        },
-        {
-          name: "min_km",
-          selector: { number: { min: 0, max: 10000, step: 0.1, mode: "box" } },
-        },
-      );
+      schema.push({
+        name: "min_km",
+        selector: { number: { min: 0, max: 10000, step: 0.1, mode: "box" } },
+      });
     this.form.hass = this._hass;
     if (this.kind !== kind || this.scaleMode !== scaleMode) {
       this.kind = kind;
@@ -119,7 +129,7 @@ class Editor extends HTMLElement {
       this.form.schema = schema;
     }
     this.form.data =
-      kind === "jizdy"
+      kind === "jizdy" || kind === "zive"
         ? { speed_scale: "fixed", speed_scale_max: DEFAULT_SPEED_MAX, ...this.config }
         : this.config;
   }
@@ -133,7 +143,8 @@ class AutoCard extends HTMLElement {
     const entity = vehicles(hass)[0]?.entity_id ?? "";
     const config = { entity };
     if (this.kind === "jizdy") config.limit = 10;
-    if (this.kind === "spotreba") Object.assign(config, { limit: 7, min_km: 1, period: "day" });
+    if (isSummaryCard(this.kind)) Object.assign(config, { limit: 7, period: "day" });
+    if (this.kind === "spotreba") config.min_km = 1;
     return config;
   }
   constructor() {
@@ -177,31 +188,37 @@ class AutoCard extends HTMLElement {
     )
       throw new Error("Zvolte denní či měsíční přehled nebo jednotlivé jízdy.");
     if (
+      this.kind === "kilometry" &&
+      config.period != null &&
+      !["day", "month"].includes(config.period)
+    )
+      throw new Error("Zvolte denní nebo měsíční přehled.");
+    if (
       config.speed_limit != null &&
       (!Number.isInteger(config.speed_limit) || config.speed_limit < 0 || config.speed_limit > 999)
     )
       throw new Error("Zadejte celé číslo od 0 do 999 km/h.");
-    if (this.kind === "jizdy") {
+    if (this.kind === "jizdy" || this.kind === "zive") {
       if (config.speed_scale != null && !["fixed", "dynamic"].includes(config.speed_scale))
         throw new Error("Zvolte pevnou nebo dynamickou stupnici rychlosti.");
       const maximum = config.speed_scale_max;
       if (maximum != null && (!Number.isInteger(maximum) || maximum < 1 || maximum > 999))
         throw new Error("Zadejte maximum stupnice od 1 do 999 km/h.");
     }
-    if (this.entity !== config.entity || this.kind === "spotreba") this.release();
+    if (this.entity !== config.entity || isSummaryCard(this.kind)) this.release();
     this.speedLimit = config.speed_limit ?? null;
     if (this.kind === "jizdy") this.feed?.useBookLimit(this);
     this.period = config.period ?? "day";
     this.entity = config.entity;
     this.config = config;
     this.minimum = config.min_km ?? 1;
-    this.count = config.limit ?? (this.kind === "spotreba" ? 7 : 10);
-    if (this.kind === "jizdy") {
+    this.count = config.limit ?? (isSummaryCard(this.kind) ? 7 : 10);
+    if (this.kind === "jizdy" || this.kind === "zive") {
       const mode = config.speed_scale ?? "fixed";
       const maximum = config.speed_scale_max ?? DEFAULT_SPEED_MAX;
       const changed = this.speedScale?.mode !== mode || this.speedScale?.maximum !== maximum;
       this.speedScale = { mode, maximum };
-      if (changed) this.feed?.useBookScale(this);
+      if (changed && this.kind === "jizdy") this.feed?.useBookScale(this);
     }
     this.refresh(true);
   }
@@ -223,6 +240,8 @@ class AutoCard extends HTMLElement {
     this.release();
   }
   release() {
+    clearInterval(this.driveTimer);
+    this.driveTimer = null;
     this.feed?.detach?.(this);
     this.feed = null;
     this.map?.destroy();
@@ -232,7 +251,7 @@ class AutoCard extends HTMLElement {
     this.content.replaceChildren();
   }
   getCardSize() {
-    return { prehled: 4, rychlost: 5, spotreba: 6, jizdy: 12, zive: 7 }[this.kind];
+    return { prehled: 4, rychlost: 5, spotreba: 6, kilometry: 6, jizdy: 12, zive: 7 }[this.kind];
   }
   getGridOptions() {
     return { rows: "auto", columns: 12, min_columns: 6 };
@@ -270,12 +289,32 @@ class AutoCard extends HTMLElement {
         tracker,
         data.driving,
         data.parked,
+        data.parked_since,
+        data.trip_end,
         data.ignition,
-        data.odometer,
         data.battery,
         this.hass.devices?.[this.hass.entities?.[this.entity]?.device_id],
       ];
-      if (force || observed.some((v, i) => v !== this.last?.[i])) this.render();
+      const changed = force || observed.some((v, i) => v !== this.last?.[i]);
+      if (data.driving?.state === "on") {
+        syncDrive(
+          this,
+          data.driving,
+          Number(data.virtual_consumption?.state),
+          changed,
+          this.last?.[0],
+        );
+        this.driveTimer ??= setInterval(() => {
+          const clock = this.content.querySelector(".drive-clock");
+          if (clock) clock.textContent = driveClock(this.feed?.start);
+        }, 1000);
+      } else {
+        this.feed?.detach(this);
+        this.feed = null;
+        clearInterval(this.driveTimer);
+        this.driveTimer = null;
+        if (changed) this.render();
+      }
       this.last = observed;
       return;
     }
@@ -309,7 +348,7 @@ class AutoCard extends HTMLElement {
     else {
       body =
         feed.current ||
-        this.kind === "spotreba" ||
+        isSummaryCard(this.kind) ||
         (this.kind === "jizdy" && (feed.filter || feed.liveEntry))
           ? html(this)
           : feed.error
@@ -317,8 +356,13 @@ class AutoCard extends HTMLElement {
             : feed.filter
               ? '<div class="empty">Pro vybrané období nejsou k dispozici jízdy.</div>'
               : '<div class="empty">Zatím není k dispozici dokončená jízda.</div>';
-      if (feed.error || (feed.historyError && this.kind !== "spotreba")) {
-        body += `<div class="note">${feed.error ? "Knihu jízd se nepodařilo aktualizovat." : "Nelze načíst historii polohy z archivu."}
+      if (feed.error || (feed.historyError && !isSummaryCard(this.kind))) {
+        const message = feed.error
+          ? isSummaryCard(this.kind)
+            ? "Souhrn se nepodařilo aktualizovat."
+            : "Knihu jízd se nepodařilo aktualizovat."
+          : "Nelze načíst historii polohy z archivu.";
+        body += `<div class="note">${message}
           <button class="retry" data-action="retry">Zkusit znovu</button></div>`;
       }
     }

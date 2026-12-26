@@ -29,6 +29,10 @@ import {
   legend,
   graph,
   periodStats,
+  distance,
+  driveClock,
+  overview,
+  formatter,
 } from "../custom_components/chytre_auto/cards/views.js";
 import { TripMap, pickTrack } from "../custom_components/chytre_auto/cards/map.js";
 import { liveView, updateLive } from "../custom_components/chytre_auto/cards/live.js";
@@ -596,8 +600,24 @@ test("Dynamická barva skončí na naměřeném maximu a pevná nad ním zůstan
   assert.equal(speedColor(0.5, 0.5), red);
   assert.equal(sampleColor(125, 110, 75), OVER_LIMIT_COLOR);
   assert.deepEqual(scaledSpeedStops(86.75).at(-1), [86.75, red]);
-  assert.match(legend(true, 86.75), />86,75<\/span>/);
+  assert.match(legend(true, 86.75), />87<\/span>/);
+  assert.match(legend(true, 135.97), /do 136"/);
+  assert.doesNotMatch(legend(true, 135.97), /135,97/);
   assert.equal(measuredPeak([{ v: 8 }, { v: 86.75 }, { v: 26 }, { v: NaN }]), 86.75);
+});
+
+test("Živá mapa používá vlastní pevnou stupnici nebo průběžné maximum", () => {
+  const card = { kind: "zive", feed: { speedPeak: 89.35, trip: { trip_max_speed: 113 } } };
+  const map = Object.assign(Object.create(TripMap.prototype), { card });
+  assert.equal(map.colorMaximum, 180);
+  card.speedScale = { mode: "fixed", maximum: 90 };
+  assert.equal(map.colorMaximum, 90);
+  assert.equal(speedColor(99, map.colorMaximum), speedStops.at(-1)[1]);
+  card.speedScale = { mode: "dynamic" };
+  assert.equal(map.colorMaximum, 89.35);
+  card.feed.speedPeak = 135.97;
+  assert.equal(speedColor(135.97, map.colorMaximum), speedStops.at(-1)[1]);
+  assert.match(legend(true, map.colorMaximum), />136<\/span>/);
 });
 
 test("Graf používá stupnici Knihy jízd stejného vozu a vykreslí i rychlost nad maximem stupnice", () => {
@@ -635,7 +655,7 @@ test("Graf používá stupnici Knihy jízd stejného vozu a vykreslí i rychlost
     book.speedScale = { mode: "dynamic", maximum: 75 };
     feed.useBookScale(book);
     assert.equal(chart.chart.colorMaximum, 86.75);
-    assert.match(chart.html, /86,75 km\/h/);
+    assert.match(chart.html, /87 km\/h/);
     assert.match(chart.html, new RegExp('y2="' + chart.chart.y(86.75) + '"'));
     feed.speedPeak = 45;
     chart.render();
@@ -968,6 +988,55 @@ test("Karty sdílejí bod v obou směrech jen pro stejnou entitu a po změně j�
   }
 });
 
+test("Přehled nahradí tachometr dobou jízdy a kilometry nebo časem zaparkování", () => {
+  const id = "device_tracker.vuz";
+  const states = {
+    [id]: { state: "home", attributes: {} },
+    "binary_sensor.jede": { state: "on" },
+    "binary_sensor.parkuje": { state: "off" },
+    "sensor.zaparkoval": { state: "unknown" },
+    "sensor.konec": { state: "2026-03-29T11:00:00Z" },
+    "sensor.tachometr": { state: "56280" },
+  };
+  const entities = Object.fromEntries(
+    [
+      [id, "location"],
+      ["binary_sensor.jede", "driving"],
+      ["binary_sensor.parkuje", "parked"],
+      ["sensor.zaparkoval", "parked_since"],
+      ["sensor.konec", "trip_end"],
+      ["sensor.tachometr", "odometer"],
+    ].map(([entity_id, translation_key]) => [
+      entity_id,
+      { entity_id, device_id: "a", platform: "chytre_auto", translation_key },
+    ]),
+  );
+  const hass = { states, entities, config: { time_zone: "Europe/Prague" } };
+  const card = {
+    hass,
+    entity: id,
+    config: {},
+    fmt: formatter(hass),
+    feed: {
+      start: Date.now() - 15000,
+      distance: 4.5,
+      distanceEstimated: true,
+    },
+  };
+  assert.equal(driveClock(0, 4323000), "1:12:03");
+  const active = overview(card);
+  assert.match(active, /Čas a vzdálenost/);
+  assert.match(active, /class="drive-clock">0:\d{2}/);
+  assert.match(active, /≈ 4,5 km/);
+  assert.doesNotMatch(active, /Tachometr|56280/);
+  states["binary_sensor.jede"] = { state: "off" };
+  states["binary_sensor.parkuje"] = { state: "on" };
+  states["sensor.zaparkoval"] = { state: "2026-03-29T11:15:00Z" };
+  assert.match(overview(card), /Zaparkováno od<\/span><b>[^<]+ 13:15/);
+  states["sensor.zaparkoval"] = { state: "unavailable" };
+  assert.match(overview(card), /Konec poslední jízdy<\/span><b>[^<]+ 13:00/);
+});
+
 test("Přehled období váží kilometry a nepočítá prázdné dny jako nulu", () => {
   const empty = { count: 0, distance: null, litres: null, missing: 1 };
   assert.equal(periodStats([empty]).average, null);
@@ -1053,6 +1122,55 @@ test("Archivované měření jde otevřít bez historie HA i Mojio", async () =>
     assert.equal(feed.historyError, false);
   } finally {
     feed.detach(card);
+  }
+});
+
+test("Kilometry načtou archivní součty a filtrují všechny dokončené jízdy období", async () => {
+  const id = "device_tracker.vuz";
+  const calls = [];
+  const hass = {
+    connection: {},
+    callWS: async (q) => {
+      calls.push(q);
+      const data =
+        q.service === "get_distance"
+          ? {
+              periods: [
+                { start: "2026-03-28", count: 0, missing: 1, distance: null },
+                { start: "2026-03-29", count: 0, missing: 0, distance: 0 },
+                { start: "2026-03-30", count: 2, missing: 0, distance: 20.6 },
+              ],
+              complete: true,
+              online: false,
+            }
+          : { trips: [], total: 0 };
+      return { response: { [id]: data } };
+    },
+  };
+  const card = { kind: "kilometry", entity: id, period: "day", count: 3, hass, render() {} };
+  const book = { kind: "jizdy", hass, render() {} };
+  const feed = subscribe(book, id);
+  const summary = subscribe(card, id);
+  try {
+    await summary.load();
+    card.feed = summary;
+    assert.equal(calls[0].service, "get_distance");
+    assert.deepEqual(calls[0].service_data, { period: "day", limit: 3, offset: 0 });
+    const markup = distance(card);
+    assert.match(markup, /Celkem za období<\/span><b>20,6/);
+    assert.match(markup, /Počet jízd bez údaje o vzdálenosti je 1/);
+    assert.match(markup, /Mojio je offline/);
+    summary.togglePeriod("2026-03-28");
+    assert.match(distance(card), /28\. 3\. 2026<\/span><b>—/);
+    assert.equal(calls.at(-1).service, "get_trips");
+    assert.equal(calls.at(-1).service_data.period, "2026-03-28");
+    assert.ok(!("consumption_min_km" in calls.at(-1).service_data));
+    assert.equal(feed.filter.minimum, undefined);
+    summary.togglePeriod("2026-03-28");
+    assert.equal(feed.filter, null);
+  } finally {
+    summary.detach();
+    feed.detach(book);
   }
 });
 

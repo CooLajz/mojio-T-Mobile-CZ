@@ -1,4 +1,12 @@
-import { decodeRoute, liveFuel, recordedRoute, measurements, MAX_GAP } from "./measurements.js";
+import {
+  decodeRoute,
+  liveFuel,
+  tripDistanceCounter,
+  recordedRoute,
+  measurements,
+  measuredPeak,
+  MAX_GAP,
+} from "./measurements.js";
 
 export async function history(hass, entity, trip, live = false) {
   const data = await hass.callWS({
@@ -157,7 +165,20 @@ export class LiveTrack {
     const rows = [...(this.saved ?? []), ...this.rows];
     const end = Math.max(Date.now(), this.start + 1);
     this.end = end;
-    this.fuel = liveFuel(rows, this.start, end, this.trip, this.previousEnd, this.vehicleAverage);
+    const counter = tripDistanceCounter(rows, this.start, end, this.trip, this.previousEnd);
+    const reportedKm = this.trip?.trip_distance;
+    const knownDistance = Number.isFinite(reportedKm) && reportedKm >= 0 ? reportedKm : null;
+    this.distanceEstimated = counter != null && counter.delta > (knownDistance ?? 0);
+    this.distance = this.distanceEstimated ? counter.delta : knownDistance;
+    this.fuel = liveFuel(
+      rows,
+      this.start,
+      end,
+      this.trip,
+      this.previousEnd,
+      this.vehicleAverage,
+      counter,
+    );
     const { positions, samples } = measurements(rows, { start: this.start, end });
     const track = recordedRoute(positions, samples);
     this.segments = this.base.length > 1 ? [this.base, ...track.segments] : track.segments;
@@ -168,10 +189,10 @@ export class LiveTrack {
     this.point = positions.at(-1)?.point;
     this.lastTime = positions.at(-1)?.time;
     this.v = samples.at(-1)?.v;
-    this.peak = samples.reduce(
-      (max, s) => Math.max(max ?? s.v, s.v),
-      this.trip?.trip_max_speed ?? undefined,
-    );
+    this.speedPeak = measuredPeak(samples);
+    const reported = this.trip?.trip_max_speed;
+    this.peak =
+      this.speedPeak == null ? reported : Math.max(this.speedPeak, reported ?? this.speedPeak);
     for (const listener of this.listeners.values()) listener();
   }
   sync(hass, average, force = false) {

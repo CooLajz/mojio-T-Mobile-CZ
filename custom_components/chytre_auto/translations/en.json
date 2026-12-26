@@ -359,6 +359,24 @@
         }
       }
     },
+    "get_distance": {
+      "name": "Get distance summary",
+      "description": "Return the total distance driven per day or month from the local archive.",
+      "fields": {
+        "period": {
+          "name": "Period",
+          "description": "Group trips by departure day or month."
+        },
+        "limit": {
+          "name": "Number of periods",
+          "description": "Number of days or months from 1 to 50."
+        },
+        "offset": {
+          "name": "Skip periods",
+          "description": "Skip this many recent periods."
+        }
+      }
+    },
     "get_trip_history": {
       "name": "Get trip samples",
       "description": "Return locally saved speed and location samples for a trip.",

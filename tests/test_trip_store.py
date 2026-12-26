@@ -71,6 +71,36 @@ class TripStoreTest(TestCase):
         s.save_page("a", [{**row(1), "Deleted": True}, row(2, 90, 4)])
         self.assertEqual(s.consumption("a", NOW, "day", 1, 0, 1)["periods"][0]["average"], 4)
 
+    def test_distance_sums_all_known_completed_trips(self):
+        store = self.store
+        records = [
+            row(1, 20, None),
+            row(2, 0.6),
+            row(3, None),
+            {**row(4, 25), "Completed": False},
+            {**row(5, 50), "Deleted": True},
+            row(6, None, start=NOW - timedelta(days=2)),
+            row(7, 10, start=NOW - timedelta(days=31)),
+        ]
+        store.save_page("a", records)
+        store.save_page("a", records)
+        store.save_page("b", [row(1, 100)])
+        days = store.distance("a", NOW, "day", 3, 0)
+        self.assertTrue(days["more"])
+        self.assertEqual(
+            days["periods"],
+            [
+                {"start": "2026-03-28", "count": 0, "missing": 1, "distance": None},
+                {"start": "2026-03-29", "count": 0, "missing": 0, "distance": 0},
+                {"start": "2026-03-30", "count": 2, "missing": 1, "distance": 20.6},
+            ],
+        )
+        self.assertEqual(
+            store.distance("a", NOW, "month", 1, 1)["periods"][0],
+            {"start": "2026-02-01", "count": 1, "missing": 0, "distance": 10},
+        )
+        self.assertEqual(store.distance("b", NOW, "day", 1, 0)["periods"][0]["distance"], 100)
+
     def test_midnight_and_dst(self):
         times = [
             "2026-03-29T22:00:00Z",

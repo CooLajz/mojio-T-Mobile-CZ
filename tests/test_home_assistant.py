@@ -494,8 +494,14 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             return_value=datetime(2026, 1, 7, tzinfo=UTC),
         ):
             stats = await service("get_consumption", period="month", limit=1, min_km=1)
+            distance = await service("get_distance", period="month", limit=1)
         self.assertEqual(stats["periods"][0]["count"], 1)
         self.assertAlmostEqual(stats["periods"][0]["average"], 100 / 12)
+        self.assertFalse(distance["online"])
+        self.assertEqual(
+            distance["periods"][0],
+            {"start": "2026-01-01", "count": 1, "missing": 0, "distance": 3},
+        )
         MojioClient.trips.assert_not_awaited()
         await hass.config_entries.async_remove(self.entry.entry_id)
         self.assertFalse(await hass.async_add_executor_job(path.exists))

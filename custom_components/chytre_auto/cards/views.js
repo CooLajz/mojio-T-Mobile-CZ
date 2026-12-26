@@ -40,7 +40,6 @@ export function fuelSummary(fuel) {
 }
 
 export const speed = (v) => number(v, 0, " km/h");
-const scaleLabel = (v) => v.toLocaleString("cs-CZ", { maximumFractionDigits: v < 1 ? 4 : 2 });
 export function sampleSpeed(s, limit = null) {
   const prefix = s.interpolated ? "≈ " : "";
   if (limit != null && s.v > limit && Math.round(s.v) === limit) {
@@ -91,8 +90,7 @@ const icons = {
     '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h3"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   pin: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.6"/>',
-  meter:
-    '<path d="M2 19a10.5 10.5 0 1 1 20 0M5 10l1 1m6-5v1m7 3-6 6M2 19h2m16 0h2"/><circle cx="12" cy="17" r="1"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   battery: '<path d="M2 6h20v14H2zM5 6V3h3v3m8 0V3h3v3M5 12h4m-2-2v4m8-2h4"/>',
   power: '<path d="M12 2v10m-5-7a9 9 0 1 0 10 0"/>',
   back: '<path d="m15 5-7 7 7 7"/>',
@@ -151,8 +149,17 @@ export function zoneButton(tracker) {
   return `<button class="where" data-action="where">${icon("pin")}<span>${escape(zone)}</span></button>`;
 }
 
+export function driveClock(start, now = Date.now()) {
+  if (!Number.isFinite(start)) return "—";
+  const elapsed = Math.max(0, Math.floor((now - start) / 1000));
+  const minutes = Math.floor(elapsed / 60);
+  const seconds = String(elapsed % 60).padStart(2, "0");
+  if (minutes < 60) return minutes + ":" + seconds;
+  return Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") + ":" + seconds;
+}
+
 export function overview(card) {
-  const { hass, entity, config } = card,
+  const { hass, entity, config, feed, fmt } = card,
     tracker = hass.states[entity],
     data = related(hass, entity);
   const active = data.driving?.state === "on",
@@ -166,6 +173,22 @@ export function overview(card) {
         : "Stav neznámý";
   const stat = (name, title, value) =>
     `<div class="stat">${icon(name)}<div><span>${title}</span><b>${value}</b></div></div>`;
+  const start = Date.parse(data.parked_since?.state);
+  const hasParkTime = parked && Number.isFinite(start);
+  const stopped = hasParkTime ? start : Date.parse(data.trip_end?.state);
+  const tripTime = hasParkTime ? "Zaparkováno od" : "Konec poslední jízdy";
+  const stoppedValue = Number.isFinite(stopped)
+    ? fmt.label(stopped) + " " + fmt.time(stopped)
+    : "—";
+  const clock = `<time class="drive-clock">${driveClock(feed?.start)}</time>`;
+  const km = (feed?.distanceEstimated ? "≈ " : "") + distanceNumber(feed?.distance, " km");
+  const progress = active
+    ? stat(
+        "clock",
+        "Čas a vzdálenost",
+        `<span class="drive-progress">${clock}<span>${km}</span></span>`,
+      )
+    : stat("clock", tripTime, stoppedValue);
   const state = (key) => {
     const v = data[key]?.state;
     return v && Number.isFinite(+v) ? +v : null;
@@ -174,8 +197,8 @@ export function overview(card) {
   return `<div class="overview"><div class="intro"><h2>${vehicleName(hass, entity, config)}</h2>
     <div><i class="dot" style="--color:${active ? "var(--mint)" : parked ? "var(--green)" : "var(--muted)"}"></i>${status}</div>
     ${zoneButton(tracker)}
-    </div>${gauge(tracker.attributes.speed_kmh)}</div>
-    <div class="stats">${stat("meter", "Tachometr", number(state("odometer"), 0, " " + escape(data.odometer?.attributes.unit_of_measurement ?? "km")))}
+    </div>${gauge(parked && !active ? 0 : tracker.attributes.speed_kmh)}</div>
+    <div class="stats">${progress}
     ${stat("battery", "Baterie", number(state("battery"), 1, " V"))}${stat("power", "Zapalování", ignition)}</div>`;
 }
 
@@ -203,7 +226,7 @@ export function graph(card) {
   const footer = `<footer><span>${t.active ? (t.finishing || t.disconnected ? "Poslední" : "Teď") : "Průměr"} <b>${speed(t.active ? t.speed : t.trip_average_speed)}</b></span>
     <span>Maximum <b>${
       feed.bookScale?.mode === "dynamic" && Number.isFinite(feed.speedPeak)
-        ? scaleLabel(feed.speedPeak) + " km/h"
+        ? speed(feed.speedPeak)
         : speed(t.trip_max_speed ?? feed.speedPeak)
     }</b></span></footer>`;
   if (!samples.length) {
@@ -337,13 +360,22 @@ function stepButton(action, enabled, title) {
   return `<button data-action="${action}" aria-label="${title}" ${enabled ? "" : "disabled"}>${icon(action === "older" ? "back" : "next")}</button>`;
 }
 
-function bars(rows) {
+function bars(rows, byDistance = false) {
   const max = Math.max(0, ...rows.map((row) => row.value ?? 0));
-  const top = Math.max(4, Math.ceil(max / 4) * 4);
+  let step = Math.max(1, Math.ceil(max / 4));
+  if (byDistance && max > 0) {
+    const target = Math.max(0.01, max / 4);
+    const magnitude = 10 ** Math.floor(Math.log10(target));
+    step = [1, 2, 5, 10].find((tick) => tick * magnitude >= target) * magnitude;
+  }
+  const format = byDistance ? distanceNumber : (value) => number(value, 1);
   const labels = [0, 1, 2, 3, 4]
-    .map((i) => `<span style="bottom:${i * 25}%">${number((top * i) / 4)}</span>`)
+    .map(
+      (i) =>
+        `<span style="bottom:${i * 25}%">${(step * i).toLocaleString("cs-CZ", { maximumFractionDigits: 2 })}</span>`,
+    )
     .join("");
-  return `<div class="columns"><div class="scale">${labels}</div><div class="bars">
+  return `<div class="columns"><div class="scale" aria-hidden="true">${labels}</div><div class="bars">
     ${rows
       .map(
         ({
@@ -353,7 +385,7 @@ function bars(rows) {
           label,
           selected,
         }) => `<button ${action} title="${title}" aria-label="${title}" aria-pressed="${selected}">
-       ${Number.isFinite(value) ? `<i style="height:${(value / top) * 100}%"><b>${number(value, 1)}</b></i>` : '<b class="absent">—</b>'}
+       ${Number.isFinite(value) ? `<i style="height:${(value / (4 * step)) * 100}%"><b>${format(value)}</b></i>` : '<b class="absent">—</b>'}
        <span>${label}</span></button>`,
       )
       .join("")}</div></div>`;
@@ -372,6 +404,52 @@ function periodLabel(key, monthly, short = false, compact = false) {
   if (short && compact) return d + ".";
   return d + ". " + m + "." + (short ? "" : " " + y);
 }
+function distanceNumber(value, unit = "") {
+  if (value > 0 && value < 0.01) return "&lt; 0,01" + unit;
+  return number(value, value > 0 && value < 0.1 ? 2 : 1, unit);
+}
+
+function distanceTotals(rows, title) {
+  let total = 0,
+    count = 0,
+    missing = 0;
+  for (const row of rows) {
+    total += row.distance ?? 0;
+    count += row.count;
+    missing += row.missing;
+  }
+  const value = count || !missing ? total : null;
+  return `<div class="summary" aria-live="polite">
+    <div><span>${title}</span><b>${distanceNumber(value)} <small>km</small></b></div>
+    <div class="totals"><span>${tripCount(count + missing)}</span></div>
+    </div>
+    ${missing ? `<div class="note">Počet jízd bez údaje o vzdálenosti je ${missing}.</div>` : ""}`;
+}
+
+function consumptionTotals(rows, title) {
+  const stats = periodStats(rows);
+  return `<div class="summary" aria-live="polite">
+    <div><span>${title}</span><b>${number(stats.average, 2)} <small>l/100 km</small></b></div>
+    <div class="totals">${stats.count ? `<span>${tripCount(stats.count)}</span><span>${number(stats.distance, 1, " km")} · ${litres(stats.litres)}</span>` : "Žádná jízda s údaji"}</div>
+    </div>
+    ${stats.missing ? `<div class="note">Počet jízd bez údajů o spotřebě je ${stats.missing}.</div>` : ""}`;
+}
+
+function periodSwitch(options, period, label) {
+  const buttons = options
+    .map(
+      ([key, title]) =>
+        `<button data-period="${key}" aria-pressed="${period === key}">${title}</button>`,
+    )
+    .join("");
+  return `<div class="period-switch" role="group" aria-label="${label}">${buttons}</div>`;
+}
+
+const periodTabs = [
+  ["day", "Dny"],
+  ["month", "Měsíce"],
+];
+
 function periodView(card) {
   const { feed } = card,
     data = feed.current,
@@ -380,43 +458,37 @@ function periodView(card) {
   const label = (row, short = false) =>
     periodLabel(row.start, monthly, short, card.width < 380 && rows.length <= 7);
   const selected = rows.find((row) => row.start === feed.selectedPeriod);
-  const stats = periodStats(selected ? [selected] : rows);
+  const byDistance = card.kind === "kilometry";
+  const displayed = selected ? [selected] : rows;
   const range = rows.length === 1 ? label(rows[0]) : label(rows[0]) + " – " + label(rows.at(-1));
-  const title = selected ? label(selected) : range;
   const periods = rows.map((row) => ({
     action: `data-period-key="${row.start}"`,
-    value: row.average,
+    value: byDistance ? row.distance : row.average,
     label: label(row, true),
-    title: label(row) + " · " + number(row.average, 2, " l/100 km") + " · " + tripCount(row.count),
+    title:
+      label(row) +
+      " · " +
+      (byDistance
+        ? distanceNumber(row.distance, " km") + " · " + tripCount(row.count + row.missing)
+        : number(row.average, 2, " l/100 km") + " · " + tripCount(row.count)),
     selected: selected === row,
   }));
+  const summary = byDistance
+    ? distanceTotals(displayed, selected ? label(selected) : "Celkem za období")
+    : consumptionTotals(displayed, selected ? label(selected) : "Průměr za období");
   return `<nav class="period-nav">
     ${stepButton("older", data.more, "Starší období")}
     <span>${range}</span>
     ${stepButton("newer", feed.offset > 0, "Novější období")}</nav>
-    ${bars(periods)}
-    <div class="summary" aria-live="polite">
-      <div><span>${selected ? title : "Průměr za období"}</span><b>${number(stats.average, 2)} <small>l/100 km</small></b></div>
-      <div class="totals">${stats.count ? `<span>${tripCount(stats.count)}</span><span>${number(stats.distance, 1, " km")} · ${litres(stats.litres)}</span>` : "Žádná jízda s údaji"}</div>
-    </div>
-    ${stats.missing ? `<div class="note">Počet jízd bez údajů o spotřebě je ${stats.missing}.</div>` : ""}
+    ${bars(periods, byDistance)}
+    ${summary}
     ${archiveNotice(data)}`;
 }
 
 export function consumption(card) {
   const { feed, fmt, minimum, period, count } = card;
-  const tabs = [
-    ["day", "Dny"],
-    ["month", "Měsíce"],
-    ["trip", "Jízdy"],
-  ]
-    .map(
-      ([key, title]) =>
-        `<button data-period="${key}" aria-pressed="${period === key}">${title}</button>`,
-    )
-    .join("");
   const heading = `<header><div><h2>Spotřeba</h2><span>l/100 km</span></div>${picker("minimum", "Minimální délka jízdy", [0, 1, 5, 10, 20, 50], minimum, (v) => (v ? "Nad " + number(v, Number.isInteger(v) ? 0 : 1) + " km" : "Všechny"))}</header>
-    <div class="period-switch" role="group" aria-label="Zobrazení spotřeby">${tabs}</div>`;
+    ${periodSwitch([...periodTabs, ["trip", "Jízdy"]], period, "Zobrazení spotřeby")}`;
   if (period !== "trip") return feed.current ? heading + periodView(card) : heading;
   const rows = economy(feed.trips, minimum, count);
   if (!rows.length)
@@ -443,6 +515,12 @@ export function consumption(card) {
   );
 }
 
+export function distance(card) {
+  const heading = `<header><div><h2>Ujeté kilometry</h2><span>km</span></div></header>
+    ${periodSwitch(periodTabs, card.period, "Zobrazení ujetých kilometrů")}`;
+  return card.feed.current ? heading + periodView(card) : heading;
+}
+
 export function legend(colored, maximum = DEFAULT_SPEED_MAX) {
   if (!colored)
     return '<div class="legend"><span><i class="dot" style="--color:#a4b4c8"></i>Trasa bez časově spárované rychlosti</span></div>';
@@ -450,9 +528,9 @@ export function legend(colored, maximum = DEFAULT_SPEED_MAX) {
   const position = (v) => speedRatio(v, maximum) * 100;
   const gradient = stops.map(([v, c]) => c + " " + position(v) + "%").join(",");
   const ticks = maximum <= 7 ? [stops[0], stops.at(-1)] : stops;
-  return `<div class="legend spectrum" aria-label="Rychlost v km/h do ${scaleLabel(maximum)}">
+  return `<div class="legend spectrum" aria-label="Rychlost v km/h do ${number(maximum)}">
     <div><i style="background:linear-gradient(to right,${gradient})"></i>
-      <div>${ticks.map(([v]) => `<span style="left:${position(v)}%">${scaleLabel(v === maximum ? v : Math.round(v))}</span>`).join("")}</div>
+      <div>${ticks.map(([v]) => `<span style="left:${position(v)}%">${number(v)}</span>`).join("")}</div>
     </div><span>km/h</span></div>`;
 }
 function bookFilter(feed) {
@@ -464,8 +542,12 @@ function bookFilter(feed) {
   return `<div class="book-filter">
     <div><strong>${icon("calendar")}${period}${count}</strong>
       <button data-action="clear-period" aria-label="Zrušit filtr období">Zrušit filtr ${icon("close")}</button></div>
-    <button data-action="included" role="switch" aria-checked="${filter.included}">
-      <i aria-hidden="true"></i>Jen jízdy z průměru${filter.minimum ? " (nad " + km + ")" : ""}</button>
+    ${
+      Number.isFinite(filter.minimum)
+        ? `<button data-action="included" role="switch" aria-checked="${filter.included}">
+      <i aria-hidden="true"></i>Jen jízdy z průměru${filter.minimum ? " (nad " + km + ")" : ""}</button>`
+        : ""
+    }
     </div>`;
 }
 
