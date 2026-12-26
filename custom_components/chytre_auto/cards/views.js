@@ -551,6 +551,12 @@ function bookFilter(feed) {
     </div>`;
 }
 
+function bookDistance(km) {
+  if (Number.isFinite(km) && km >= 0 && km < 1)
+    return (km * 1000).toLocaleString("cs-CZ", { maximumFractionDigits: 1 }) + " m";
+  return number(km, 1, " km");
+}
+
 export function book(card) {
   const { feed, fmt, count } = card;
   const heading = `<header><h2>Kniha jízd</h2>${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}</header>`;
@@ -564,7 +570,7 @@ export function book(card) {
     ? `<button class="row trip-live" data-action="live-trip" aria-pressed="${feed.current === live}">
     <span><strong class="live-status"><i class="dot"></i>${live.disconnected ? "Čeká na stav vozidla" : live.finishing ? "Čeká na dokončení" : "Probíhající jízda"}</strong>
       <small>Od ${fmt.time(live.start)} · ${speed(live.speed)}</small></span>
-    <span>${live.track?.distanceEstimated ? "≈ " : ""}${number(live.trip_distance, 1, " km")}</span><span>${duration(live)}</span>
+    <span>${live.track?.distanceEstimated ? "≈ " : ""}${bookDistance(live.trip_distance)}</span><span>${duration(live)}</span>
     <span>${number(live.trip_consumption, 1)}<small>${Number.isFinite(live.trip_consumption) ? " l/100 km" : ""}</small></span>
     <span>${litres(live.trip_fuel_used)}</span>${icon("next")}</button>`
     : "";
@@ -596,7 +602,7 @@ export function book(card) {
     .slice(0, count)
     .map(
       (t, i) => `<button class="row" data-index="${i}" aria-pressed="${feed.current === t}">
-    <span>${fmt.period(t, '<br class="date-break"> ')}</span><span>${number(t.trip_distance, 1, " km")}</span><span>${duration(t)}</span>
+    <span>${fmt.period(t, '<br class="date-break"> ')}</span><span>${bookDistance(t.trip_distance)}</span><span>${duration(t)}</span>
     <span>${number(t.trip_consumption, 1)}<small>${Number.isFinite(t.trip_consumption) ? " l/100 km" : ""}</small></span>
     <span>${litres(t.trip_fuel_used)}</span>${icon("next")}</button>`,
     )
