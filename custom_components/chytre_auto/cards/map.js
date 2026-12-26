@@ -604,7 +604,7 @@ export class TripMap {
           this.pickSamples,
           event.clientX - left,
           event.clientY - top,
-          event.pointerType === "mouse" ? 15 : 24,
+          event.pointerType === "mouse" ? 30 : 24,
         );
     feed.highlight(sample);
   }

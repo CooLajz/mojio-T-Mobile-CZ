@@ -797,6 +797,34 @@ test("Zvětšená mapa vrací stejnou sekundu i uprostřed dlouhého úseku", ()
   assert.equal(values[5].v, 50);
   assert.ok(Math.abs(values[5].mapPoint[1] - 14.0005) < 1e-8);
 });
+test("Kurzor vybírá nejbližší úsek i 29 pixelů od trasy", () => {
+  const samples = [{ time: start, v: 50 }, { time: start + 10000, v: 90 }];
+  let picked;
+  const map = Object.assign(Object.create(TripMap.prototype), {
+    node: { getBoundingClientRect: () => ({ left: 100, top: 100 }) },
+    card: { kind: "jizdy", feed: { highlight: (sample) => (picked = sample) } },
+    points: [],
+    edges: [
+      [[0, 0], [100, 0], start, start],
+      [[0, 44], [100, 44], start + 10000, start + 10000],
+    ],
+    pickSamples: samples,
+  });
+  const pointAt = (y, pointerType = "mouse") => {
+    map.inspect({
+      pointerType,
+      clientX: 150,
+      clientY: 100 + y,
+      target: { closest: () => null },
+    });
+    return picked;
+  };
+  assert.equal(pointAt(-29), samples[0]);
+  assert.equal(pointAt(-31), null);
+  assert.equal(pointAt(26), samples[1]);
+  assert.equal(pointAt(-25, "touch"), null);
+});
+
 test("Mezera přes 45 sekund nepřidá žádné rychlosti, chybějící GPS nevytvoří polohu", () => {
   const { samples, positions } = measurements(
     [row(0, 20, 14), row(10, 30, 14.001, 7), row(56, 60, 14.003)],
