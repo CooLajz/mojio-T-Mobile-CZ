@@ -32,11 +32,21 @@ Karty se instalují přímo s integrací. Po aktualizaci restartujte Home Assist
 
 Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
 
+### Délkový filtr v Knize jízd
+
+V nastavení karty **Kniha jízd** zadejte do pole **Jízdy delší než (km)** například `0,1` km. Zobrazí se jízdy delší než 100 metrů, včetně jízd bez údajů o spotřebě. Filtr se započítá i při výběru dne nebo měsíce a při procházení starších stránek. Hodnota `0` zobrazí všechny jízdy.
+
+```yaml
+type: custom:chytre-auto-jizdy
+entity: device_tracker.muj_vuz_poloha
+min_km: 0.1
+```
+
 ### Spotřeba podle dnů a měsíců
 
 Karta **Spotřeba** nabízí přepínač **Dny / Měsíce / Jízdy**. Ve výchozím nastavení zobrazí sedm kalendářních dnů včetně dneška a jízdy delší než 1 km. V editoru můžete zvolit výchozí pohled, počet sloupců a hranici délky. Přepínač přímo v kartě slouží k dočasné změně pohledu. Šipkami zobrazíte starší nebo novější období.
 
-**Výběr v grafu filtruje Knihu jízd.** Umístěte obě karty na stejnou nástěnku a vyberte v nich stejnou entitu **Poloha**. Klepněte na sloupec dne nebo měsíce. Kniha zobrazí všechny dokončené jízdy s odjezdem v daném období podle časového pásma Home Assistantu, včetně krátkých jízd a jízd bez údajů o spotřebě. Šipkami můžete procházet další stránky výběru.
+**Výběr v grafu filtruje Knihu jízd.** Umístěte obě karty na stejnou nástěnku a vyberte v nich stejnou entitu **Poloha**. Klepněte na sloupec dne nebo měsíce. Kniha zobrazí dokončené jízdy s odjezdem v daném období podle časového pásma Home Assistantu a nastaveného délkového filtru. Šipkami můžete procházet další stránky výběru.
 
 Zapnutím volby **Jen jízdy z průměru** omezíte seznam na jízdy, ze kterých se vypočítala zobrazená spotřeba. Filtr zrušíte dalším klepnutím na stejný sloupec nebo tlačítkem **Zrušit filtr** v knize. Výběr se týká pouze daného vozu v otevřeném okně.
 
@@ -228,7 +238,7 @@ response_variable: kniha_jizd
 
 Položky `trips` obsahují délku v km, časy v UTC, doby v sekundách, rychlosti v km/h, zrychlení v m/s², průměrnou spotřebu `trip_consumption` v l/100 km a množství paliva `trip_fuel_used` v litrech. Při nastavení `include_route: true` získáte také počáteční a cílové souřadnice, adresy a kódovanou trasu `polyline`, pokud je Mojio dodá. Pokud potřebujete pouze linii trasy, nastavte `include_polyline: true` a ponechte `include_route: false`. Výsledek pak zahrne `polyline` bez samostatných adres a souřadnic začátku a cíle. Citlivé údaje tak mohou být součástí výsledku akce a stopy automatizace. Pro čtení pouze z archivu i během aktivní jízdy použijte `completed_only: true`. Parametr `offset` přeskočí zadaný počet posledních dokončených jízd.
 
-Volitelným parametrem `period: "2026-03-29"` vyberete den, pomocí `period: "2026-03"` celý měsíc. Výběr probíhá v místním archivu před stránkováním. Pole `total` obsahuje počet všech odpovídajících jízd. Pokud přidáte `consumption_min_km: 1`, získáte pouze jízdy delší než 1 km se známou spotřebou.
+Volitelným parametrem `period: "2026-03-29"` vyberete den, pomocí `period: "2026-03"` celý měsíc. Výběr probíhá v místním archivu před stránkováním. Pole `total` obsahuje počet všech odpovídajících jízd. Pomocí `min_km: 0.1` zobrazíte jízdy delší než 100 metrů. Parametr `consumption_min_km: 1` vrátí jízdy delší než 1 km se známou spotřebou. Při kombinaci obou parametrů platí vyšší hranice a požadavek na známou spotřebu.
 
 ```yaml
 action: chytre_auto.get_activities

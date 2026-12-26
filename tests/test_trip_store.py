@@ -168,6 +168,24 @@ class TripStoreTest(TestCase):
         self.assertEqual(len(included["trips"]), 13)
         self.assertEqual(summary["missing"], 1)
 
+    def test_minimum_distance_before_pagination_with_or_without_fuel(self):
+        store = self.store
+        records = [row(i, km=0.1) for i in range(60)]
+        records += [row(60, km=0.15, average=None), row(61, km=0.3), row(62, km=None)]
+        store.save_page("a", records)
+        bounds = period_bounds("2026-03-30", NOW.tzinfo)
+        first = store.trips("a", 1, 0, False, False, bounds, min_km=0.1)
+        second = store.trips("a", 1, 1, False, False, bounds, min_km=0.1)
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(first["trips"][0]["trip_distance"], 0.15)
+        self.assertTrue(first["more"])
+        self.assertEqual(second["trips"][0]["trip_distance"], 0.3)
+        self.assertFalse(second["more"])
+        filtered = store.trips("a", 10, 0, False, False, bounds, 0.2, 0.1)
+        self.assertEqual([t["trip_distance"] for t in filtered["trips"]], [0.3])
+        filtered = store.trips("a", 10, 0, False, False, bounds, 0.1, 0.3)
+        self.assertEqual(filtered["total"], 0)
+
     def test_resume_and_catch_up_after_long_outage(self):
         s = self.store
         s.save_page("a", [row(i) for i in range(HEAD)])

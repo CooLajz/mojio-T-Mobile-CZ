@@ -33,6 +33,7 @@ import {
   driveClock,
   overview,
   formatter,
+  book as bookView,
 } from "../custom_components/chytre_auto/cards/views.js";
 import { TripMap, pickTrack } from "../custom_components/chytre_auto/cards/map.js";
 import { liveView, updateLive } from "../custom_components/chytre_auto/cards/live.js";
@@ -1174,6 +1175,46 @@ test("Kilometry načtou archivní součty a filtrují všechny dokončené jízd
   }
 });
 
+test("Změna minimální délky obnoví první stránku knihy a zachová vybrané období", async () => {
+  const id = "device_tracker.vuz";
+  const calls = [];
+  const hass = {
+    connection: {},
+    callWS: async ({ service, service_data: params }) => {
+      if (service === "get_trip_history") return stored(id, []);
+      calls.push(params);
+      return { response: { [id]: { trips: [], complete: true } } };
+    },
+  };
+  const book = { kind: "jizdy", hass, minimum: 0.1, count: 10, render() {} };
+  const feed = subscribe(book, id);
+  book.feed = feed;
+  try {
+    await feed.load();
+    assert.equal(calls.at(-1).min_km, 0.1);
+    assert.equal(calls.at(-1).consumption_min_km, undefined);
+    assert.match(bookView(book), /Jízdy delší než 0,1 km/);
+    assert.match(bookView(book), /Žádná dokončená jízda nevyhovuje filtru/);
+    feed.setFilter({ key: "2026-03-01", period: "month", minimum: 1, included: true });
+    await Promise.resolve();
+    await feed.load(10);
+    assert.equal(calls.at(-1).offset, 10);
+    book.minimum = 0.2;
+    feed.useBookMinimum(book);
+    await Promise.resolve();
+    assert.equal(calls.at(-1).offset, 0);
+    assert.equal(calls.at(-1).period, "2026-03");
+    assert.equal(calls.at(-1).min_km, 0.2);
+    assert.equal(calls.at(-1).consumption_min_km, 1);
+    book.minimum = 0;
+    feed.useBookMinimum(book);
+    await Promise.resolve();
+    assert.equal(calls.at(-1).min_km, undefined);
+  } finally {
+    feed.detach(book);
+  }
+});
+
 test("Sloupec spotřeby filtruje jen knihu stejného vozu, včetně dalších stránek", async () => {
   const id = "device_tracker.vuz",
     calls = [];
@@ -1479,7 +1520,7 @@ test("Kniha, graf a živá karta sdílejí jízdu a po dojezdu navážou na arch
     }
     return { response: { [entity]: { trips: archive, complete: true } } };
   };
-  const book = { kind: "jizdy", hass, render() {}, highlight() {} };
+  const book = { kind: "jizdy", hass, minimum: 0.1, render() {}, highlight() {} };
   const chart = { kind: "rychlost", hass, render() {}, highlight() {} };
   const feed = subscribe(book, entity);
   subscribe(chart, entity);
@@ -1497,6 +1538,12 @@ test("Kniha, graf a živá karta sdílejí jízdu a po dojezdu navážou na arch
     assert.equal(feed.current, previous);
     assert.equal(onlineTrips, 1);
     assert.equal(liveHistory, 1);
+    assert.equal(feed.liveEntry, null);
+    dedicated.feed.trip.trip_distance = 0.1;
+    dedicated.feed.update(true);
+    assert.equal(feed.liveEntry, null);
+    dedicated.feed.trip.trip_distance = 0.11;
+    dedicated.feed.update(true);
     assert.equal(feed.liveEntry.track, dedicated.feed);
     assert.equal(feed.graphTrips[0], feed.liveEntry);
     await feed.select(feed.liveEntry);

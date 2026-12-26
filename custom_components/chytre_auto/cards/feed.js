@@ -139,6 +139,8 @@ export function subscribe(card, entity) {
   )
     feed.useBookLimit(card);
   if (card.kind === "jizdy" && !feed.scaleSource) feed.useBookScale(card);
+  if (card.kind === "jizdy" && (!feed.minimumSource || (!feed.minimum && card.minimum)))
+    feed.useBookMinimum(card);
   feed.schedule();
   return feed;
 }
@@ -150,6 +152,7 @@ class Feed {
     this.cards = new Set();
     this.summaries = new Set();
     this.filter = null;
+    this.minimum = 0;
     this.listId = 0;
     this.historyId = 0;
     this.invalidate();
@@ -167,8 +170,12 @@ class Feed {
       if (card.kind === "rychlost" || card.kind === "jizdy") card.render();
     }
   }
+  liveForPage(filter, offset, minimum) {
+    const item = this.liveItem;
+    return !filter && offset === 0 && (!minimum || item?.trip_distance > minimum) ? item : null;
+  }
   get liveEntry() {
-    return !this.shownFilter && this.offset === 0 ? this.liveItem : null;
+    return this.liveForPage(this.shownFilter, this.offset, this.shownMinimum);
   }
   get graphTrips() {
     return this.liveEntry ? [this.liveEntry, ...this.trips] : this.trips;
@@ -227,15 +234,17 @@ class Feed {
     Object.assign(item, {
       start: track.start,
       end: track.end,
-      trip_distance: track.trip?.trip_distance,
+      trip_distance: track.distance,
       trip_duration: (track.end - track.start) / 1000,
       trip_consumption: track.fuel?.average,
       trip_fuel_used: track.fuel?.litres,
       trip_max_speed: track.peak,
       speed: track.v,
     });
-    if (this.current === item) this.showLiveEntry(item);
-    else if (!this.current && this.loaded && this.liveEntry) this.select(item);
+    if (this.current === item) {
+      if (this.liveEntry) this.showLiveEntry(item);
+      else if (!this.pageChanging) this.select(this.trips[0] ?? null);
+    } else if (!this.current && this.loaded && this.liveEntry) this.select(item);
     else if (this.liveEntry) this.notify();
   }
   showLiveEntry(item) {
@@ -282,6 +291,14 @@ class Feed {
       if (card.kind === "rychlost") card.render();
     }
   }
+  useBookMinimum(book) {
+    this.minimumSource = book;
+    const minimum = book?.minimum ?? 0;
+    if (minimum === this.minimum) return;
+    this.minimum = minimum;
+    if (!this.loaded) this.shownMinimum = minimum;
+    if (this.loaded || this.busy || this.loading) this.reloadFirstPage();
+  }
   cancelSelection() {
     this.historyId++;
     this.pendingTrip = null;
@@ -310,6 +327,8 @@ class Feed {
       this.useBookLimit([...this.cards].find((c) => c.kind === "jizdy"));
     if (card === this.scaleSource)
       this.useBookScale([...this.cards].find((c) => c.kind === "jizdy"));
+    if (card === this.minimumSource)
+      this.useBookMinimum([...this.cards].find((c) => c.kind === "jizdy"));
     if (!this.map && !this.chart) {
       this.liveItem?.track.detach(this);
       if (this.current === this.liveItem) {
@@ -336,6 +355,7 @@ class Feed {
     this.offset = 0;
     this.requestedOffset = null;
     this.shownFilter = null;
+    this.shownMinimum = 0;
     this.pageChanging = false;
     this.trips = [];
     this.current = null;
@@ -346,13 +366,16 @@ class Feed {
   setFilter(next) {
     const previous = this.filter;
     this.filter = next;
+    for (const summary of this.summaries) {
+      if (summary === previous?.source || summary === next?.source) summary.card.render();
+    }
+    this.reloadFirstPage();
+  }
+  reloadFirstPage() {
     clearTimeout(this.timer);
     this.listId++;
     this.busy = false;
     this.cancelSelection();
-    for (const summary of this.summaries) {
-      if (summary === previous?.source || summary === next?.source) summary.card.render();
-    }
     if (this.cards.size) this.load(0);
   }
   schedule() {
@@ -425,13 +448,15 @@ class Feed {
     this.busy = true;
     const id = ++this.listId;
     const include = this.map;
-    const filter = this.filter;
-    const pageChanging = filter !== this.shownFilter || offset !== this.offset;
+    const { filter, minimum } = this;
+    const pageChanging =
+      filter !== this.shownFilter || offset !== this.offset || minimum !== this.shownMinimum;
     this.pageChanging = pageChanging;
     this.requestedOffset = offset;
     if (pageChanging) this.cancelSelection();
     let complete = this.complete;
     const params = { limit: 50, include_polyline: include, completed_only: true, offset };
+    if (minimum) params.min_km = minimum;
     if (filter) {
       params.period = filter.period === "month" ? filter.key.slice(0, 7) : filter.key;
       if (filter.included) params.consumption_min_km = filter.minimum;
@@ -451,13 +476,15 @@ class Feed {
       const page = result.response[this.entity];
       complete = page.complete;
       const next = tripsFrom(records);
-      const liveEntry = !filter && offset === 0 ? this.liveItem : null;
-      const finished = liveEntry && this.completedLiveTrip(next);
+      const liveItem = this.liveItem;
+      const liveEntry = this.liveForPage(filter, offset, minimum);
+      const finished = !filter && offset === 0 && this.completedLiveTrip(next);
       const acceptPage = () => {
         Object.assign(this, {
           trips: next,
           offset,
           shownFilter: filter,
+          shownMinimum: minimum,
           more: page.more,
           total: page.total,
           complete: page.complete,
@@ -469,12 +496,11 @@ class Feed {
           pageChanging: false,
           requestedOffset: null,
         });
-        if (finished && this.liveItem === liveEntry) this.liveItem = null;
+        if (finished && this.liveItem === liveItem) this.liveItem = null;
       };
       const target = this.pendingTrip ?? this.current;
       const matching = target && next.find((t) => t.start === target.start);
-      const retain =
-        !pageChanging && (this.pendingTrip || this.liveItem || target !== this.trips[0]);
+      const retain = !pageChanging && (this.pendingTrip || liveEntry || target !== this.trips[0]);
       const selected =
         !pageChanging && target === liveEntry && liveEntry
           ? finished || liveEntry

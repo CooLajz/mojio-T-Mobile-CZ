@@ -555,12 +555,16 @@ export function book(card) {
   const { feed, fmt, count } = card;
   const heading = `<header><h2>Kniha jízd</h2>${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}</header>`;
   const filter = bookFilter(feed);
+  const minimum = feed.shownMinimum;
+  const lengthFilter = minimum
+    ? `<div class="note">Jízdy delší než ${minimum.toLocaleString("cs-CZ", { maximumFractionDigits: 4 })} km</div>`
+    : "";
   const live = feed.liveEntry;
   const liveRow = live
     ? `<button class="row trip-live" data-action="live-trip" aria-pressed="${feed.current === live}">
     <span><strong class="live-status"><i class="dot"></i>${live.disconnected ? "Čeká na stav vozidla" : live.finishing ? "Čeká na dokončení" : "Probíhající jízda"}</strong>
       <small>Od ${fmt.time(live.start)} · ${speed(live.speed)}</small></span>
-    <span>${number(live.trip_distance, 1, " km")}</span><span>${duration(live)}</span>
+    <span>${live.track?.distanceEstimated ? "≈ " : ""}${number(live.trip_distance, 1, " km")}</span><span>${duration(live)}</span>
     <span>${number(live.trip_consumption, 1)}<small>${Number.isFinite(live.trip_consumption) ? " l/100 km" : ""}</small></span>
     <span>${litres(live.trip_fuel_used)}</span>${icon("next")}</button>`
     : "";
@@ -569,9 +573,14 @@ export function book(card) {
       ? "Načítání jízd…"
       : feed.shownFilter?.included
         ? "Do průměru za toto období nevstupuje žádná jízda."
-        : "V tomto období nejsou žádné dokončené jízdy.";
+        : minimum
+          ? "Žádná dokončená jízda nevyhovuje filtru."
+          : feed.shownFilter
+            ? "V tomto období nejsou žádné dokončené jízdy."
+            : "Zatím není k dispozici dokončená jízda.";
     return (
       heading +
+      lengthFilter +
       filter +
       (liveRow ? '<div class="log"><div class="entries">' + liveRow + "</div></div>" : "") +
       (feed.error || liveRow ? "" : '<div class="empty">' + message + "</div>") +
@@ -594,6 +603,7 @@ export function book(card) {
     .join("");
   return (
     heading +
+    lengthFilter +
     filter +
     map +
     `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>

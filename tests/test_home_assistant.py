@@ -472,6 +472,11 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         self.assertFalse(book["online"])
         day = await service("get_trips", period="2026-01-01", include_polyline=True)
         self.assertEqual(day["trips"], book["trips"])
+        self.assertEqual(
+            (await service("get_trips", min_km=0.1, include_polyline=True))["trips"],
+            book["trips"],
+        )
+        self.assertEqual((await service("get_trips", min_km=3))["trips"], [])
         month = await service("get_trips", period="2026-01", consumption_min_km=3)
         self.assertEqual(month["total"], 0)
         self.assertEqual(month["trips"], [])

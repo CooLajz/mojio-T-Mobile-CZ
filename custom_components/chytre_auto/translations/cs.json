@@ -317,6 +317,10 @@
           "name": "Den nebo měsíc odjezdu",
           "description": "Zadejte RRRR-MM-DD nebo RRRR-MM. Jízdy se řadí podle odjezdu v časovém pásmu Home Assistantu."
         },
+        "min_km": {
+          "name": "Jízdy delší než",
+          "description": "Zadejte hranici délky v km. Zahrnou se všechny delší dokončené jízdy."
+        },
         "consumption_min_km": {
           "name": "Pouze jízdy zahrnuté do průměru",
           "description": "Zadejte hranici délky v km. Zahrnou se pouze delší jízdy s údajem o spotřebě."

@@ -257,6 +257,7 @@ class TripStore:
         include_polyline,
         bounds=None,
         consumption_min_km=None,
+        min_km=None,
     ):
         where = "car=?"
         args = [car]
@@ -264,8 +265,11 @@ class TripStore:
             where += " AND start>=? AND start<?"
             args.extend(bounds)
         if consumption_min_km is not None:
-            where += " AND km>? AND fuel IS NOT NULL"
-            args.append(consumption_min_km)
+            where += " AND fuel IS NOT NULL"
+        thresholds = [value for value in (min_km, consumption_min_km) if value is not None]
+        if thresholds:
+            where += " AND km>?"
+            args.append(max(thresholds))
         with self.connect() as db:
             # Filtr patří před stránkování i výběr nejnovějších 50 záznamů.
             db.execute("BEGIN")

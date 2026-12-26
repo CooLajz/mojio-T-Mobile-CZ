@@ -117,7 +117,7 @@ class Editor extends HTMLElement {
       if (kind === "spotreba") options.push({ label: "Jízdy", value: "trip" });
       schema.push({ name: "period", selector: { select: { options } } });
     }
-    if (kind === "spotreba")
+    if (kind === "jizdy" || kind === "spotreba")
       schema.push({
         name: "min_km",
         selector: { number: { min: 0, max: 10000, step: 0.1, mode: "box" } },
@@ -130,7 +130,12 @@ class Editor extends HTMLElement {
     }
     this.form.data =
       kind === "jizdy" || kind === "zive"
-        ? { speed_scale: "fixed", speed_scale_max: DEFAULT_SPEED_MAX, ...this.config }
+        ? {
+            ...(kind === "jizdy" ? { min_km: 0 } : {}),
+            speed_scale: "fixed",
+            speed_scale_max: DEFAULT_SPEED_MAX,
+            ...this.config,
+          }
         : this.config;
   }
 }
@@ -179,8 +184,11 @@ class AutoCard extends HTMLElement {
       (!Number.isInteger(config.limit) || config.limit < 1 || config.limit > 50)
     )
       throw new Error("Zvolte počet od 1 do 50.");
-    if (config.min_km != null && (!Number.isFinite(config.min_km) || config.min_km < 0))
-      throw new Error("Délka jízdy musí být nezáporné číslo.");
+    if (
+      config.min_km != null &&
+      (!Number.isFinite(config.min_km) || config.min_km < 0 || config.min_km > 10000)
+    )
+      throw new Error("Zadejte délku jízdy od 0 do 10 000 km.");
     if (
       this.kind === "spotreba" &&
       config.period != null &&
@@ -211,7 +219,10 @@ class AutoCard extends HTMLElement {
     this.period = config.period ?? "day";
     this.entity = config.entity;
     this.config = config;
-    this.minimum = config.min_km ?? 1;
+    const minimum = config.min_km ?? (this.kind === "jizdy" ? 0 : 1);
+    const changedMinimum = this.minimum !== minimum;
+    this.minimum = minimum;
+    if (this.kind === "jizdy" && changedMinimum) this.feed?.useBookMinimum(this);
     this.count = config.limit ?? (isSummaryCard(this.kind) ? 7 : 10);
     if (this.kind === "jizdy" || this.kind === "zive") {
       const mode = config.speed_scale ?? "fixed";
@@ -347,9 +358,7 @@ class AutoCard extends HTMLElement {
       body = '<div class="empty">Načítání jízd…</div>';
     else {
       body =
-        feed.current ||
-        isSummaryCard(this.kind) ||
-        (this.kind === "jizdy" && (feed.filter || feed.liveEntry))
+        feed.current || isSummaryCard(this.kind) || this.kind === "jizdy"
           ? html(this)
           : feed.error
             ? ""

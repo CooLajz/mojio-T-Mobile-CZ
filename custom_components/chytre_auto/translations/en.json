@@ -317,6 +317,10 @@
           "name": "Departure day or month",
           "description": "Enter YYYY-MM-DD or YYYY-MM. Trips are grouped by departure in the Home Assistant time zone."
         },
+        "min_km": {
+          "name": "Trips longer than",
+          "description": "Set a distance in km. Includes every completed trip longer than this threshold."
+        },
         "consumption_min_km": {
           "name": "Only trips included in consumption",
           "description": "Set a distance threshold in km. Include only longer trips with known fuel use."

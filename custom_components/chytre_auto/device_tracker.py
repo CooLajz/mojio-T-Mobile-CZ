@@ -103,6 +103,7 @@ class CarTracker(CarEntity, TrackerEntity):
         offset=0,
         period=None,
         consumption_min_km=None,
+        min_km=None,
     ):
         try:
             bounds = period_bounds(period, dt_util.now().tzinfo) if period is not None else None
@@ -116,6 +117,7 @@ class CarTracker(CarEntity, TrackerEntity):
             completed_only
             or bounds is not None
             or consumption_min_km is not None
+            or min_km is not None
             or offset
             or not self.coordinator.rest_available
             or not (current or self.values.get("driving"))
@@ -128,6 +130,7 @@ class CarTracker(CarEntity, TrackerEntity):
                 include_polyline,
                 bounds,
                 consumption_min_km,
+                min_km,
             )
         self._check_account()
         try:
