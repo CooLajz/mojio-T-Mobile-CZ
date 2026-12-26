@@ -69,7 +69,7 @@ export function overLimitRuns(group, limit) {
 
 // Vzdálenost podél lomené čáry, nikoli přímá spojnice přes zatáčky.
 // Stejný podíl používá barvení, pohyb po grafu i výběr na mapě.
-function speedLine(points, from, to) {
+function pathFractions(points) {
   const scale = Math.cos((points[0][0] * Math.PI) / 180);
   const lengths = [0];
   for (let i = 1; i < points.length; i++) {
@@ -78,8 +78,40 @@ function speedLine(points, from, to) {
     lengths.push(lengths.at(-1) + Math.hypot(c - a, (d - b) * scale));
   }
   const total = lengths.at(-1);
-  const fractions = lengths.map((n, i) => (total ? n / total : i / (points.length - 1)));
-  return { points, fractions, from, to, color: speedColor((from.v + to.v) / 2) };
+  return lengths.map((n, i) => (total ? n / total : i / (points.length - 1)));
+}
+
+function speedLine(points, from, to) {
+  return {
+    points,
+    fractions: pathFractions(points),
+    from,
+    to,
+    color: speedColor((from.v + to.v) / 2),
+  };
+}
+
+function pathPosition({ points, fractions }, fraction) {
+  let i = 1;
+  // V samotném vrcholu už vozidlo míří po následujícím úseku.
+  while (i < points.length - 1 && fractions[i] <= fraction) i++;
+  // Projekce krajního bodu může být totožná s vrcholem lomené čáry.
+  while (i > 1 && fractions[i] === fractions[i - 1]) i--;
+  const span = fractions[i] - fractions[i - 1];
+  const a = points[i - 1],
+    b = points[i];
+  const part = span ? (fraction - fractions[i - 1]) / span : 0;
+  const { meters, angle } = displacement(a, b);
+  return { point: between(a, b, part), heading: meters > 0 ? angle : undefined };
+}
+
+function between(a, b, fraction) {
+  const longitudeDelta = ((b[1] - a[1] + 540) % 360) - 180;
+  const longitude = a[1] + longitudeDelta * fraction;
+  return [
+    a[0] + (b[0] - a[0]) * fraction,
+    longitude > 180 ? longitude - 360 : longitude < -180 ? longitude + 360 : longitude,
+  ];
 }
 
 // Úseky z již spárovaných měření. Hranice řežeme na původní lomené
@@ -132,16 +164,13 @@ export function timeline(samples, lines) {
     const dt = s.time - prev?.time;
     if (dt > 1000 && dt <= MAX_GAP) {
       const line = byEnd.get(s);
-      let i = 1;
       for (let time = (Math.floor(prev.time / 1000) + 1) * 1000; time < s.time; time += 1000) {
         const f = (time - prev.time) / dt;
         const item = { time, v: prev.v + (s.v - prev.v) * f, interpolated: true };
         if (line?.from === prev) {
-          const { points, fractions } = line;
-          while (i < points.length - 1 && fractions[i] < f) i++;
-          const part = (f - fractions[i - 1]) / (fractions[i] - fractions[i - 1]);
-          item.mapPoint = points[i - 1].map((x, k) => x + (points[i][k] - x) * part);
-          item.heading = interpolateHeading(prev.heading, s.heading, f);
+          const location = pathPosition(line, f);
+          item.mapPoint = location.point;
+          item.heading = location.heading ?? prev.heading;
         }
         result.push(item);
       }
@@ -305,12 +334,6 @@ function displacement(a, b) {
   };
 }
 
-export function interpolateHeading(a, b, fraction) {
-  if (a == null || b == null) return a ?? b;
-  const delta = ((b - a + 540) % 360) - 180;
-  return (a + fraction * delta + 360) % 360;
-}
-
 function course(a, b) {
   if (!a || !b || b.time - a.time > MAX_GAP || a.accuracy > MAX_OFFSET || b.accuracy > MAX_OFFSET)
     return undefined;
@@ -324,19 +347,24 @@ export function positionAt(positions, time) {
     hi = positions.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (positions[mid].time < time) lo = mid + 1;
+    if (positions[mid].time <= time) lo = mid + 1;
     else hi = mid;
   }
   const a = positions[lo - 1],
     b = positions[lo];
-  if (b?.time === time) return b;
-  if (!a || !b || b.time - a.time > MAX_GAP || a.accuracy > MAX_OFFSET || b.accuracy > MAX_OFFSET)
-    return null;
-  const fraction = (time - a.time) / (b.time - a.time);
-  return {
-    point: a.point.map((value, i) => value + fraction * (b.point[i] - value)),
-    heading: interpolateHeading(a.heading, b.heading, fraction),
-  };
+  if (!a) return null;
+  if (b && b.time - a.time <= MAX_GAP && !(a.accuracy > MAX_OFFSET || b.accuracy > MAX_OFFSET)) {
+    const fraction = (time - a.time) / (b.time - a.time);
+    if (a.path) {
+      const along = pathPosition(a.path, fraction);
+      return { point: along.point, heading: along.heading ?? a.heading };
+    }
+    return { point: between(a.point, b.point, fraction), heading: course(a, b) ?? a.heading };
+  }
+  if (time !== a.time) return null;
+  const previous = positions[lo - 2];
+  const reached = previous?.path ? pathPosition(previous.path, 1).heading : course(previous, a);
+  return { point: a.point, heading: reached ?? a.heading };
 }
 
 export function measurements(states, trip) {
@@ -441,10 +469,9 @@ export function recordedRoute(positions, samples) {
   return { segments, route: positions.map((p) => p.point), lines };
 }
 
-// Promítnutí GPS na nejbližší úsek, s kontrolou vzdálenosti i u smyček.
-// Čáru kreslíme přímo po geometrii Mojio. Přes mezeru v datech neodhadujeme rychlost.
-export function matchRoute(route, samples) {
-  if (route.length < 2) return [];
+// Prostorový index používá stejná trasa pro barvení rychlosti i pro přehrávání.
+export function routeMatcher(route) {
+  if (route.length < 2) return () => undefined;
   const scale = 111320 * Math.cos((route[0][0] * Math.PI) / 180);
   const xy = ([lat, lon]) => [(lon - route[0][1]) * scale, (lat - route[0][0]) * 111320];
   const points = route.map(xy);
@@ -468,7 +495,7 @@ export function matchRoute(route, samples) {
       last = k;
     }
   }
-  const snap = (point, previous) => {
+  return (point, previous, maximumAdvance = null) => {
     const [px, py] = xy(point);
     let best,
       score = Infinity;
@@ -486,6 +513,12 @@ export function matchRoute(route, samples) {
           const offset = Math.hypot(px - ax - t * dx, py - ay - t * dy);
           const d = distance[i - 1] + (distance[i] - distance[i - 1]) * t;
           if (offset > MAX_OFFSET) continue;
+          if (
+            maximumAdvance != null &&
+            previous &&
+            (d < previous.d || d - previous.d > maximumAdvance)
+          )
+            continue;
           const penalty = previous ? Math.min(20, Math.abs(d - previous.d) * 0.01) : 0;
           if (offset + penalty >= score) continue;
           score = offset + penalty;
@@ -494,6 +527,41 @@ export function matchRoute(route, samples) {
       }
     return best;
   };
+}
+
+function routeSlice(route, from, to) {
+  return [from.point, ...route.slice(from.i, to.i), to.point];
+}
+
+export function matchReplay(route, positions, snap = routeMatcher(route)) {
+  const result = positions.map((p) => ({ ...p }));
+  let anchor;
+  for (let i = 1; i < positions.length; i++) {
+    const from = positions[i - 1],
+      to = positions[i];
+    const elapsed = to.time - from.time;
+    if (elapsed > MAX_GAP || from.accuracy > MAX_OFFSET || to.accuracy > MAX_OFFSET) {
+      anchor = undefined;
+      continue;
+    }
+    const start = anchor ?? snap(from.point);
+    const { meters } = displacement(from.point, to.point);
+    // Odmítneme velký skok po trase, třeba na další průjezd stejným místem na smyčce.
+    const advance = Math.min(20 + (elapsed / 1000) * 65, 20 + meters * 2);
+    const end = start && snap(to.point, start, advance);
+    if (start && end) {
+      const points = routeSlice(route, start, end);
+      result[i - 1].point = start.point;
+      result[i].point = end.point;
+      if (end.d > start.d) result[i - 1].path = { points, fractions: pathFractions(points) };
+    }
+    anchor = end;
+  }
+  return result;
+}
+
+// Čáru kreslíme přímo po geometrii Mojio. Přes mezeru v datech neodhadujeme rychlost.
+export function matchRoute(route, samples, snap = routeMatcher(route)) {
   const lines = [];
   let prev;
   for (const sample of samples) {
@@ -509,6 +577,12 @@ export function matchRoute(route, samples) {
       continue;
     }
     sample.mapPoint = curr.point;
+    const forward = route[curr.i].every((coord, i) => Math.abs(coord - curr.point[i]) < 1e-10)
+      ? route[curr.i + 1]
+      : route[curr.i];
+    const tangent = forward && displacement(curr.point, forward);
+    sample.heading =
+      tangent?.meters > 0 ? tangent.angle : displacement(route[curr.i - 1], route[curr.i]).angle;
     if (
       prev &&
       dt > 0 &&
@@ -516,9 +590,7 @@ export function matchRoute(route, samples) {
       curr.d > prev.d &&
       curr.d - prev.d <= 50 + ((dt / 1000) * (Math.max(prev.v, sample.v) + 45)) / 3.6
     ) {
-      lines.push(
-        speedLine([prev.point, ...route.slice(prev.i, curr.i), curr.point], prev.sample, sample),
-      );
+      lines.push(speedLine(routeSlice(route, prev, curr), prev.sample, sample));
     }
     prev = { ...curr, time: sample.time, v: sample.v, gpsTime: sample.gpsTime, sample };
   }

@@ -3,6 +3,8 @@ import {
   decodeRoute,
   measurements,
   matchRoute,
+  matchReplay,
+  routeMatcher,
   recordedRoute,
   timeline,
   positionAt,
@@ -404,7 +406,9 @@ class Feed {
       if (this.route.length < 2) {
         Object.assign(this, recordedRoute(data.positions, this.samples));
       } else {
-        this.lines = matchRoute(this.route, this.samples);
+        const snap = routeMatcher(this.route);
+        this.lines = matchRoute(this.route, this.samples, snap);
+        this.positions = matchReplay(this.route, this.positions, snap);
       }
       this.samples = timeline(this.samples, this.lines);
     } catch {

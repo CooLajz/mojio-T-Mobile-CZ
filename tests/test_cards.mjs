@@ -5,6 +5,7 @@ import {
   economy,
   measurements,
   matchRoute,
+  matchReplay,
   liveFuel,
   recordedRoute,
   speedColor,
@@ -1063,7 +1064,7 @@ test("Rychlé změny filtru nepřevezmou starý seznam ani pozdní trasu", async
   }
 });
 
-test("Směr využije husté GPS body se samostatným časem a interpoluje přes sever", () => {
+test("Směr se v hustém záznamu změní hned při vjezdu do dalšího úseku", () => {
   const moving = (ms, lat, lon, heading) => ({
     attributes: {
       latitude: lat,
@@ -1085,9 +1086,17 @@ test("Směr využije husté GPS body se samostatným časem a interpoluje přes 
   );
   assert.equal(data.positions.length, 5);
   assert.equal(data.samples.length, 0);
-  assert.equal(positionAt(data.positions, start + 125).heading, 0);
-  assert.equal(positionAt(data.positions, start + 250).heading, 10);
-  assert.equal(positionAt(data.positions, start + 375).heading, 50);
+  const north = positionAt(data.positions, start).heading;
+  const east = positionAt(data.positions, start + 250).heading;
+  assert.ok(north < 10);
+  assert.ok(east > 80 && east < 90);
+  assert.equal(positionAt(data.positions, start + 125).heading, north);
+  assert.equal(positionAt(data.positions, start + 375).heading, east);
+  assert.equal(positionAt(data.positions, start + 500).heading, 90);
+  assert.deepEqual(
+    data.positions.map((p) => p.heading),
+    [350, 10, 90, 90, 190],
+  );
   assert.equal(positionAt(data.positions, start + 1200), null);
   assert.equal(positionAt(data.positions, start - 1), null);
 });
@@ -1118,7 +1127,7 @@ test("Přehrávání posouvá GPS i bez vzorku rychlosti a jiná jízda zruší 
       { time: start + 1000, point: [50, 14.01], heading: 10 },
     ];
     feed.seek(start + 500);
-    assert.equal(tracked.heading, 0);
+    assert.equal(tracked.heading, 90);
     assert.ok(Math.abs(tracked.mapPoint[1] - 14.005) < 1e-10);
     assert.equal(tracked.v, undefined);
     feed.clearHistory();
@@ -1127,4 +1136,51 @@ test("Přehrávání posouvá GPS i bez vzorku rychlosti a jiná jízda zruší 
   } finally {
     feed.detach(card);
   }
+});
+
+test("Přehrávání drží zatáčku z Mojio i bez GPS bodu ve vrcholu", () => {
+  const shape = [
+    [50, 14],
+    [50.0004, 14],
+    [50.0004, 14.001],
+    [50, 14.001],
+  ];
+  const input = [
+    { time: start, point: [50, 14.00001], heading: 5 },
+    { time: start + 10000, point: [50, 14.00101], heading: 177 },
+  ];
+  const original = structuredClone(input);
+  const replay = matchReplay(shape, input);
+  assert.equal(replay[0].path.points.length, 4);
+  const middle = positionAt(replay, start + 5000);
+  assert.ok(Math.abs(middle.point[0] - 50.0004) < 1e-8);
+  assert.ok(Math.abs(middle.point[1] - 14.0005) < 1e-8);
+  assert.equal(middle.heading, 90);
+  assert.ok(positionAt(replay, start + 800).heading < 2);
+  assert.equal(positionAt(replay, start + 9900).heading, 180);
+  assert.deepEqual(input, original);
+});
+
+test("Přehrávání nepřeskočí na další průjezd smyčky ani přes výpadek GPS", () => {
+  const shape = [
+    [50, 14],
+    [50, 14.01],
+    [50.002, 14.01],
+    [50.002, 14.0001],
+    [50.00002, 14.0001],
+    [50.00002, 13.999],
+  ];
+  const input = [
+    { time: start, point: [50, 14] },
+    { time: start + 1000, point: [50.00001, 14.00008] },
+    { time: start + 60000, point: [50.002, 14.009] },
+    { time: start + 62000, point: [50.1, 14.2] },
+  ];
+  const replay = matchReplay(shape, input);
+  assert.ok(replay[0].path);
+  assert.equal(replay[0].path.points.length, 2);
+  assert.equal(replay[1].path, undefined);
+  assert.equal(replay[2].path, undefined);
+  assert.equal(positionAt(replay, start + 1200), null);
+  assert.deepEqual(positionAt(replay, start + 62000).point, input[3].point);
 });

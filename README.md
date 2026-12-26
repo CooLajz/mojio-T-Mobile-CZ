@@ -86,7 +86,9 @@ Používáte-li kartu **Rychlost** samostatně, můžete v jejím editoru nastav
 
 Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít mapu přes celé okno**. Mapu posouvejte tažením a přibližujte kolečkem myši, dvěma prsty nebo tlačítky **+** a **−**. Tlačítkem pod nimi zobrazíte opět celou trasu. U bodů se spárovanou rychlostí uvidíte po klepnutí nebo najetí myší čas a rychlost. Mapu zavřete křížkem nebo klávesou **Esc**. Vybraná jízda zůstane zachovaná.
 
-Pod mapou můžete přehrát zaznamenanou cestu nebo se posunout po její časové ose. Přehrávač je dostupný i v mapě přes celé okno. Autíčko se natáčí podle zaznamenaného směru z Mojio. U starších jízd a při chybějícím směru lze orientaci odvodit z dostatečného pohybu mezi GPS body. Přes mezeru delší než 45 sekund se poloha nepřehrává.
+Pod mapou můžete přehrát zaznamenanou cestu nebo se posunout po její časové ose. Přehrávač je dostupný i v mapě přes celé okno. Autíčko se natočí hned při vjezdu do dalšího úseku. Pokud lze GPS body spolehlivě přiřadit k trase z Mojio, autíčko sleduje její čáru včetně vrcholů mezi měřeními. Pro ostatní úseky se použijí zaznamenané GPS body. Při stání může mapa použít uložený směr. Přes mezeru delší než 45 sekund se poloha nepřehrává.
+
+Čára odpovídá geometrii dodané Mojio nebo zaznamenaným GPS souřadnicím. Dlaždice podkladové mapy obsahují obraz silnic, takže z nich integrace neurčuje jejich skutečný průběh.
 
 ### Živá mapa
 
