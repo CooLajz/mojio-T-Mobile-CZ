@@ -1,6 +1,6 @@
 import { subscribe, related, vehicles } from "./feed.js";
 import { overview, graph, consumption, book, formatter, sampleSpeed } from "./views.js";
-import { sampleAt, speedColor } from "./measurements.js";
+import { sampleAt, sampleColor } from "./measurements.js";
 import { styles } from "./styles.js";
 import { TripMap } from "./map.js";
 import { liveView, updateLive } from "./live.js";
@@ -33,7 +33,10 @@ class Editor extends HTMLElement {
           limit: this.kind === "spotreba" ? "Počet sloupců" : "Počet jízd",
           period: "Výchozí zobrazení",
           min_km: "Jízdy delší než (km)",
-          speed_limit: "Výchozí rychlostní limit (km/h)",
+          speed_limit:
+            this.kind === "rychlost"
+              ? "Limit bez Knihy jízd (km/h)"
+              : "Výchozí rychlostní limit (km/h)",
         })[field.name];
       this.form.addEventListener("value-changed", (e) => {
         const config = { ...this.config, ...e.detail.value };
@@ -64,7 +67,7 @@ class Editor extends HTMLElement {
         name: "limit",
         selector: { number: { min: 1, max: 50, step: 1, mode: "box" } },
       });
-    if (["jizdy", "zive"].includes(kind))
+    if (["jizdy", "zive", "rychlost"].includes(kind))
       schema.push({
         name: "speed_limit",
         selector: { number: { min: 0, max: 999, step: 1, mode: "box" } },
@@ -155,6 +158,7 @@ class AutoCard extends HTMLElement {
       throw new Error("Zadejte celé číslo od 0 do 999 km/h.");
     if (this.entity !== config.entity || this.kind === "spotreba") this.release();
     this.speedLimit = config.speed_limit ?? null;
+    if (this.kind === "jizdy") this.feed?.useBookLimit(this);
     this.period = config.period ?? "day";
     this.entity = config.entity;
     this.config = config;
@@ -354,7 +358,7 @@ class AutoCard extends HTMLElement {
     if (!g) return;
     g.setAttribute("visibility", s ? "visible" : "hidden");
     if (!s) return;
-    const { x, y, w, half } = this.chart,
+    const { x, y, w, half, limit } = this.chart,
       a = x(s.time),
       b = y(s.v);
     const line = g.querySelector("line"),
@@ -364,14 +368,14 @@ class AutoCard extends HTMLElement {
     line.setAttribute("y1", 30);
     dot.setAttribute("cx", a);
     dot.setAttribute("cy", b);
-    const color = speedColor(s.v);
+    const color = sampleColor(s.v, limit);
     dot.setAttribute("fill", color);
     g.querySelector("rect").setAttribute("stroke", color);
     g.querySelector(".bubble").setAttribute(
       "transform",
       "translate(" + Math.max(half + 44, Math.min(w - half - 1, a)) + " 29)",
     );
-    const text = this.fmt.seconds(s.time) + " · " + sampleSpeed(s);
+    const text = this.fmt.seconds(s.time) + " · " + sampleSpeed(s, limit);
     g.querySelector("text").textContent = text;
     g.ownerSVGElement.setAttribute("aria-valuetext", text);
     g.ownerSVGElement.setAttribute("aria-valuenow", this.feed.samples.indexOf(s));

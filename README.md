@@ -78,6 +78,10 @@ Na kartě **Kniha jízd** nebo **Živá jízda** zadejte pod mapou **Limit** v k
 
 Limit můžete měnit také v mapě přes celé okno. Při přepínání jízd v kartě zůstane zachován. Křížkem vedle rychlých voleb nebo vymazáním hodnoty obnovíte barevnou stupnici. Změny pod mapou jsou dočasné. Pro trvalé nastavení zadejte v editoru karty **Výchozí rychlostní limit (km/h)** nebo v YAML nastavte `speed_limit: 90`. Bez této volby se karta otevře s původní barevnou stupnicí.
 
+Na kartě **Rychlost** označuje limit vodorovná přerušovaná čára s hodnotou v km/h. Části křivky nad limitem se zvýrazní červeně. Graf ihned převezme změnu i zrušení limitu v **Knize jízd** pro stejnou entitu polohy, včetně ovládání v mapě přes celé okno. Pokud otevřete více knih pro stejný vůz, použije se naposledy upravený limit. Graf může ukázat i překročení bez spolehlivé polohy GPS, které nelze zakreslit do mapy.
+
+Používáte-li kartu **Rychlost** samostatně, můžete v jejím editoru nastavit **Limit bez Knihy jízd (km/h)** nebo v YAML zadat `speed_limit: 90`. Jakmile je pro stejný vůz otevřená Kniha jízd, její nastavení má přednost.
+
 ### Mapa v knize jízd
 
 Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít mapu přes celé okno**. Mapu posouvejte tažením a přibližujte kolečkem myši, dvěma prsty nebo tlačítky **+** a **−**. Tlačítkem pod nimi zobrazíte opět celou trasu. U bodů se spárovanou rychlostí uvidíte po klepnutí nebo najetí myší čas a rychlost. Mapu zavřete křížkem nebo klávesou **Esc**. Vybraná jízda zůstane zachovaná.

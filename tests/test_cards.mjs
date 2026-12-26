@@ -9,6 +9,9 @@ import {
   recordedRoute,
   speedColor,
   speedSections,
+  overLimitRuns,
+  sampleColor,
+  OVER_LIMIT_COLOR,
   timeline,
   sampleAt,
   speedStops,
@@ -578,6 +581,122 @@ test("Po sekundách mezi měřeními, bez zkrácení zatáčky a bez změny ulo�
   assert.equal(sampleAt(values, start + 4999), values[5]);
   assert.equal(sampleAt(values, start + 13000), null);
 });
+test("Graf protne limit ve stejném čase jako trasa, přesná rovnost je v pořádku", () => {
+  const { samples, positions } = measurements(
+    [
+      row(0, 70, 14),
+      row(10, 110, 14.001),
+      row(20, 90, 14.002),
+      row(30, 90, 14.003),
+      row(40, 90.01, 14.004),
+      row(50, 89.99, 14.005),
+    ],
+    trip,
+  );
+  const { lines } = recordedRoute(positions, samples);
+  const before = structuredClone(samples);
+  const runs = overLimitRuns(samples, 90);
+  assert.deepEqual(
+    runs.map((run) => run.map((s) => [(s.time - start) / 1000, s.v])),
+    [
+      [
+        [5, 90],
+        [10, 110],
+        [20, 90],
+      ],
+      [
+        [30, 90],
+        [40, 90.01],
+        [45, 90],
+      ],
+    ],
+  );
+  const sections = speedSections(lines, samples, 90);
+  assert.equal(sections.count, runs.length);
+  assert.equal(runs[0][0].time, start + sections.lines[0].fractions[0] * 10000);
+  assert.equal(runs[1].at(-1).time, start + 40000 + sections.lines.at(-1).fractions.at(-1) * 10000);
+  assert.deepEqual(samples, before);
+  assert.equal(sampleColor(90, 90), speedColor(90));
+  assert.equal(sampleColor(90.01, 90), OVER_LIMIT_COLOR);
+  assert.equal(sampleColor(110, null), speedColor(110));
+  assert.deepEqual(overLimitRuns(samples, 110), []);
+  assert.deepEqual(overLimitRuns(samples, 0), [samples]);
+});
+
+test("Graf zohlední rychlost bez GPS, mezeru přes 45 s nezabarví a ukáže i limit nad maximem", () => {
+  const samples = [
+    [0, 100],
+    [10, 110],
+    [60, 120],
+    [70, 90],
+    [80, 90],
+    [140, 95],
+  ].map(([sec, v]) => ({ time: start + 1000 * sec, v }));
+  const card = {
+    width: 320,
+    pad: 14,
+    fmt: { period: () => "", time: () => "", seconds: () => "" },
+    feed: { trips: [trip], current: trip, samples: timeline(samples, []) },
+    speedLimit: 90,
+  };
+  const html = graph(card);
+  assert.match(html, /class="speed-threshold"/);
+  assert.match(html, /limit 90 km\/h/);
+  assert.equal(html.match(/class="over-limit"/g)?.length, 2);
+  assert.ok(html.includes('r="2.6" fill="' + OVER_LIMIT_COLOR + '"'));
+  assert.equal(card.chart.limit, 90);
+  card.feed.bookLimit = 180;
+  const high = graph(card);
+  assert.ok(card.chart.y(180) >= 36);
+  assert.match(high, /limit 180 km\/h/);
+  assert.doesNotMatch(high, /class="over-limit"/);
+  card.feed.bookLimit = null;
+  assert.doesNotMatch(graph(card), /speed-threshold|over-limit/);
+  card.feed.bookLimit = 0;
+  assert.match(graph(card), /limit 0 km\/h/);
+});
+
+test("Kniha sdílí limit jen s grafy svého vozu, bez načítání historie", () => {
+  const hass = { connection: {}, callWS: () => assert.fail("Změna limitu nesmí načítat data") };
+  const book = {
+    kind: "jizdy",
+    hass,
+    speedLimit: 90,
+    render() {
+      assert.fail("Mapa se při psaní nepřekresluje celá");
+    },
+  };
+  const chart = {
+    kind: "rychlost",
+    hass,
+    render() {
+      this.value = this.feed.bookLimit;
+    },
+  };
+  const other = { ...chart };
+  const id = "device_tracker.poloha";
+  const feed = (chart.feed = subscribe(chart, id));
+  other.feed = subscribe(other, "device_tracker.jiny");
+  try {
+    subscribe(book, id);
+    assert.equal(chart.value, 90);
+    book.speedLimit = 0;
+    feed.useBookLimit(book);
+    assert.equal(chart.value, 0);
+    book.speedLimit = null;
+    feed.useBookLimit(book);
+    assert.equal(chart.value, null);
+    assert.equal(other.value, undefined);
+    assert.equal(other.feed.bookLimit, undefined);
+    feed.detach(book);
+    assert.equal(chart.value, undefined);
+  } finally {
+    if (feed.cards.has(book)) feed.detach(book);
+    feed.detach(chart);
+    other.feed.detach(other);
+  }
+});
+
 test("Limit 90 akceptuje přesně 90 a rozhoduje před zaokrouhlením", () => {
   const values = [82, 90, 90, 89.99, 90.01, 91, 90, 90, 90.4, 90];
   const { samples, positions } = measurements(

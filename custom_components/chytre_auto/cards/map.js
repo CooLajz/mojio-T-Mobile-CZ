@@ -1,5 +1,12 @@
 import { icon, legend, sampleSpeed } from "./views.js";
-import { sampleAt, speedStops, speedColor, speedSections } from "./measurements.js";
+import {
+  sampleAt,
+  speedStops,
+  speedColor,
+  speedSections,
+  sampleColor,
+  OVER_LIMIT_COLOR,
+} from "./measurements.js";
 
 const distance = ([x, y], [a, b]) => Math.hypot(x - a, y - b);
 const midpoint = ([x, y], [a, b]) => [(x + a) / 2, (y + b) / 2];
@@ -277,6 +284,7 @@ export class TripMap {
   setLimit(value) {
     this.card.speedLimit = value;
     this.card.feed.highlight?.(null);
+    if (this.card.kind === "jizdy") this.card.feed.useBookLimit(this.card);
     for (const map of [this, this.large]) {
       if (!map) continue;
       map.updateLimit();
@@ -443,7 +451,7 @@ export class TripMap {
       ctx.strokeStyle = "#fff";
       ctx.lineWidth = 9;
       ctx.stroke();
-      ctx.strokeStyle = "#ff3057";
+      ctx.strokeStyle = OVER_LIMIT_COLOR;
       ctx.lineWidth = 5.5;
       ctx.stroke();
     }
@@ -481,7 +489,7 @@ export class TripMap {
     this.tip.hidden = !visible;
     dot.style.display = visible ? "" : "none";
     if (!visible) return;
-    const color = speedColor(sample.v);
+    const color = sampleColor(sample.v, this.card.speedLimit);
     dot.setAttribute("transform", `translate(${x} ${y})`);
     dot.setAttribute("fill", color);
     this.tip.style.setProperty("--speed", color);

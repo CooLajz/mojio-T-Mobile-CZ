@@ -36,6 +36,37 @@ export function speedColor(v) {
   return speedStops.at(-1)[1];
 }
 
+export const OVER_LIMIT_COLOR = "#ff3057";
+export const sampleColor = (v, limit) =>
+  limit != null && v > limit ? OVER_LIMIT_COLOR : speedColor(v);
+
+// Stejný okamžik překročení v grafu i na mapě. Voláme pouze mezi vzorky
+// z opačných stran hranice, takže rychlosti nemohou být stejné.
+const crossingFraction = (from, to, limit) => (limit - from.v) / (to.v - from.v);
+
+// V jednom souvislém bloku měření zachováme i rychlosti bez souřadnic.
+export function overLimitRuns(group, limit) {
+  const runs = [];
+  let run;
+  for (let i = 0; i < group.length; i++) {
+    const current = group[i],
+      previous = group[i - 1],
+      above = current.v > limit,
+      wasAbove = previous?.v > limit;
+    if (!above && !wasAbove) continue;
+    if (!wasAbove) {
+      run = [];
+      runs.push(run);
+    }
+    if (previous && wasAbove !== above) {
+      const f = crossingFraction(previous, current, limit);
+      run.push({ time: previous.time + f * (current.time - previous.time), v: limit });
+    }
+    if (above) run.push(current);
+  }
+  return runs;
+}
+
 // Vzdálenost podél lomené čáry, nikoli přímá spojnice přes zatáčky.
 // Stejný podíl používá barvení, pohyb po grafu i výběr na mapě.
 function speedLine(points, from, to) {
@@ -74,7 +105,7 @@ export function speedSections(lines, samples, limit) {
       continue;
     }
 
-    const f = (limit - from.v) / (to.v - from.v);
+    const f = crossingFraction(from, to, limit);
     // Při rovnosti je hranice v původním vrcholu, včetně konců měření.
     let i = 1;
     while (i < fractions.length - 1 && fractions[i] < f) i++;

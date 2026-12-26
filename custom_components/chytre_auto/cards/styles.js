@@ -1,3 +1,5 @@
+import { OVER_LIMIT_COLOR } from "./measurements.js";
+
 export const styles = `
 :host {
   display: block;
@@ -643,7 +645,7 @@ footer b {
   bottom: calc(128px + env(safe-area-inset-bottom, 0px));
 }
 .map-key {
-  --hot: #ff3057;
+  --hot: ${OVER_LIMIT_COLOR};
 }
 .speed-controls:not([hidden]),
 .speed-controls label,

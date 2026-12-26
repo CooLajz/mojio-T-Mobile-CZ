@@ -146,6 +146,11 @@ export function subscribe(card, entity) {
   if (card.kind === "spotreba" && card.period !== "trip") return new PeriodFeed(card, feed);
   feed.cards.add(card);
   feed.hass = hass;
+  if (
+    card.kind === "jizdy" &&
+    (!feed.limitSource || (feed.bookLimit == null && card.speedLimit != null))
+  )
+    feed.useBookLimit(card);
   feed.schedule();
   return feed;
 }
@@ -167,6 +172,17 @@ class Feed {
   get chart() {
     return [...this.cards].some((c) => c.kind === "rychlost");
   }
+  // Pro stejný vůz rozhoduje poslední upravená kniha. Bez knihy se použije
+  // nastavení samotného grafu. Výslovné zrušení v knize je hodnota null.
+  useBookLimit(book) {
+    this.limitSource = book;
+    const limit = book ? (book.speedLimit ?? null) : undefined;
+    if (this.bookLimit === limit) return;
+    this.bookLimit = limit;
+    for (const card of this.cards) {
+      if (card.kind === "rychlost") card.render();
+    }
+  }
   clearHistory() {
     this.historyId++;
     this.segments = null;
@@ -180,6 +196,8 @@ class Feed {
   }
   detach(card) {
     this.cards.delete(card);
+    if (card === this.limitSource)
+      this.useBookLimit([...this.cards].find((c) => c.kind === "jizdy"));
     this.cleanup();
   }
   cleanup() {

@@ -1,4 +1,13 @@
-import { MAX_GAP, speedStops, speedRatio, speedColor, economy } from "./measurements.js";
+import {
+  MAX_GAP,
+  speedStops,
+  speedRatio,
+  speedColor,
+  economy,
+  OVER_LIMIT_COLOR,
+  sampleColor,
+  overLimitRuns,
+} from "./measurements.js";
 import { related } from "./feed.js";
 
 export const escape = (s) =>
@@ -170,7 +179,8 @@ export function overview(card) {
 export function graph(card) {
   const { feed, fmt } = card,
     t = feed.current,
-    samples = feed.samples;
+    samples = feed.samples,
+    limit = feed.bookLimit === undefined ? (card.speedLimit ?? null) : feed.bookLimit;
   const index = feed.trips.indexOf(t);
   const button = (key, title, disabled) =>
     `<button aria-label="${title}" data-action="${key}" ${disabled ? "disabled" : ""}>${icon(key)}</button>`;
@@ -189,34 +199,59 @@ export function graph(card) {
     h = Math.round(Math.max(150, w * 0.295));
   const top = 36,
     bottom = h - 23,
-    l = 33,
+    l = limit == null ? 33 : 39,
     r = w - (t.end - t.start < 300000 ? 27 : 18);
-  const max = samples.reduce((m, p) => Math.max(m, p.v), 0);
+  const max = samples.reduce((m, p) => Math.max(m, p.v), limit ?? 0);
   const step = Math.max(10, Math.ceil(max / 30) * 10);
   const x = (time) => l + ((r - l) * (time - t.start)) / (t.end - t.start);
   const y = (v) => bottom - ((bottom - top) * v) / (3 * step);
-  const half = w >= 450 ? 95 : 81;
-  card.chart = { x, y, l, r, w, half };
+  const half = Math.min((w - 45) / 2, (w >= 450 ? 95 : 81) + (limit != null ? 10 : 0));
+  card.chart = { x, y, l, r, w, half, limit };
   const groups = [];
   for (const s of samples) {
     if (s.interpolated) continue;
     if (!groups.length || s.time - groups.at(-1).at(-1).time > MAX_GAP) groups.push([]);
     groups.at(-1).push(s);
   }
+  const coords = (rows) =>
+    rows.map((s) => x(s.time).toFixed(2) + "," + y(s.v).toFixed(2)).join(" ");
+  const strokeWidth = w >= 450 ? 3.6 : 2.7;
   const trace = groups
     .map((group) => {
-      const d = group.map((s) => x(s.time).toFixed(2) + "," + y(s.v).toFixed(2)).join(" ");
-      if (group.length === 1)
-        return `<circle cx="${x(group[0].time)}" cy="${y(group[0].v)}" r="2.6" fill="${speedColor(group[0].v)}"/>`;
+      if (group.length === 1) {
+        const s = group[0];
+        return `<circle cx="${x(s.time)}" cy="${y(s.v)}" r="2.6" fill="${sampleColor(s.v, limit)}"/>`;
+      }
+      const d = coords(group);
+      const over =
+        limit == null
+          ? ""
+          : overLimitRuns(group, limit)
+              .map((run) => {
+                const points = coords(run);
+                return `<polygon points="${x(run[0].time)},${y(limit)} ${points} ${x(run.at(-1).time)},${y(limit)}" fill="${OVER_LIMIT_COLOR}" fill-opacity=".29"/>
+        <polyline class="over-limit" stroke="${OVER_LIMIT_COLOR}" stroke-width="${strokeWidth + 0.6}" fill="none" stroke-linecap="round" stroke-linejoin="round" points="${points}"/>`;
+              })
+              .join("");
       return `<polygon points="${x(group[0].time)},${bottom} ${d} ${x(group.at(-1).time)},${bottom}" fill="url(#fade)"/>
-      <polyline stroke="url(#spectrum)" stroke-width="${w >= 450 ? 3.6 : 2.7}" fill="none" stroke-linecap="round" stroke-linejoin="round" points="${d}"/>`;
+      <polyline stroke="url(#spectrum)" stroke-width="${strokeWidth}" fill="none" stroke-linecap="round" stroke-linejoin="round" points="${d}"/>${over}`;
     })
     .join("");
+  const threshold =
+    limit == null
+      ? ""
+      : `<g class="speed-threshold" transform="translate(0 ${y(limit)})">
+    <path d="M${l} 0H${r}" stroke="${OVER_LIMIT_COLOR}" stroke-width="1.6" stroke-dasharray="6 4"/>
+    <rect x="0" y="-9" width="34" height="18" rx="5" fill="#ba1637"/>
+    <text x="17" y="4.4" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">${limit}</text>
+    </g>`;
   const grid = [0, 1, 2, 3]
-    .map(
-      (i) => `<path stroke="var(--line)" d="M${l} ${y(i * step)}H${r}"/>
-    <text x="${l - 7}" y="${y(i * step) + 4}" text-anchor="end">${step * i}</text>`,
-    )
+    .map((i) => {
+      const v = i * step;
+      if (limit != null && Math.abs(y(v) - y(limit)) < 19) return "";
+      return `<path stroke="var(--line)" d="M${l} ${y(v)}H${r}"/>
+    <text x="${l - 7}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+    })
     .join("");
   const ticks = w < 360 ? 2 : 4;
   const timeLabel = t.end - t.start < 300000 ? fmt.seconds : fmt.time;
@@ -226,13 +261,13 @@ export function graph(card) {
   }).join("");
   return (
     header +
-    `<svg class="chart" role="slider" tabindex="0" aria-label="Rychlost v čase" aria-valuemin="0" aria-valuemax="${samples.length - 1}" aria-valuenow="0" viewBox="0 0 ${w} ${h}">
+    `<svg class="chart" role="slider" tabindex="0" aria-label="Rychlost v čase${limit == null ? "" : ", limit " + limit + " km/h"}" aria-valuemin="0" aria-valuemax="${samples.length - 1}" aria-valuenow="0" viewBox="0 0 ${w} ${h}">
     <defs>
     <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(1)}" y2="${y(180)}">
       ${speedStops.map(([v, c]) => `<stop offset="${speedRatio(v)}" stop-color="${c}"/>`).join("")}
     </linearGradient>
     <linearGradient id="fade" x2="0" y2="1"><stop stop-color="var(--mint)" stop-opacity=".36"/><stop offset="100%" stop-color="var(--mint)" stop-opacity=".035"/></linearGradient></defs>
-    <text x="1" y="14">km/h</text>${grid}${times}${trace}
+    <text x="1" y="14">km/h</text>${grid}${times}${threshold}${trace}
     <g class="cursor" visibility="hidden"><line y2="${bottom}" stroke="currentColor" stroke-dasharray="4 3"/>
     <circle r="5.5" stroke="var(--panel)" stroke-width="2"/><g class="bubble" font-size="${w >= 450 ? 14.5 : 12}">
     <rect x="-${half}" y="-28" width="${half * 2}" height="27" rx="7" stroke="var(--mint)" fill="var(--panel)"/>
