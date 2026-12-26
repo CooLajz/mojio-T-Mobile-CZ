@@ -65,14 +65,7 @@ export class PeriodFeed {
       this.book.setFilter(null);
       return;
     }
-    const { kind, period, minimum } = this.card;
-    this.book.setFilter({
-      source: this,
-      key,
-      period,
-      minimum: kind === "spotreba" ? minimum : undefined,
-      included: false,
-    });
+    this.book.setFilter({ source: this, key, period: this.card.period });
   }
   detach() {
     clearTimeout(this.timer);
@@ -457,10 +450,7 @@ class Feed {
     let complete = this.complete;
     const params = { limit: 50, include_polyline: include, completed_only: true, offset };
     if (minimum) params.min_km = minimum;
-    if (filter) {
-      params.period = filter.period === "month" ? filter.key.slice(0, 7) : filter.key;
-      if (filter.included) params.consumption_min_km = filter.minimum;
-    }
+    if (filter) params.period = filter.period === "month" ? filter.key.slice(0, 7) : filter.key;
     try {
       const result = await this.hass.callWS({
         type: "call_service",

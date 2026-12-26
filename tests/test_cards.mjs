@@ -1166,7 +1166,7 @@ test("Kilometry načtou archivní součty a filtrují všechny dokončené jízd
     assert.equal(calls.at(-1).service, "get_trips");
     assert.equal(calls.at(-1).service_data.period, "2026-03-28");
     assert.ok(!("consumption_min_km" in calls.at(-1).service_data));
-    assert.equal(feed.filter.minimum, undefined);
+    assert.deepEqual(feed.filter, { source: summary, key: "2026-03-28", period: "day" });
     summary.togglePeriod("2026-03-28");
     assert.equal(feed.filter, null);
   } finally {
@@ -1195,7 +1195,7 @@ test("Změna minimální délky obnoví první stránku knihy a zachová vybran�
     assert.equal(calls.at(-1).consumption_min_km, undefined);
     assert.match(bookView(book), /Jízdy delší než 0,1 km/);
     assert.match(bookView(book), /Žádná dokončená jízda nevyhovuje filtru/);
-    feed.setFilter({ key: "2026-03-01", period: "month", minimum: 1, included: true });
+    feed.setFilter({ key: "2026-03-01", period: "month" });
     await Promise.resolve();
     await feed.load(10);
     assert.equal(calls.at(-1).offset, 10);
@@ -1205,7 +1205,7 @@ test("Změna minimální délky obnoví první stránku knihy a zachová vybran�
     assert.equal(calls.at(-1).offset, 0);
     assert.equal(calls.at(-1).period, "2026-03");
     assert.equal(calls.at(-1).min_km, 0.2);
-    assert.equal(calls.at(-1).consumption_min_km, 1);
+    assert.equal(calls.at(-1).consumption_min_km, undefined);
     book.minimum = 0;
     feed.useBookMinimum(book);
     await Promise.resolve();
@@ -1215,15 +1215,17 @@ test("Změna minimální délky obnoví první stránku knihy a zachová vybran�
   }
 });
 
-test("Sloupec spotřeby filtruje jen knihu stejného vozu, včetně dalších stránek", async () => {
+test("Sloupec spotřeby předá knize stejného vozu jen období", async () => {
   const id = "device_tracker.vuz",
-    calls = [];
+    calls = [],
+    consumptionRequests = [];
   const hass = {
     connection: {},
     callWS: async ({ service, service_data: params, target }) => {
       const entity = target.entity_id;
       let result;
       if (service === "get_consumption") {
+        consumptionRequests.push(params);
         result = { periods: [{ start: params.period === "day" ? "2026-03-29" : "2026-03-01" }] };
       } else if (service === "get_trip_history") {
         result = { samples: [] };
@@ -1249,7 +1251,7 @@ test("Sloupec spotřeby filtruje jen knihu stejného vozu, včetně dalších st
   };
   const day = subscribe(card, id),
     month = subscribe({ ...card, period: "month" }, id);
-  const book = { kind: "jizdy", hass, render() {} };
+  const book = { kind: "jizdy", hass, minimum: 0.1, count: 10, render() {} };
   const other = subscribe(book, "device_tracker.druhy");
   let feed;
   try {
@@ -1266,25 +1268,34 @@ test("Sloupec spotřeby filtruje jen knihu stejného vozu, včetně dalších st
       completed_only: true,
       include_polyline: true,
       period: "2026-03-29",
+      min_km: 0.1,
     });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(feed.total, 63);
-    feed.setFilter({ ...feed.filter, included: true });
-    await Promise.resolve();
+    const numberOfTripRequests = calls.length;
+    assert.equal(consumptionRequests[0].min_km, 1.5);
+    card.minimum = 5;
+    await day.load();
+    assert.equal(consumptionRequests.at(-1).min_km, 5);
+    assert.equal(day.selectedPeriod, "2026-03-29");
+    assert.equal(calls.length, numberOfTripRequests);
     await feed.load(50);
     assert.equal(calls.at(-1).period, "2026-03-29");
-    assert.equal(calls.at(-1).consumption_min_km, 1.5);
+    assert.equal(calls.at(-1).min_km, 0.1);
+    assert.equal(calls.at(-1).consumption_min_km, undefined);
     assert.equal(calls.at(-1).offset, 50);
     month.togglePeriod("2026-03-01");
     await Promise.resolve();
     assert.equal(day.selectedPeriod, null);
     assert.equal(month.selectedPeriod, "2026-03-01");
     assert.equal(calls.at(-1).period, "2026-03");
+    assert.equal(calls.at(-1).min_km, 0.1);
     assert.equal(calls.at(-1).offset, 0);
     assert.ok(!("consumption_min_km" in calls.at(-1)));
     month.togglePeriod("2026-03-01");
     assert.equal(feed.filter, null);
     assert.ok(!("period" in calls.at(-1)));
+    assert.equal(calls.at(-1).min_km, 0.1);
     assert.equal(calls.filter((q) => q.entity !== id).length, 1);
   } finally {
     feed?.detach(book);

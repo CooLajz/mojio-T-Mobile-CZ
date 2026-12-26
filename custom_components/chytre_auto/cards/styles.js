@@ -436,15 +436,13 @@ footer b {
   border-radius: 12px;
   background: color-mix(in srgb, var(--mint) 10%, transparent);
   font-size: clamp(12px, 2.6cqw, 17px);
+  justify-content: space-between;
 }
-.book-filter > div,
+.book-filter,
 .book-filter strong {
   display: flex;
   align-items: center;
   gap: 0.45em;
-}
-.book-filter > div {
-  justify-content: space-between;
 }
 .book-filter strong .icon {
   color: var(--mint);
@@ -460,30 +458,6 @@ footer b {
   flex: none;
   color: var(--mint);
   font-weight: 600;
-}
-.book-filter [role=switch] {
-  color: var(--muted);
-  gap: 0.7em;
-}
-.book-filter [role=switch] i {
-  display: flex;
-  align-items: center;
-  border-radius: 1em;
-  background: color-mix(in srgb, var(--ink) 32%, transparent);
-  width: 2.15em;
-  height: 1.25em;
-  padding: 0.18em;
-}
-.book-filter [role=switch] i::before {
-  content: "";
-  width: 0.89em;
-  height: 0.89em;
-  border-radius: 50%;
-  background: var(--panel);
-}
-.book-filter [aria-checked=true] i {
-  justify-content: flex-end;
-  background: var(--mint);
 }
 .jizdy header,
 .zive header {

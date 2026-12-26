@@ -538,16 +538,9 @@ function bookFilter(feed) {
   if (!filter) return "";
   const period = periodLabel(filter.key, filter.period === "month");
   const count = Number.isInteger(feed.total) ? " · " + tripCount(feed.total) : "";
-  const km = number(filter.minimum, Number.isInteger(filter.minimum) ? 0 : 1, " km");
   return `<div class="book-filter">
-    <div><strong>${icon("calendar")}${period}${count}</strong>
-      <button data-action="clear-period" aria-label="Zrušit filtr období">Zrušit filtr ${icon("close")}</button></div>
-    ${
-      Number.isFinite(filter.minimum)
-        ? `<button data-action="included" role="switch" aria-checked="${filter.included}">
-      <i aria-hidden="true"></i>Jen jízdy z průměru${filter.minimum ? " (nad " + km + ")" : ""}</button>`
-        : ""
-    }
+    <strong>${icon("calendar")}${period}${count}</strong>
+    <button data-action="clear-period" aria-label="Zrušit filtr období">Zrušit filtr ${icon("close")}</button>
     </div>`;
 }
 
@@ -577,13 +570,11 @@ export function book(card) {
   if (!feed.current) {
     const message = feed.pending
       ? "Načítání jízd…"
-      : feed.shownFilter?.included
-        ? "Do průměru za toto období nevstupuje žádná jízda."
-        : minimum
-          ? "Žádná dokončená jízda nevyhovuje filtru."
-          : feed.shownFilter
-            ? "V tomto období nejsou žádné dokončené jízdy."
-            : "Zatím není k dispozici dokončená jízda.";
+      : minimum
+        ? "Žádná dokončená jízda nevyhovuje filtru."
+        : feed.shownFilter
+          ? "V tomto období nejsou žádné dokončené jízdy."
+          : "Zatím není k dispozici dokončená jízda.";
     return (
       heading +
       lengthFilter +

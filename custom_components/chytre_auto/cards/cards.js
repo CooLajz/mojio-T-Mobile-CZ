@@ -166,7 +166,7 @@ class AutoCard extends HTMLElement {
       const key = e.target.dataset.action;
       if (key === "minimum" || key === "count") {
         this[key] = Number(e.target.value);
-        if (key === "minimum" && this.period !== "trip") this.changePeriod(this.period);
+        if (key === "minimum" && this.period !== "trip") this.feed?.load();
         else this.render();
       }
     });
@@ -213,17 +213,22 @@ class AutoCard extends HTMLElement {
       if (maximum != null && (!Number.isInteger(maximum) || maximum < 1 || maximum > 999))
         throw new Error("Zadejte maximum stupnice od 1 do 999 km/h.");
     }
-    if (this.entity !== config.entity || isSummaryCard(this.kind)) this.release();
+    const summary = isSummaryCard(this.kind);
+    const period = config.period ?? "day";
+    if (this.entity !== config.entity || (summary && this.period !== period)) this.release();
     this.speedLimit = config.speed_limit ?? null;
     if (this.kind === "jizdy") this.feed?.useBookLimit(this);
-    this.period = config.period ?? "day";
+    this.period = period;
     this.entity = config.entity;
     this.config = config;
     const minimum = config.min_km ?? (this.kind === "jizdy" ? 0 : 1);
     const changedMinimum = this.minimum !== minimum;
     this.minimum = minimum;
     if (this.kind === "jizdy" && changedMinimum) this.feed?.useBookMinimum(this);
-    this.count = config.limit ?? (isSummaryCard(this.kind) ? 7 : 10);
+    const count = config.limit ?? (summary ? 7 : 10);
+    const changedCount = this.count !== count;
+    this.count = count;
+    if (summary && period !== "trip" && (changedCount || changedMinimum)) this.feed?.load();
     if (this.kind === "jizdy" || this.kind === "zive") {
       const mode = config.speed_scale ?? "fixed";
       const maximum = config.speed_scale_max ?? DEFAULT_SPEED_MAX;
@@ -386,7 +391,7 @@ class AutoCard extends HTMLElement {
     const active = this.shadowRoot.activeElement;
     const focused = active?.dataset;
     this.updateContent(body);
-    if (["included", "clear-period", "live-trip", "back", "next"].includes(focused?.action))
+    if (["clear-period", "live-trip", "back", "next"].includes(focused?.action))
       this.content
         .querySelector(`[data-action="${focused.action}"]`)
         ?.focus({ preventScroll: true });
@@ -532,12 +537,6 @@ class AutoCard extends HTMLElement {
     }
     if (action === "clear-period") {
       this.feed.setFilter(null);
-      return;
-    }
-    if (action === "included") {
-      const filter = this.feed.shownFilter;
-      if (!this.feed.pageChanging && filter)
-        this.feed.setFilter({ ...filter, included: !filter.included });
       return;
     }
     if (action === "older" || action === "newer") {

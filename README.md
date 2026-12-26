@@ -48,7 +48,7 @@ Karta **Spotřeba** nabízí přepínač **Dny / Měsíce / Jízdy**. Ve výchoz
 
 **Výběr v grafu filtruje Knihu jízd.** Umístěte obě karty na stejnou nástěnku a vyberte v nich stejnou entitu **Poloha**. Klepněte na sloupec dne nebo měsíce. Kniha zobrazí dokončené jízdy s odjezdem v daném období podle časového pásma Home Assistantu a nastaveného délkového filtru. Šipkami můžete procházet další stránky výběru.
 
-Zapnutím volby **Jen jízdy z průměru** omezíte seznam na jízdy, ze kterých se vypočítala zobrazená spotřeba. Filtr zrušíte dalším klepnutím na stejný sloupec nebo tlačítkem **Zrušit filtr** v knize. Výběr se týká pouze daného vozu v otevřeném okně.
+Hranici délky pro výpočet průměru nastavíte na kartě **Spotřeba**. Výběrem sloupce se do Knihy jízd přenese pouze období. V knize rozhoduje její vlastní nastavení **Jízdy delší než (km)**. Výběr období zrušíte dalším klepnutím na stejný sloupec nebo tlačítkem **Zrušit filtr** v knize. Výběr se týká pouze daného vozu v otevřeném okně.
 
 - Pro každý den či měsíc se sečtou litry a kilometry všech dokončených jízd splňujících podmínku. Spotřeba v l/100 km je `100 × součet litrů / součet kilometrů`. Stejně se počítá průměr za celé zobrazené období. Při jízdě 20 km za 10 l/100 km a další jízdě 80 km za 5 l/100 km je výsledkem 6 l/100 km.
 - Rozhoduje místní čas odjezdu v časovém pásmu Home Assistantu. Celá jízda přes půlnoc patří ke dni odjezdu. Dnešek a aktuální měsíc obsahují dosud dokončené jízdy.
