@@ -189,6 +189,7 @@ class AutoCard extends HTMLElement {
     this.map?.destroy();
     this.map = null;
     this.last = null;
+    this.lastBody = null;
     this.content.replaceChildren();
   }
   getCardSize() {
@@ -261,7 +262,7 @@ class AutoCard extends HTMLElement {
     let body;
     if (this.kind === "prehled" || this.kind === "zive") body = html(this);
     else if (
-      feed.pending &&
+      (feed.pending || feed.loading) &&
       !feed.current &&
       !(this.kind === "jizdy" && (feed.filter || feed.liveEntry))
     )
@@ -282,16 +283,23 @@ class AutoCard extends HTMLElement {
           <button class="retry" data-action="retry">Zkusit znovu</button></div>`;
       }
     }
+    if (this.lastBody === body) {
+      this.map?.update(feed);
+      if (this.kind === "rychlost") this.highlight(feed.hover);
+      return;
+    }
+    this.lastBody = body;
     const scroll = this.content.querySelector(".entries")?.scrollTop ?? 0;
     const bars = this.content.querySelector(".bars")?.scrollLeft;
     const active = this.shadowRoot.activeElement;
     const focused = active?.dataset;
-    const restoreLimit = active && this.map?.key.contains(active);
-    this.content.innerHTML = body;
-    if (["included", "clear-period", "live-trip"].includes(focused?.action))
+    this.updateContent(body);
+    if (["included", "clear-period", "live-trip", "back", "next"].includes(focused?.action))
       this.content
         .querySelector(`[data-action="${focused.action}"]`)
         ?.focus({ preventScroll: true });
+    if (focused?.index !== undefined)
+      this.content.querySelector(`[data-index="${focused.index}"]`)?.focus({ preventScroll: true });
     const slot = this.content.querySelector(".map-slot");
     if (slot) {
       if (!this.map) {
@@ -302,11 +310,11 @@ class AutoCard extends HTMLElement {
       }
       slot.replaceWith(this.map.node, this.map.key);
       this.map.update(feed);
-      if (restoreLimit) active.focus({ preventScroll: true });
-    } else if (this.map) {
+    } else if (this.map && !this.content.contains(this.map.node)) {
       this.map.destroy();
       this.map = null;
     }
+    if (this.map && !slot) this.map.update(feed);
     const entries = this.content.querySelector(".entries");
     if (entries) {
       entries.scrollTop = scroll;
@@ -330,6 +338,30 @@ class AutoCard extends HTMLElement {
       if (active?.classList.contains("chart")) graph.focus({ preventScroll: true });
     }
     if (feed?.hover) this.highlight(feed.hover);
+  }
+  updateContent(body) {
+    if (!this.map) {
+      this.content.innerHTML = body;
+      return;
+    }
+    const next = document.createElement("template");
+    next.innerHTML = body;
+    const slot = next.content.querySelector(".map-slot");
+    const { node, key } = this.map;
+    if (slot?.parentNode !== next.content || node.parentNode !== this.content) {
+      this.content.replaceChildren(next.content);
+      return;
+    }
+
+    // Mapa i její ovládání zůstanou připojené. Obnovíme jen obsah kolem nich.
+    for (const child of [...this.content.childNodes]) {
+      if (child !== node && child !== key) child.remove();
+    }
+    const before = document.createDocumentFragment();
+    while (next.content.firstChild !== slot) before.append(next.content.firstChild);
+    slot.remove();
+    node.before(before);
+    key.after(next.content);
   }
   bindChart(svg) {
     const { feed, chart } = this;
@@ -411,8 +443,9 @@ class AutoCard extends HTMLElement {
       return;
     }
     if (action === "included") {
-      const filter = this.feed.filter;
-      this.feed.setFilter({ ...filter, included: !filter.included });
+      const filter = this.feed.shownFilter;
+      if (!this.feed.pageChanging && filter)
+        this.feed.setFilter({ ...filter, included: !filter.included });
       return;
     }
     if (action === "older" || action === "newer") {
@@ -429,14 +462,19 @@ class AutoCard extends HTMLElement {
           composed: true,
         }),
       );
-    } else if (action === "live-trip") this.feed.select(this.feed.liveEntry);
-    else if (action === "retry") this.feed.load();
+    } else if (action === "live-trip") {
+      if (!this.feed.pageChanging && this.feed.liveEntry) this.feed.select(this.feed.liveEntry);
+    } else if (action === "retry") this.feed.load();
     else if (index !== undefined || ["back", "next"].includes(action)) {
       const feed = this.feed;
+      if (feed.pageChanging) return;
       const t =
         index !== undefined
           ? feed.trips[Number(index)]
-          : feed.graphTrips[feed.graphTrips.indexOf(feed.current) + (action === "back" ? 1 : -1)];
+          : feed.graphTrips[
+              feed.graphTrips.indexOf(feed.pendingTrip ?? feed.current) +
+                (action === "back" ? 1 : -1)
+            ];
       if (!t) return;
       feed.select(t);
       const note = this.content.querySelector(".chosen");

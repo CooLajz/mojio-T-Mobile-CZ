@@ -143,7 +143,7 @@ class Feed {
     this.invalidate();
   }
   get liveEntry() {
-    return !this.filter && this.offset === 0 ? this.liveItem : null;
+    return !this.shownFilter && this.offset === 0 ? this.liveItem : null;
   }
   get graphTrips() {
     return this.liveEntry ? [this.liveEntry, ...this.trips] : this.trips;
@@ -256,12 +256,17 @@ class Feed {
       if (card.kind === "rychlost") card.render();
     }
   }
+  cancelSelection() {
+    this.historyId++;
+    this.pendingTrip = null;
+    this.loading = false;
+  }
   clearHistory() {
     this.pause();
+    this.cancelSelection();
     this.playhead = null;
     this.playbackSample = null;
     this.positions = [];
-    this.historyId++;
     this.segments = null;
     this.samples = [];
     this.route = [];
@@ -270,7 +275,6 @@ class Feed {
     this.livePoint = null;
     this.approximate = false;
     this.historyError = false;
-    this.loading = false;
     this.hover = null;
   }
   detach(card) {
@@ -301,6 +305,9 @@ class Feed {
     this.pending = true;
     this.error = false;
     this.offset = 0;
+    this.requestedOffset = null;
+    this.shownFilter = null;
+    this.pageChanging = false;
     this.trips = [];
     this.current = null;
     this.total = null;
@@ -310,14 +317,14 @@ class Feed {
   setFilter(next) {
     const previous = this.filter;
     this.filter = next;
-    this.invalidate();
+    clearTimeout(this.timer);
+    this.listId++;
+    this.busy = false;
+    this.cancelSelection();
     for (const summary of this.summaries) {
       if (summary === previous?.source || summary === next?.source) summary.card.render();
     }
-    if (this.cards.size) {
-      this.notify();
-      this.load();
-    }
+    if (this.cards.size) this.load(0);
   }
   schedule() {
     // Počkejme na ostatní karty ve stejném cyklu vykreslení HA.
@@ -383,13 +390,18 @@ class Feed {
     this.hover = sample;
     for (const c of this.cards) c.highlight(sample, follow);
   }
-  async load(offset = this.offset) {
+  async load(offset = this.requestedOffset ?? this.offset) {
     if (this.busy || !this.cards.size) return;
     clearTimeout(this.timer);
     this.busy = true;
     const id = ++this.listId;
     const include = this.map;
     const filter = this.filter;
+    const pageChanging = filter !== this.shownFilter || offset !== this.offset;
+    this.pageChanging = pageChanging;
+    this.requestedOffset = offset;
+    if (pageChanging) this.cancelSelection();
+    let complete = this.complete;
     const params = { limit: 50, include_polyline: include, completed_only: true, offset };
     if (filter) {
       params.period = filter.period === "month" ? filter.key.slice(0, 7) : filter.key;
@@ -407,56 +419,69 @@ class Feed {
       if (id !== this.listId || !this.cards.size) return;
       const records = result.response?.[this.entity]?.trips;
       if (!Array.isArray(records)) throw new Error("Chybí odpověď služby");
-      this.error = false;
-      this.loaded = true;
-      this.hasRoutes = include;
-      this.pending = false;
-      const latest =
-        offset !== this.offset ||
-        !this.current ||
-        (!this.liveItem && this.current === this.trips[0]);
-      this.more = result.response[this.entity].more;
-      this.total = result.response[this.entity].total;
-      this.online = result.response[this.entity].online;
-      this.complete = result.response[this.entity].complete;
-      this.offset = offset;
+      const page = result.response[this.entity];
+      complete = page.complete;
       const next = tripsFrom(records);
-      const wasLive = this.current && this.current === this.liveItem;
-      const finished = !filter && offset === 0 && this.completedLiveTrip(next);
-      if (finished) this.liveItem = null;
-      if (wasLive && this.liveEntry) {
-        this.trips = next;
-        this.notify();
-        return;
-      }
+      const liveEntry = !filter && offset === 0 ? this.liveItem : null;
+      const finished = liveEntry && this.completedLiveTrip(next);
+      const acceptPage = () => {
+        Object.assign(this, {
+          trips: next,
+          offset,
+          shownFilter: filter,
+          more: page.more,
+          total: page.total,
+          complete: page.complete,
+          online: page.online,
+          error: false,
+          loaded: true,
+          hasRoutes: include,
+          pending: false,
+          pageChanging: false,
+          requestedOffset: null,
+        });
+        if (finished && this.liveItem === liveEntry) this.liveItem = null;
+      };
+      const target = this.pendingTrip ?? this.current;
+      const matching = target && next.find((t) => t.start === target.start);
+      const retain =
+        !pageChanging && (this.pendingTrip || this.liveItem || target !== this.trips[0]);
       const selected =
-        (wasLive ? finished || null : null) ??
-        (latest ? null : next.find((t) => t.start === this.current.start)) ??
-        next[0] ??
-        this.liveEntry;
+        !pageChanging && target === liveEntry && liveEntry
+          ? finished || liveEntry
+          : (retain && matching) || next[0] || (!finished && liveEntry) || null;
       const same =
         selected &&
-        this.current &&
-        selected.start === this.current.start &&
-        selected.end === this.current.end &&
-        selected.polyline === this.current.polyline;
-      this.trips = next;
-      // Krátce po dojezdu může archiv ještě doplnit zpožděné vzorky.
-      if (
+        target &&
+        selected.start === target.start &&
+        selected.end === target.end &&
+        selected.polyline === target.polyline;
+      if (!pageChanging && this.pendingTrip && same && !selected.active) {
+        next[next.indexOf(selected)] = Object.assign(this.pendingTrip, selected);
+        acceptPage();
+      } else if (selected === this.current && selected?.active) {
+        acceptPage();
+        this.notify();
+      } else if (
+        !pageChanging &&
         same &&
+        target === this.current &&
         this.historyRequested &&
         !this.historyError &&
         Date.now() - selected.end > 360000
       ) {
-        this.trips[this.trips.indexOf(selected)] = Object.assign(this.current, selected);
+        // Krátce po dojezdu může archiv ještě doplnit zpožděné vzorky.
+        next[next.indexOf(selected)] = Object.assign(this.current, selected);
+        acceptPage();
         this.notify();
       } else {
-        this.select(selected);
+        this.select(selected, acceptPage);
       }
     } catch {
       if (id === this.listId) {
         this.error = true;
         this.pending = false;
+        this.pageChanging = false;
         this.notify();
       }
     } finally {
@@ -466,7 +491,7 @@ class Feed {
           ? 30000
           : this.map && !include
             ? 0
-            : this.complete === false ||
+            : complete === false ||
                 (this.liveEntry?.finishing && Date.now() - this.liveEntry.finishedAt < 300000)
               ? 10000
               : 120000;
@@ -474,44 +499,46 @@ class Feed {
       }
     }
   }
-  async select(trip) {
-    this.clearHistory();
-    this.current = trip;
-    this.historyRequested = Boolean(trip && (this.map || this.chart));
-    if (trip?.active) {
-      this.showLiveEntry(trip);
+  async select(trip, acceptPage) {
+    this.cancelSelection();
+    const requested = Boolean(trip && (this.map || this.chart));
+    const show = (detail) => {
+      acceptPage?.();
+      this.clearHistory();
+      this.current = trip;
+      this.historyRequested = requested;
+      if (trip?.active) this.showLiveEntry(trip);
+      else {
+        Object.assign(this, detail);
+        this.notify();
+      }
+    };
+    if (!requested || trip.active) {
+      show();
       return;
     }
-    if (!this.historyRequested) {
-      this.notify();
-      return;
-    }
-    this.route = decodeRoute(trip.polyline);
-    this.loading = true;
-    this.notify();
     const id = this.historyId;
+    this.pendingTrip = trip;
+    this.loading = true;
+    const detail = { route: decodeRoute(trip.polyline) };
     try {
-      // Delší interval vyhledávání zachytí zprávy doručené až po dojezdu.
-      // Do grafu patří výhradně časy měření uvnitř vybrané jízdy.
       const raw = await history(this.hass, this.entity, trip);
       if (id !== this.historyId) return;
       const data = measurements(raw, trip);
-      this.samples = data.samples;
-      this.approximate = data.approximate;
-      this.positions = data.positions.filter((p) => !(p.accuracy > 50));
-      if (this.route.length < 2) {
-        Object.assign(this, recordedRoute(data.positions, this.samples));
+      detail.approximate = data.approximate;
+      detail.positions = data.positions.filter((p) => !(p.accuracy > 50));
+      if (detail.route.length < 2) {
+        Object.assign(detail, recordedRoute(data.positions, data.samples));
       } else {
-        const snap = routeMatcher(this.route);
-        this.lines = matchRoute(this.route, this.samples, snap);
-        this.positions = matchReplay(this.route, this.positions, snap);
+        const snap = routeMatcher(detail.route);
+        detail.lines = matchRoute(detail.route, data.samples, snap);
+        detail.positions = matchReplay(detail.route, detail.positions, snap);
       }
-      this.samples = timeline(this.samples, this.lines);
+      detail.samples = timeline(data.samples, detail.lines);
     } catch {
       if (id !== this.historyId) return;
-      this.historyError = true;
+      detail.historyError = true;
     }
-    this.loading = false;
-    this.notify();
+    show(detail);
   }
 }

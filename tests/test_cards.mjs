@@ -176,13 +176,18 @@ test("Sdílení jedné žádosti pro karty vozu, stará odpověď nepřepíše n
       completed_only: true,
       offset: 0,
     });
+    history[0]([[row(125, 12, 14)]]);
+    await new Promise((resolve) => setImmediate(resolve));
+    const previous = feed.current;
     const changed = feed.select(feed.trips[1]);
-    await Promise.resolve();
+    assert.equal(feed.current, previous);
+    assert.equal(feed.samples[0].v, 12);
+    const latest = feed.select(feed.trips[0]);
+    history[2]([[row(125, 18, 14)]]);
+    await latest;
     history[1]([[row(5, 48, 14)]]);
     await changed;
-    history[0]([[row(125, 12, 14)]]);
-    await Promise.resolve();
-    assert.equal(feed.samples[0].v, 48);
+    assert.equal(feed.samples[0].v, 18);
   } finally {
     cards.forEach((c) => feed.detach(c));
   }
@@ -338,12 +343,25 @@ test("Parkování ukáže jeden bod bez trasy, časů, rychlosti a stahování h
   assert.doesNotMatch(card.html, /GPS|legend|km\/h|10:00/);
   assert.deepEqual(card.feed.route, [[50, 14]]);
   const original = card.feed.route;
+  const feed = card.feed;
+  const html = card.html;
+  let renders = 0;
+  const render = card.render.bind(card);
+  card.render = () => {
+    renders++;
+    render();
+  };
   card.hass.states[card.entity] = row(1, 0, 14);
   updateLive(card);
+  assert.equal(card.feed, feed);
+  assert.equal(card.feed.tracker, card.hass.states[card.entity]);
   assert.equal(card.feed.route, original);
+  assert.equal(card.html, html);
+  assert.equal(renders, 0);
   card.hass.states[card.entity] = row(2, 0, 14.01);
   updateLive(card);
   assert.deepEqual(card.feed.route, [[50, 14.01]]);
+  assert.equal(renders, 1);
   assert.equal(requests, 0);
 });
 
@@ -1021,6 +1039,7 @@ test("Sloupec spotřeby filtruje jen knihu stejného vozu, včetně dalších st
       include_polyline: true,
       period: "2026-03-29",
     });
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(feed.total, 63);
     feed.setFilter({ ...feed.filter, included: true });
     await Promise.resolve();
@@ -1066,29 +1085,37 @@ test("Rychlé změny filtru nepřevezmou starý seznam ani pozdní trasu", async
   summary.current = { periods: [{ start: "2026-03-29" }, { start: "2026-03-30" }] };
   try {
     const initial = feed.load();
+    lists[0]({ trips: [record(120, 12, 5)], total: 1 });
+    await initial;
+    histories[0]({ samples: [[start + 120000, 44, 50, 14, 4]] });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(feed.current.trip_distance, 12);
+
     summary.togglePeriod("2026-03-29");
     lists[1]({ trips: [record(0, 8, 7)], total: 1 });
     await Promise.resolve();
-    assert.equal(feed.current.trip_distance, 8);
+    assert.equal(feed.pendingTrip.trip_distance, 8);
+    assert.equal(feed.current.trip_distance, 12);
+    assert.equal(feed.shownFilter, null);
     summary.togglePeriod("2026-03-30");
-    assert.equal(feed.current, null);
-    assert.equal(feed.pending, true);
-    lists[0]({ trips: [record(120, 12, 5)] });
-    await initial;
+    assert.equal(feed.current.trip_distance, 12);
     assert.equal(feed.busy, true);
     lists[2]({ trips: [], total: 0 });
     await Promise.resolve();
-    histories[0]({ samples: [[start, 44, 50, 14, 4]] });
+    histories[1]({ samples: [[start, 44, 50, 14, 4]] });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(feed.trips.length, 0);
     assert.equal(feed.total, 0);
     assert.equal(feed.samples.length, 0);
     assert.equal(feed.pending, false);
     assert.equal(summary.selectedPeriod, "2026-03-30");
+    assert.equal(feed.shownFilter.key, "2026-03-30");
     summary.detach();
     assert.equal(feed.filter, null);
     lists[3]({ trips: [record(240, 9, 7)] });
     await Promise.resolve();
+    histories[2]({ samples: [] });
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(feed.current.trip_distance, 9);
   } finally {
     feed.detach(book);

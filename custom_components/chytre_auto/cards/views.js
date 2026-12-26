@@ -199,13 +199,11 @@ export function graph(card) {
   const footer = `<footer><span>${t.active ? (t.finishing || t.disconnected ? "Poslední" : "Teď") : "Průměr"} <b>${speed(t.active ? t.speed : t.trip_average_speed)}</b></span>
     <span>Maximum <b>${speed(t.trip_max_speed)}</b></span></footer>`;
   if (!samples.length) {
-    const msg = feed.loading
-      ? "Načítání průběhu…"
-      : feed.historyError
-        ? "Historie HA není dostupná."
-        : t.active
-          ? "Čeká se na rychlost z této jízdy…"
-          : "Pro tuto jízdu nejsou v archivu záznamy rychlosti.";
+    const msg = feed.historyError
+      ? "Historie HA není dostupná."
+      : t.active
+        ? "Čeká se na rychlost z této jízdy…"
+        : "Pro tuto jízdu nejsou v archivu záznamy rychlosti.";
     return header + `<div class="empty">${msg}</div>` + footer;
   }
   const w = Math.max(225, card.width - 2 * card.pad),
@@ -443,7 +441,7 @@ export function legend(colored) {
     </div><span>km/h</span></div>`;
 }
 function bookFilter(feed) {
-  const filter = feed.filter;
+  const filter = feed.shownFilter;
   if (!filter) return "";
   const period = periodLabel(filter.key, filter.period === "month");
   const count = Number.isInteger(feed.total) ? " · " + tripCount(feed.total) : "";
@@ -472,7 +470,7 @@ export function book(card) {
   if (!feed.current) {
     const message = feed.pending
       ? "Načítání jízd…"
-      : feed.filter?.included
+      : feed.shownFilter?.included
         ? "Do průměru za toto období nevstupuje žádná jízda."
         : "V tomto období nejsou žádné dokončené jízdy.";
     return (
@@ -486,11 +484,7 @@ export function book(card) {
   const map = feed.route.length
     ? '<div class="map-slot"></div>'
     : `<div class="empty">${
-        feed.loading
-          ? "Načítání trasy…"
-          : feed.current.active
-            ? "Čeká se na polohu z této jízdy…"
-            : "Pro tuto jízdu chybí trasa."
+        feed.current.active ? "Čeká se na polohu z této jízdy…" : "Pro tuto jízdu chybí trasa."
       }</div>`;
   const rows = feed.trips
     .slice(0, count)

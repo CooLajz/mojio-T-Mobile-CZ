@@ -325,6 +325,22 @@ export class TripMap {
   }
 
   update(feed) {
+    const inputs = [
+      feed.current,
+      feed.current?.disconnected,
+      feed.current?.finishing,
+      feed.route,
+      feed.lines,
+      feed.samples,
+      feed.positions,
+      feed.heading,
+      feed.livePoint,
+      feed.positionOnly,
+      this.card.speedLimit,
+      this.card.fmt,
+    ];
+    if (this.inputs && inputs.every((value, i) => value === this.inputs[i])) return;
+    this.inputs = inputs;
     const changed = this.trip !== feed.current || this.route !== feed.route;
     const stationary = !!feed.positionOnly;
     const live = (this.card.kind === "zive" && !stationary) || !!feed.current?.active;

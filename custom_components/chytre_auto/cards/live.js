@@ -27,10 +27,20 @@ export function updateLive(card, force = false) {
       ? "Stojí"
       : "Poslední známá poloha";
   const name = vehicleName(hass, entity, card.config);
-  if (!force && feed?.tracker === tracker && feed.status === status && feed.name === name) return;
   const point = gpsPoint(tracker.attributes);
   const old = feed?.positionOnly && feed.route[0];
   const unchanged = point && old && old[0] === point[0] && old[1] === point[1];
+  if (
+    !force &&
+    feed?.positionOnly &&
+    feed.status === status &&
+    feed.name === name &&
+    feed.tracker.state === tracker.state &&
+    (unchanged || (!point && !old))
+  ) {
+    feed.tracker = tracker;
+    return;
+  }
   card.feed = {
     positionOnly: true,
     tracker,
