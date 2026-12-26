@@ -11,40 +11,7 @@ import {
   sampleAt,
 } from "./measurements.js";
 
-export async function history(hass, entity, trip, live = false) {
-  const data = await hass.callWS({
-    type: "call_service",
-    domain: "chytre_auto",
-    service: "get_trip_history",
-    service_data: { trip_start: trip.trip_start ?? new Date(trip.start).toISOString(), live },
-    target: { entity_id: entity },
-    return_response: true,
-  });
-  const response = data.response?.[entity];
-  const rows = response?.samples;
-  if (!Array.isArray(rows)) throw Error("Chybí odpověď archivu");
-  const readings = rows.map(([time, speed, lat, lon, accuracy, fuel, km]) => {
-    const iso = new Date(time).toISOString();
-    return {
-      attributes: {
-        speed_kmh: speed,
-        speed_time: iso,
-        latitude: lat,
-        longitude: lon,
-        gps_accuracy: accuracy,
-        position_time: iso,
-        fuel_total_l: fuel,
-        fuel_time: iso,
-        odometer_km: km,
-        odometer_time: iso,
-      },
-    };
-  });
-  for (const [time, heading] of response.headings ?? []) {
-    readings.push({ attributes: { heading, heading_time: new Date(time).toISOString() } });
-  }
-  return readings;
-}
+import { history, liveTrack } from "./live-track.js";
 
 export function vehicles(hass) {
   return Object.values(hass.entities || {}).filter(
@@ -175,6 +142,103 @@ class Feed {
     this.historyId = 0;
     this.invalidate();
   }
+  get liveEntry() {
+    return !this.filter && this.offset === 0 ? this.liveItem : null;
+  }
+  get graphTrips() {
+    return this.liveEntry ? [this.liveEntry, ...this.trips] : this.trips;
+  }
+  syncLive(driving, average) {
+    if (!this.map && !this.chart) return;
+    if (driving?.state === "on") {
+      const current = this.liveItem;
+      const fresh =
+        !current ||
+        current.finishing ||
+        current.disconnected ||
+        current.track.driveSince !== driving.last_changed;
+      if (fresh) {
+        current?.track.detach(this);
+        const track = liveTrack(
+          this.hass,
+          this.entity,
+          driving,
+          this,
+          () => this.updateLiveEntry(),
+          this.previousTracker,
+        );
+        this.liveItem = {
+          active: true,
+          track,
+          start: track.start,
+          end: track.end ?? Math.max(Date.now(), track.start + 1),
+        };
+        if (current && this.current === current)
+          this.select(current.disconnected ? this.liveEntry : (this.trips[0] ?? this.liveEntry));
+      }
+      this.liveItem.track.sync(this.hass, average, fresh);
+    } else {
+      this.previousTracker = this.hass.states?.[this.entity];
+      if (!this.liveItem || this.liveItem.finishing) return;
+      if (driving?.state !== "off") {
+        if (this.liveItem.disconnected) return;
+        this.liveItem.disconnected = true;
+        this.liveItem.track.detach(this);
+        if (this.liveEntry) this.notify();
+        return;
+      }
+      this.liveItem.disconnected = false;
+      this.liveItem.finishing = true;
+      this.liveItem.finishedAt = Date.parse(driving.last_changed) || Date.now();
+      this.liveItem.track.detach(this);
+      if (this.liveEntry) this.notify();
+      if (!this.filter && this.offset === 0) this.load();
+    }
+  }
+  updateLiveEntry() {
+    const item = this.liveItem;
+    if (!item || item.finishing) return;
+    const { track } = item;
+    Object.assign(item, {
+      start: track.start,
+      end: track.end,
+      trip_distance: track.trip?.trip_distance,
+      trip_duration: (track.end - track.start) / 1000,
+      trip_consumption: track.fuel?.average,
+      trip_fuel_used: track.fuel?.litres,
+      trip_max_speed: track.peak,
+      speed: track.v,
+    });
+    if (this.current === item) this.showLiveEntry(item);
+    else if (!this.current && this.loaded && this.liveEntry) this.select(item);
+    else if (this.liveEntry) this.notify();
+  }
+  showLiveEntry(item) {
+    const { track } = item;
+    this.route = track.route;
+    this.segments = track.segments;
+    this.lines = track.lines;
+    this.samples = timeline(track.samples, track.lines);
+    this.heading = track.heading;
+    this.livePoint = track.point;
+    if (this.hover) this.hover = sampleAt(this.samples, this.hover.time);
+    this.notify();
+  }
+  completedLiveTrip(trips) {
+    const item = this.liveItem;
+    if (!item?.finishing) return null;
+    return trips.find((trip) => {
+      if (Math.abs(trip.start - item.start) < 2000) return true;
+      // Pokud čas odjezdu poskytl jen HA, přiřadíme nejnovější archivovanou
+      // jízdu podle překryvu. Starší dokončená jízda do výběru nepatří.
+      return (
+        item.track.partial &&
+        trip.start <= item.start + 30000 &&
+        trip.end > item.start &&
+        Math.abs(trip.end - item.finishedAt) < 180000
+      );
+    });
+  }
   get map() {
     return [...this.cards].some((c) => c.kind === "jizdy");
   }
@@ -202,6 +266,8 @@ class Feed {
     this.samples = [];
     this.route = [];
     this.lines = [];
+    this.heading = undefined;
+    this.livePoint = null;
     this.approximate = false;
     this.historyError = false;
     this.loading = false;
@@ -211,6 +277,15 @@ class Feed {
     this.cards.delete(card);
     if (card === this.limitSource)
       this.useBookLimit([...this.cards].find((c) => c.kind === "jizdy"));
+    if (!this.map && !this.chart) {
+      this.liveItem?.track.detach(this);
+      if (this.current === this.liveItem) {
+        this.current = this.trips[0];
+        this.clearHistory();
+        this.historyRequested = false;
+      }
+      this.liveItem = null;
+    }
     this.cleanup();
   }
   cleanup() {
@@ -336,15 +411,29 @@ class Feed {
       this.loaded = true;
       this.hasRoutes = include;
       this.pending = false;
-      const latest = offset !== this.offset || !this.current || this.current === this.trips[0];
+      const latest =
+        offset !== this.offset ||
+        !this.current ||
+        (!this.liveItem && this.current === this.trips[0]);
       this.more = result.response[this.entity].more;
       this.total = result.response[this.entity].total;
       this.online = result.response[this.entity].online;
       this.complete = result.response[this.entity].complete;
       this.offset = offset;
       const next = tripsFrom(records);
+      const wasLive = this.current && this.current === this.liveItem;
+      const finished = !filter && offset === 0 && this.completedLiveTrip(next);
+      if (finished) this.liveItem = null;
+      if (wasLive && this.liveEntry) {
+        this.trips = next;
+        this.notify();
+        return;
+      }
       const selected =
-        (latest ? null : next.find((t) => t.start === this.current.start)) ?? next[0];
+        (wasLive ? finished || null : null) ??
+        (latest ? null : next.find((t) => t.start === this.current.start)) ??
+        next[0] ??
+        this.liveEntry;
       const same =
         selected &&
         this.current &&
@@ -377,7 +466,8 @@ class Feed {
           ? 30000
           : this.map && !include
             ? 0
-            : this.complete === false
+            : this.complete === false ||
+                (this.liveEntry?.finishing && Date.now() - this.liveEntry.finishedAt < 300000)
               ? 10000
               : 120000;
         this.timer = setTimeout(() => this.load(), wait);
@@ -388,6 +478,10 @@ class Feed {
     this.clearHistory();
     this.current = trip;
     this.historyRequested = Boolean(trip && (this.map || this.chart));
+    if (trip?.active) {
+      this.showLiveEntry(trip);
+      return;
+    }
     if (!this.historyRequested) {
       this.notify();
       return;

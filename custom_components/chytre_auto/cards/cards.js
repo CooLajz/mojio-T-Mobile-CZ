@@ -244,7 +244,9 @@ class AutoCard extends HTMLElement {
       force = true;
     }
     this.feed.hass = this.hass;
-    const end = related(this.hass, this.entity).trip_end?.state;
+    const { driving, virtual_consumption, trip_end } = related(this.hass, this.entity);
+    this.feed.syncLive?.(driving, Number(virtual_consumption?.state));
+    const end = trip_end?.state;
     if (end && this.feed.lastEnd && this.feed.lastEnd !== end) this.feed.load();
     if (end) this.feed.lastEnd = end;
     if (force) this.render();
@@ -258,11 +260,17 @@ class AutoCard extends HTMLElement {
       html = kinds[this.kind][2];
     let body;
     if (this.kind === "prehled" || this.kind === "zive") body = html(this);
-    else if (feed.pending && !(this.kind === "jizdy" && feed.filter))
+    else if (
+      feed.pending &&
+      !feed.current &&
+      !(this.kind === "jizdy" && (feed.filter || feed.liveEntry))
+    )
       body = '<div class="empty">Načítání jízd…</div>';
     else {
       body =
-        feed.current || this.kind === "spotreba" || (this.kind === "jizdy" && feed.filter)
+        feed.current ||
+        this.kind === "spotreba" ||
+        (this.kind === "jizdy" && (feed.filter || feed.liveEntry))
           ? html(this)
           : feed.error
             ? ""
@@ -280,7 +288,7 @@ class AutoCard extends HTMLElement {
     const focused = active?.dataset;
     const restoreLimit = active && this.map?.key.contains(active);
     this.content.innerHTML = body;
-    if (focused?.action === "included" || focused?.action === "clear-period")
+    if (["included", "clear-period", "live-trip"].includes(focused?.action))
       this.content
         .querySelector(`[data-action="${focused.action}"]`)
         ?.focus({ preventScroll: true });
@@ -317,7 +325,10 @@ class AutoCard extends HTMLElement {
           ?.focus({ preventScroll: true });
     }
     const graph = this.content.querySelector(".chart");
-    if (graph) this.bindChart(graph);
+    if (graph) {
+      this.bindChart(graph);
+      if (active?.classList.contains("chart")) graph.focus({ preventScroll: true });
+    }
     if (feed?.hover) this.highlight(feed.hover);
   }
   bindChart(svg) {
@@ -418,14 +429,14 @@ class AutoCard extends HTMLElement {
           composed: true,
         }),
       );
-    } else if (action === "retry") this.feed.load();
+    } else if (action === "live-trip") this.feed.select(this.feed.liveEntry);
+    else if (action === "retry") this.feed.load();
     else if (index !== undefined || ["back", "next"].includes(action)) {
       const feed = this.feed;
-      const n =
+      const t =
         index !== undefined
-          ? Number(index)
-          : feed.trips.indexOf(feed.current) + (action === "back" ? 1 : -1);
-      const t = feed.trips[n];
+          ? feed.trips[Number(index)]
+          : feed.graphTrips[feed.graphTrips.indexOf(feed.current) + (action === "back" ? 1 : -1)];
       if (!t) return;
       feed.select(t);
       const note = this.content.querySelector(".chosen");

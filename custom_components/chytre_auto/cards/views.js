@@ -181,18 +181,31 @@ export function graph(card) {
     t = feed.current,
     samples = feed.samples,
     limit = feed.bookLimit === undefined ? (card.speedLimit ?? null) : feed.bookLimit;
-  const index = feed.trips.indexOf(t);
+  const trips = feed.graphTrips ?? feed.trips;
+  const index = trips.indexOf(t);
+  const recent = t.disconnected
+    ? "Čeká na stav vozidla"
+    : t.finishing
+      ? "Čeká na dokončení"
+      : "Živě";
   const button = (key, title, disabled) =>
     `<button aria-label="${title}" data-action="${key}" ${disabled ? "disabled" : ""}>${icon(key)}</button>`;
-  const header = `<header><div><h2>Rychlost</h2><span>${fmt.period(t)}</span></div>
-    <nav>${button("back", "Starší jízda", index === feed.trips.length - 1)}${button("next", "Novější jízda", index === 0)}</nav></header>`;
-  const footer = `<footer><span>Průměr <b>${speed(t.trip_average_speed)}</b></span><span>Maximum <b>${speed(t.trip_max_speed)}</b></span></footer>`;
+  const header = `<header><div><h2>Rychlost</h2><span>${
+    t.active
+      ? `<span class="live-status"><i class="dot"></i>${recent}</span> · od ${fmt.time(t.start)}`
+      : fmt.period(t)
+  }</span></div>
+    <nav>${button("back", "Starší jízda", index >= trips.length - 1)}${button("next", "Novější jízda", index <= 0)}</nav></header>`;
+  const footer = `<footer><span>${t.active ? (t.finishing || t.disconnected ? "Poslední" : "Teď") : "Průměr"} <b>${speed(t.active ? t.speed : t.trip_average_speed)}</b></span>
+    <span>Maximum <b>${speed(t.trip_max_speed)}</b></span></footer>`;
   if (!samples.length) {
     const msg = feed.loading
       ? "Načítání průběhu…"
       : feed.historyError
         ? "Historie HA není dostupná."
-        : "Pro tuto jízdu nejsou v archivu záznamy rychlosti.";
+        : t.active
+          ? "Čeká se na rychlost z této jízdy…"
+          : "Pro tuto jízdu nejsou v archivu záznamy rychlosti.";
     return header + `<div class="empty">${msg}</div>` + footer;
   }
   const w = Math.max(225, card.width - 2 * card.pad),
@@ -447,6 +460,15 @@ export function book(card) {
   const { feed, fmt, count } = card;
   const heading = `<header><h2>Kniha jízd</h2>${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}</header>`;
   const filter = bookFilter(feed);
+  const live = feed.liveEntry;
+  const liveRow = live
+    ? `<button class="row trip-live" data-action="live-trip" aria-pressed="${feed.current === live}">
+    <span><strong class="live-status"><i class="dot"></i>${live.disconnected ? "Čeká na stav vozidla" : live.finishing ? "Čeká na dokončení" : "Probíhající jízda"}</strong>
+      <small>Od ${fmt.time(live.start)} · ${speed(live.speed)}</small></span>
+    <span>${number(live.trip_distance, 1, " km")}</span><span>${duration(live)}</span>
+    <span>${number(live.trip_consumption, 1)}<small>${Number.isFinite(live.trip_consumption) ? " l/100 km" : ""}</small></span>
+    <span>${litres(live.trip_fuel_used)}</span>${icon("next")}</button>`
+    : "";
   if (!feed.current) {
     const message = feed.pending
       ? "Načítání jízd…"
@@ -456,13 +478,20 @@ export function book(card) {
     return (
       heading +
       filter +
-      (feed.error ? "" : '<div class="empty">' + message + "</div>") +
+      (liveRow ? '<div class="log"><div class="entries">' + liveRow + "</div></div>" : "") +
+      (feed.error || liveRow ? "" : '<div class="empty">' + message + "</div>") +
       (feed.pending ? "" : archiveNotice(feed))
     );
   }
   const map = feed.route.length
     ? '<div class="map-slot"></div>'
-    : `<div class="empty">${feed.loading ? "Načítání trasy…" : "Pro tuto jízdu chybí trasa."}</div>`;
+    : `<div class="empty">${
+        feed.loading
+          ? "Načítání trasy…"
+          : feed.current.active
+            ? "Čeká se na polohu z této jízdy…"
+            : "Pro tuto jízdu chybí trasa."
+      }</div>`;
   const rows = feed.trips
     .slice(0, count)
     .map(
@@ -477,7 +506,7 @@ export function book(card) {
     filter +
     map +
     `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>
-    <div class="entries">${rows}</div></div>
+    <div class="entries">${liveRow}${rows}</div></div>
     ${
       feed.offset || feed.more || feed.trips.length > count
         ? `<nav class="period-nav">

@@ -82,6 +82,12 @@ Na kartě **Rychlost** označuje limit vodorovná přerušovaná čára s hodnot
 
 Používáte-li kartu **Rychlost** samostatně, můžete v jejím editoru nastavit **Limit bez Knihy jízd (km/h)** nebo v YAML zadat `speed_limit: 90`. Jakmile je pro stejný vůz otevřená Kniha jízd, její nastavení má přednost.
 
+### Probíhající jízda v knize
+
+Na nejnovější stránce Knihy jízd se za jízdy objeví řádek **Probíhající jízda**. Vyberte jej pro živou mapu a průběh rychlosti. Karta **Rychlost** pro stejnou entitu polohy se přepne na tuto jízdu. Mapa a graf se rozšiřují s novými hlášeními vozu. Když je vybraná starší jízda, můžete ji dál prohlížet a na živou přepnout kdykoli.
+
+Po dojezdu mohou být poslední hodnoty chvíli označené **Čeká na dokončení**. Jakmile se hotová jízda objeví v archivu, vybraný záznam se přepne na uloženou verzi. Výběr období podle spotřeby zahrnuje dokončené jízdy.
+
 ### Mapa v knize jízd
 
 Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít mapu přes celé okno**. Mapu posouvejte tažením a přibližujte kolečkem myši, dvěma prsty nebo tlačítky **+** a **−**. Tlačítkem pod nimi zobrazíte opět celou trasu. U bodů se spárovanou rychlostí uvidíte po klepnutí nebo najetí myší čas a rychlost. Mapu zavřete křížkem nebo klávesou **Esc**. Vybraná jízda zůstane zachovaná.

@@ -29,7 +29,8 @@ import {
   periodStats,
 } from "../custom_components/chytre_auto/cards/views.js";
 import { TripMap, pickTrack } from "../custom_components/chytre_auto/cards/map.js";
-import { LiveTrack, liveView, updateLive } from "../custom_components/chytre_auto/cards/live.js";
+import { liveView, updateLive } from "../custom_components/chytre_auto/cards/live.js";
+import { LiveTrack } from "../custom_components/chytre_auto/cards/live-track.js";
 
 const start = Date.parse("2026-03-29T01:58:00+01:00"),
   trip = { start, end: start + 240000 };
@@ -205,7 +206,7 @@ test("Živá karta spojí historii s novým bodem a vynechá GPS z předchozí j
             },
     },
   };
-  const live = (card.feed = new LiveTrack(card, { last_changed: iso(10) }));
+  const live = (card.feed = new LiveTrack(card.hass, id, { last_changed: iso(10) }));
   const loading = live.open();
   await Promise.resolve();
   live.update();
@@ -262,7 +263,7 @@ test("Živá mapa po probuzení doplní chybějící část a ignoruje starou ot
             },
     },
   };
-  const live = (card.feed = new LiveTrack(card, { last_changed: iso(10) }));
+  const live = (card.feed = new LiveTrack(card.hass, id, { last_changed: iso(10) }));
   try {
     await live.open();
     assert.equal(live.start, start + 10000);
@@ -412,7 +413,7 @@ test("Po dojezdu nevrátí opožděná historie starou trasu a nová jízda zač
   updateLive(card);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(card.feed.route, [[50, 14.005]]);
-  card.feed.detach();
+  card.feed.detach(card);
 });
 
 test("Přiblížení drží bod pod kurzorem a tažení posouvá o stejný počet pixelů", () => {
@@ -798,7 +799,10 @@ test("Zvětšená mapa vrací stejnou sekundu i uprostřed dlouhého úseku", ()
   assert.ok(Math.abs(values[5].mapPoint[1] - 14.0005) < 1e-8);
 });
 test("Kurzor vybírá nejbližší úsek i 29 pixelů od trasy", () => {
-  const samples = [{ time: start, v: 50 }, { time: start + 10000, v: 90 }];
+  const samples = [
+    { time: start, v: 50 },
+    { time: start + 10000, v: 90 },
+  ];
   let picked;
   const map = Object.assign(Object.create(TripMap.prototype), {
     node: { getBoundingClientRect: () => ({ left: 100, top: 100 }) },
@@ -1215,4 +1219,98 @@ test("Přehrávání nepřeskočí na další průjezd smyčky ani přes výpade
   assert.equal(replay[2].path, undefined);
   assert.equal(positionAt(replay, start + 1200), null);
   assert.deepEqual(positionAt(replay, start + 62000).point, input[3].point);
+});
+
+test("Kniha, graf a živá karta sdílejí jízdu a po dojezdu navážou na archiv", async () => {
+  const dedicated = liveCard();
+  const { hass, entity } = dedicated;
+  const now = Date.now(),
+    begin = now - 120000;
+  const recent = (when, v, lon) => ({
+    attributes: {
+      latitude: 50,
+      longitude: lon,
+      position_time: new Date(when).toISOString(),
+      speed_kmh: v,
+      speed_time: new Date(when).toISOString(),
+    },
+  });
+  const older = record(0, 20, 6);
+  const completed = {
+    completed: true,
+    trip_start: new Date(begin).toISOString(),
+    trip_end: new Date(now).toISOString(),
+    trip_distance: 2.5,
+    trip_consumption: 7.5,
+  };
+  let archive = [older];
+  let onlineTrips = 0,
+    liveHistory = 0;
+  hass.callWS = async ({ service, service_data: params }) => {
+    if (service === "get_trip_history") {
+      if (params.live) {
+        liveHistory++;
+        return stored(entity, [recent(begin, 24, 14), recent(now - 3000, 54, 14.01)]);
+      }
+      return stored(
+        entity,
+        params.trip_start === completed.trip_start ? [recent(begin, 24, 14)] : [],
+      );
+    }
+    if (!params.completed_only) {
+      onlineTrips++;
+      return {
+        response: { [entity]: { trips: [{ active: true, trip_start: completed.trip_start }] } },
+      };
+    }
+    return { response: { [entity]: { trips: archive, complete: true } } };
+  };
+  const book = { kind: "jizdy", hass, render() {}, highlight() {} };
+  const chart = { kind: "rychlost", hass, render() {}, highlight() {} };
+  const feed = subscribe(book, entity);
+  subscribe(chart, entity);
+  try {
+    await feed.load();
+    await new Promise((resolve) => setImmediate(resolve));
+    const previous = feed.current;
+    const driving = { state: "on", last_changed: new Date(begin).toISOString() };
+    hass.states.trip = driving;
+    hass.states.parking = { state: "off" };
+    hass.states[entity] = recent(now - 2000, 56, 14.011);
+    feed.syncLive(driving, NaN);
+    updateLive(dedicated);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(feed.current, previous);
+    assert.equal(onlineTrips, 1);
+    assert.equal(liveHistory, 1);
+    assert.equal(feed.liveEntry.track, dedicated.feed);
+    assert.equal(feed.graphTrips[0], feed.liveEntry);
+    await feed.select(feed.liveEntry);
+    const count = feed.samples.length;
+    hass.states[entity] = recent(now - 1000, 61, 14.012);
+    feed.syncLive(driving, NaN);
+    assert.equal(feed.current.speed, 61);
+    assert.ok(feed.samples.length > count);
+    assert.deepEqual(feed.livePoint, [50, 14.012]);
+
+    const stopped = { state: "off", last_changed: new Date(now).toISOString() };
+    hass.states.trip = stopped;
+    feed.syncLive(stopped, NaN);
+    updateLive(dedicated);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(feed.current.finishing);
+    assert.equal(feed.current.speed, 61);
+    assert.equal(feed.liveEntry.track.closed, true);
+    archive = [completed, older];
+    await feed.load();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(feed.current.start, begin);
+    assert.equal(feed.current.active, undefined);
+    assert.equal(feed.liveEntry, null);
+    assert.equal(feed.samples[0].v, 24);
+  } finally {
+    feed.detach(book);
+    feed.detach(chart);
+    dedicated.feed?.detach?.(dedicated);
+  }
 });

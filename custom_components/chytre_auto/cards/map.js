@@ -327,7 +327,9 @@ export class TripMap {
   update(feed) {
     const changed = this.trip !== feed.current || this.route !== feed.route;
     const stationary = !!feed.positionOnly;
-    const sameLiveDrive = this.card.kind === "zive" && !stationary && this.stationary === false;
+    const live = (this.card.kind === "zive" && !stationary) || !!feed.current?.active;
+    const sameLiveDrive = live && this.live && this.trip === feed.current;
+    this.live = live;
     if (
       stationary !== this.stationary ||
       (this.card.kind === "jizdy" && this.trip !== feed.current)
@@ -340,7 +342,14 @@ export class TripMap {
       .setAttribute("aria-label", stationary ? "Vycentrovat na vozidlo" : "Zobrazit celou trasu");
     this.trip = feed.current;
     this.route = feed.route;
-    if (this.expanded) this.caption.textContent = this.card.fmt.period(this.trip);
+    if (this.expanded)
+      this.caption.textContent = live
+        ? this.trip.disconnected
+          ? "Čeká na stav vozidla"
+          : this.trip.finishing
+            ? "Čeká na dokončení"
+            : "Probíhající jízda"
+        : this.card.fmt.period(this.trip);
     this.updateLimit();
     this.updatePlayback(false);
     this.updateFollowControl();
@@ -351,7 +360,7 @@ export class TripMap {
   }
   updateFollowControl() {
     const { feed, kind, followVehicle } = this.card;
-    this.followControl.hidden = kind === "zive" ? !!feed.positionOnly : feed.positions.length < 2;
+    this.followControl.hidden = this.live ? false : kind === "zive" || feed.positions.length < 2;
     this.followInput.checked = !!followVehicle;
   }
   setFollow(enabled) {
@@ -361,7 +370,7 @@ export class TripMap {
     this.large?.updateFollowControl();
     if (!enabled) return;
     const { feed } = this.card;
-    if (this.replay && feed.positions.length) {
+    if (this.replay && !this.live && feed.positions.length) {
       feed.seek(feed.playhead ?? feed.positions[0].time);
     } else {
       this.draw();
@@ -370,7 +379,8 @@ export class TripMap {
   }
   followPoint() {
     if (!this.card.followVehicle) return null;
-    if (this.card.kind === "zive") return this.stationary ? null : this.route.at(-1);
+    if (this.live) return this.card.feed.livePoint ?? this.route.at(-1);
+    if (this.stationary) return null;
     return this.card.feed.playbackSample?.mapPoint;
   }
   followLift() {
@@ -382,7 +392,7 @@ export class TripMap {
   updatePlayback(includeLarge = true) {
     if (!this.replay) return;
     const { feed, fmt } = this.card;
-    this.replay.hidden = feed.positions.length < 2;
+    this.replay.hidden = this.live || feed.positions.length < 2;
     if (!this.replay.hidden) {
       const start = feed.positions[0].time,
         end = feed.positions.at(-1).time;
@@ -495,8 +505,8 @@ export class TripMap {
       end = this.route.at(-1);
     this.svg.innerHTML =
       marker(start, "#42e4da", "A") +
-      (this.card.kind === "zive"
-        ? `<g class="live-car" transform="translate(${this.screen(end).join(" ")})">
+      (this.live
+        ? `<g class="live-car" transform="translate(${this.screen(this.card.feed.livePoint ?? end).join(" ")})">
           <circle r="19" fill="#26b8ff" opacity=".34"/>${
             Number.isFinite(this.card.feed.heading)
               ? `<g transform="rotate(${this.card.feed.heading})">${carIcon("#1599fa")}</g>`
@@ -508,7 +518,9 @@ export class TripMap {
             <g class="course-car">${carIcon("currentColor")}</g>
             <circle class="course-dot" r="7" stroke="#fff" stroke-width="2.5"/></g>`
         : "");
-    this.drawMarker(this.card.followVehicle ? this.card.feed.playbackSample : this.card.feed.hover);
+    this.drawMarker(
+      this.card.followVehicle && !this.live ? this.card.feed.playbackSample : this.card.feed.hover,
+    );
   }
   drawRoute() {
     const width = this.node.clientWidth,
@@ -611,7 +623,7 @@ export class TripMap {
   highlight(sample, follow = false) {
     this.large?.highlight(sample, follow);
     const tracked = this.followPoint();
-    if (this.card.followVehicle && this.replay) {
+    if (this.card.followVehicle && this.replay && !this.live) {
       sample = this.card.feed.playbackSample;
       follow = false;
     }

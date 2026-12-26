@@ -673,6 +673,9 @@ footer b {
 .map-dialog .replay {
   margin: 0 0 8px;
 }
+.map-dialog:has(.map-follow:not([hidden])) .zoom {
+  bottom: calc(160px + env(safe-area-inset-bottom, 0px));
+}
 .map-dialog:has(.replay:not([hidden])) .zoom {
   bottom: calc(204px + env(safe-area-inset-bottom, 0px));
 }
@@ -856,6 +859,7 @@ footer b {
 }
 @media (max-height: 390px) {
   .map-dialog .zoom,
+  .map-dialog:has(.map-follow:not([hidden])) .zoom,
   .map-dialog:has(.replay:not([hidden])) .zoom {
     display: flex;
     gap: 4px;
@@ -949,6 +953,24 @@ footer b {
 }
 .row .icon {
   width: 0.9em;
+}
+.live-status {
+  color: var(--green);
+  font-weight: 650;
+}
+.live-status .dot {
+  --color: var(--green);
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.35em;
+}
+.trip-live {
+  min-height: 48px;
+}
+.trip-live > span:first-child small {
+  display: block;
+  color: var(--muted);
+  margin-top: 0.15em;
 }
 .entries {
   max-height: clamp(400px, 56.3cqw, 500px);
