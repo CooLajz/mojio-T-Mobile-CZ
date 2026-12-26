@@ -1193,7 +1193,7 @@ test("Změna minimální délky obnoví první stránku knihy a zachová vybran�
     await feed.load();
     assert.equal(calls.at(-1).min_km, 0.1);
     assert.equal(calls.at(-1).consumption_min_km, undefined);
-    assert.match(bookView(book), /Jízdy delší než 0,1 km/);
+    assert.doesNotMatch(bookView(book), /Jízdy delší než/);
     assert.match(bookView(book), /Žádná dokončená jízda nevyhovuje filtru/);
     feed.setFilter({ key: "2026-03-01", period: "month" });
     await Promise.resolve();
