@@ -195,6 +195,7 @@ class Feed {
   clearHistory() {
     this.pause();
     this.playhead = null;
+    this.playbackSample = null;
     this.positions = [];
     this.historyId++;
     this.segments = null;
@@ -266,13 +267,14 @@ class Feed {
     this.playhead = time;
     const location = positionAt(this.positions, time);
     const speed = sampleAt(this.samples, time);
-    this.highlight({
+    this.playbackSample = {
       time,
       v: speed?.v,
       mapPoint: location?.point,
       heading: location?.heading,
       interpolated: true,
-    });
+    };
+    this.highlight(this.playbackSample);
     this.updatePlayback();
   }
   play(rate) {

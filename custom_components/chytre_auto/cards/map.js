@@ -154,6 +154,13 @@ export class TripMap {
     this.pointers = new Map();
     this.canvas = node.querySelector(".track");
     this.key = speedControls(card);
+    this.followControl = document.createElement("label");
+    this.followControl.className = "map-follow";
+    this.followControl.hidden = true;
+    this.followControl.innerHTML = '<input type="checkbox"> Sledovat auto';
+    this.followInput = this.followControl.querySelector("input");
+    this.followInput.onchange = () => card.map.setFollow(this.followInput.checked);
+    this.key.prepend(this.followControl);
     if (card.kind === "jizdy") {
       this.replay = replayControls(card);
       this.key.prepend(this.replay);
@@ -180,12 +187,20 @@ export class TripMap {
     this.tiles = node.querySelector(".tiles");
     this.svg = node.querySelector(".route");
     this.error = node.querySelector(".tile-error");
-    this.observer = new ResizeObserver(() => this.fit());
+    this.observer = new ResizeObserver(() => {
+      if (this.center && (card.followVehicle || this.manualView)) this.draw();
+      else this.fit();
+    });
     this.observer.observe(node);
     for (const button of node.querySelectorAll("[data-zoom]")) {
       button.onclick = () => {
         const d = Number(button.dataset.zoom);
-        if (!d) return this.fit();
+        if (!d) {
+          this.card.map.setFollow(false);
+          this.manualView = false;
+          return this.fit();
+        }
+        this.manualView = true;
         this.z = clamp(this.z + d, 1, 19);
         this.draw();
       };
@@ -204,6 +219,7 @@ export class TripMap {
         return;
       }
       const next = [e.clientX, e.clientY];
+      if (this.tap && distance(next, this.tap) <= 5 && card.followVehicle) return;
       if (this.tap && distance(next, this.tap) > 5) this.tap = null;
       const other = [...this.pointers.values()].find((point) => point !== prev);
       this.pointers.set(e.pointerId, next);
@@ -211,6 +227,7 @@ export class TripMap {
         const ratio = Math.max(1, distance(next, other)) / Math.max(1, distance(prev, other));
         this.move(midpoint(prev, other), midpoint(next, other), Math.log2(ratio));
       } else {
+        this.card.map.setFollow(false);
         this.move(prev, next, 0);
       }
     };
@@ -242,6 +259,7 @@ export class TripMap {
   }
 
   move(from, to, delta) {
+    this.manualView = true;
     const rect = this.node.getBoundingClientRect();
     const origin = [rect.left + rect.width / 2, rect.top + rect.height / 2];
     const z = clamp(this.z + delta, 1, 19);
@@ -284,6 +302,7 @@ export class TripMap {
       }[event.key];
       if (shift) {
         event.preventDefault();
+        this.setFollow(false);
         this.large.move([0, 0], shift, 0);
       } else if (["+", "-", "0"].includes(event.key) && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
@@ -307,7 +326,14 @@ export class TripMap {
 
   update(feed) {
     const changed = this.trip !== feed.current || this.route !== feed.route;
-    const stationary = feed.positionOnly;
+    const stationary = !!feed.positionOnly;
+    const sameLiveDrive = this.card.kind === "zive" && !stationary && this.stationary === false;
+    if (
+      stationary !== this.stationary ||
+      (this.card.kind === "jizdy" && this.trip !== feed.current)
+    )
+      this.manualView = false;
+    this.stationary = stationary;
     this.node.setAttribute("aria-label", stationary ? "Poloha vozidla" : "Mapa trasy vozidla");
     this.node
       .querySelector('[data-zoom="0"]')
@@ -317,9 +343,41 @@ export class TripMap {
     if (this.expanded) this.caption.textContent = this.card.fmt.period(this.trip);
     this.updateLimit();
     this.updatePlayback(false);
+    this.updateFollowControl();
     this.large?.update(feed);
-    if (changed) this.fit();
+    const keepView = this.center && sameLiveDrive && (this.card.followVehicle || this.manualView);
+    if (changed && !keepView) this.fit();
     else this.draw();
+  }
+  updateFollowControl() {
+    const { feed, kind, followVehicle } = this.card;
+    this.followControl.hidden = kind === "zive" ? !!feed.positionOnly : feed.positions.length < 2;
+    this.followInput.checked = !!followVehicle;
+  }
+  setFollow(enabled) {
+    if (!!this.card.followVehicle === enabled) return;
+    this.card.followVehicle = enabled;
+    this.updateFollowControl();
+    this.large?.updateFollowControl();
+    if (!enabled) return;
+    const { feed } = this.card;
+    if (this.replay && feed.positions.length) {
+      feed.seek(feed.playhead ?? feed.positions[0].time);
+    } else {
+      this.draw();
+      this.large?.draw();
+    }
+  }
+  followPoint() {
+    if (!this.card.followVehicle) return null;
+    if (this.card.kind === "zive") return this.stationary ? null : this.route.at(-1);
+    return this.card.feed.playbackSample?.mapPoint;
+  }
+  followLift() {
+    // V celoobrazovkové mapě ponecháme auto nad panelem přehrávače.
+    return this.expanded
+      ? Math.min((this.key.offsetHeight + 22) / 2, this.node.clientHeight / 3)
+      : 0;
   }
   updatePlayback(includeLarge = true) {
     if (!this.replay) return;
@@ -408,6 +466,11 @@ export class TripMap {
   draw() {
     if (!this.center || !this.node.clientWidth) return;
     this.scale = 256 * 2 ** this.z;
+    const point = this.followPoint();
+    if (point) {
+      const [x, y] = project(point);
+      this.center = [x, y + this.followLift() / this.scale];
+    }
     this.left = this.center[0] * this.scale - this.node.clientWidth / 2;
     this.top = this.center[1] * this.scale - this.node.clientHeight / 2;
     this.updateTiles();
@@ -445,7 +508,7 @@ export class TripMap {
             <g class="course-car">${carIcon("currentColor")}</g>
             <circle class="course-dot" r="7" stroke="#fff" stroke-width="2.5"/></g>`
         : "");
-    this.highlight(this.card.feed.hover);
+    this.drawMarker(this.card.followVehicle ? this.card.feed.playbackSample : this.card.feed.hover);
   }
   drawRoute() {
     const width = this.node.clientWidth,
@@ -524,7 +587,13 @@ export class TripMap {
     }
   }
   inspect(event) {
-    if (this.card.kind !== "jizdy" || !this.points || this.card.feed.playing) return;
+    if (
+      this.card.kind !== "jizdy" ||
+      !this.points ||
+      this.card.feed.playing ||
+      (this.card.followVehicle && this.card.feed.playbackSample)
+    )
+      return;
     const { left, top } = this.node.getBoundingClientRect();
     const feed = this.card.feed;
     const sample = event.target.closest("button,a")
@@ -541,6 +610,21 @@ export class TripMap {
   }
   highlight(sample, follow = false) {
     this.large?.highlight(sample, follow);
+    const tracked = this.followPoint();
+    if (this.card.followVehicle && this.replay) {
+      sample = this.card.feed.playbackSample;
+      follow = false;
+    }
+    if (tracked && this.center && this.node.clientWidth) {
+      const anchor = [this.node.clientWidth / 2, this.node.clientHeight / 2 - this.followLift()];
+      if (distance(this.screen(tracked), anchor) >= 1) {
+        this.draw();
+        return;
+      }
+    }
+    this.drawMarker(sample, follow);
+  }
+  drawMarker(sample, keepVisible = false) {
     const dot = this.svg.querySelector(".active-location");
     if (!dot || !this.tip) return;
     const point = sample?.mapPoint;
@@ -548,7 +632,7 @@ export class TripMap {
     const w = this.node.clientWidth,
       h = this.node.clientHeight;
     const visible = x >= 0 && y >= 0 && x <= w && y <= h;
-    if (follow && point && w && h && !visible) {
+    if (keepVisible && point && w && h && !visible) {
       this.center = project(point);
       this.draw();
       return;

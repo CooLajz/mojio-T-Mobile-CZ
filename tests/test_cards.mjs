@@ -1130,7 +1130,11 @@ test("Přehrávání posouvá GPS i bez vzorku rychlosti a jiná jízda zruší 
     assert.equal(tracked.heading, 90);
     assert.ok(Math.abs(tracked.mapPoint[1] - 14.005) < 1e-10);
     assert.equal(tracked.v, undefined);
+    assert.equal(tracked, feed.playbackSample);
+    feed.highlight(null);
+    assert.equal(feed.playbackSample.time, start + 500);
     feed.clearHistory();
+    assert.equal(feed.playbackSample, null);
     assert.equal(feed.playhead, null);
     assert.deepEqual(feed.positions, []);
   } finally {

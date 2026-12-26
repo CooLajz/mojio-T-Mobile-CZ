@@ -674,7 +674,26 @@ footer b {
   margin: 0 0 8px;
 }
 .map-dialog:has(.replay:not([hidden])) .zoom {
-  bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(204px + env(safe-area-inset-bottom, 0px));
+}
+.map-follow:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin-top: 5px;
+  color: var(--ink);
+  font-size: clamp(13px, 2.45cqw, 16px);
+  cursor: pointer;
+}
+.map-follow input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--mint);
+}
+.map-dialog .map-follow {
+  margin: 0 0 6px;
 }
 .map-key {
   --hot: ${OVER_LIMIT_COLOR};
@@ -836,8 +855,12 @@ footer b {
   left: calc(12px + env(safe-area-inset-left, 0px));
 }
 @media (max-height: 390px) {
-  .map-dialog .zoom {
-    bottom: 20px;
+  .map-dialog .zoom,
+  .map-dialog:has(.replay:not([hidden])) .zoom {
+    display: flex;
+    gap: 4px;
+    top: calc(60px + env(safe-area-inset-top, 0px));
+    bottom: auto;
   }
 }
 .credit,
