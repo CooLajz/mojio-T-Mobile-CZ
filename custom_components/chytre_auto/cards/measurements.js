@@ -3,6 +3,7 @@ export const MAX_GAP = 45_000;
 const SYNC = 5_000;
 const MAX_OFFSET = 50;
 // Jediná stupnice pro mapu, graf i legendu. Mimo rozsah se omezí jen barva.
+export const DEFAULT_SPEED_MAX = 180;
 export const speedStops = [
   [1, "#549cff"],
   [30, "#21d9ef"],
@@ -12,8 +13,21 @@ export const speedStops = [
   [150, "#ff783f"],
   [180, "#ff385c"],
 ];
-export const speedRatio = (v) => (v - 1) / 179;
-export function speedColor(v) {
+export const speedMinimum = (maximum) => (maximum > 1 ? 1 : 0);
+export function speedRatio(v, maximum = DEFAULT_SPEED_MAX) {
+  const minimum = speedMinimum(maximum);
+  return (v - minimum) / (maximum - minimum);
+}
+export function scaledSpeedStops(maximum) {
+  if (maximum === DEFAULT_SPEED_MAX) return speedStops;
+  const minimum = speedMinimum(maximum);
+  return speedStops.map(([value, color]) => [
+    minimum + speedRatio(value) * (maximum - minimum),
+    color,
+  ]);
+}
+export function speedColor(v, maximum = DEFAULT_SPEED_MAX) {
+  if (maximum !== DEFAULT_SPEED_MAX) v = 1 + speedRatio(v, maximum) * (DEFAULT_SPEED_MAX - 1);
   if (v <= 1) return speedStops[0][1];
   for (let i = 1; i < speedStops.length; i++) {
     const [max, b] = speedStops[i];
@@ -37,8 +51,16 @@ export function speedColor(v) {
 }
 
 export const OVER_LIMIT_COLOR = "#ff3057";
-export const sampleColor = (v, limit) =>
-  limit != null && v > limit ? OVER_LIMIT_COLOR : speedColor(v);
+export const sampleColor = (v, limit, maximum) =>
+  limit != null && v > limit ? OVER_LIMIT_COLOR : speedColor(v, maximum);
+
+export function measuredPeak(samples) {
+  let peak;
+  for (const { v } of samples) {
+    if (Number.isFinite(v) && v >= 0) peak = Math.max(peak ?? v, v);
+  }
+  return peak;
+}
 
 // Stejný okamžik překročení v grafu i na mapě. Voláme pouze mezi vzorky
 // z opačných stran hranice, takže rychlosti nemohou být stejné.
@@ -87,7 +109,6 @@ function speedLine(points, from, to) {
     fractions: pathFractions(points),
     from,
     to,
-    color: speedColor((from.v + to.v) / 2),
   };
 }
 

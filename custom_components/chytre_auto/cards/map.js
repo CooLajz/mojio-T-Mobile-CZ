@@ -1,7 +1,8 @@
 import { icon, legend, sampleSpeed } from "./views.js";
 import {
   sampleAt,
-  speedStops,
+  DEFAULT_SPEED_MAX,
+  scaledSpeedStops,
   speedColor,
   speedSections,
   sampleColor,
@@ -45,16 +46,15 @@ export function pickTrack(points, edges, samples, x, y, radius) {
   return selected;
 }
 
-function ramp(ctx, a, b, v0, v1, mean) {
-  if (distance(a, b) < 1) return mean;
-  if (Math.abs(v1 - v0) < 1) return speedColor(v0);
+function ramp(ctx, a, b, v0, v1, maximum, stops) {
+  if (distance(a, b) < 1 || v0 === v1) return speedColor((v0 + v1) / 2, maximum);
   const gradient = ctx.createLinearGradient(...a, ...b);
-  gradient.addColorStop(0, speedColor(v0));
-  for (const [v, c] of speedStops) {
+  gradient.addColorStop(0, speedColor(v0, maximum));
+  for (const [v, c] of stops) {
     const f = (v - v0) / (v1 - v0);
     if (f > 0 && f < 1) gradient.addColorStop(f, c);
   }
-  gradient.addColorStop(1, speedColor(v1));
+  gradient.addColorStop(1, speedColor(v1, maximum));
   return gradient;
 }
 
@@ -337,6 +337,7 @@ export class TripMap {
       feed.livePoint,
       feed.positionOnly,
       this.card.speedLimit,
+      this.colorMaximum,
       this.card.fmt,
     ];
     if (this.inputs && inputs.every((value, i) => value === this.inputs[i])) return;
@@ -437,6 +438,9 @@ export class TripMap {
       if (map === this) map.highlight(this.card.feed.hover);
     }
   }
+  get colorMaximum() {
+    return this.card.kind === "jizdy" ? this.card.feed.colorMaximum : DEFAULT_SPEED_MAX;
+  }
   updateLimit() {
     const { feed, speedLimit: limit } = this.card;
     this.key.hidden = !!feed.positionOnly;
@@ -455,7 +459,7 @@ export class TripMap {
       button.setAttribute("aria-pressed", Number(button.dataset.speed) === limit);
     this.key.querySelector(".speed-info").innerHTML = active
       ? sectionLabel(this.sections, limit, hasData)
-      : legend(feed.lines.length);
+      : legend(feed.lines.length, this.colorMaximum);
   }
   fit() {
     if (!this.route?.length || !this.node.clientWidth) return;
@@ -564,13 +568,15 @@ export class TripMap {
     }
     const interactive = this.card.kind === "jizdy";
     const sections = this.sections;
+    const maximum = this.colorMaximum;
+    const stops = scaledSpeedStops(maximum);
     if (interactive)
       for (const s of this.pickSamples) {
         if (s.mapPoint && !s.interpolated) this.points.push([...this.screen(s.mapPoint), s]);
       }
     ctx.lineWidth = 4.7;
     if (sections) ctx.beginPath();
-    for (const { points, fractions, from, to, color } of sections?.lines ?? feed.lines) {
+    for (const { points, fractions, from, to } of sections?.lines ?? feed.lines) {
       let b = this.screen(points[0]);
       for (let i = 1; i < points.length; i++) {
         const a = b;
@@ -587,7 +593,7 @@ export class TripMap {
           g = fractions[i];
         if (!sections) {
           const speedAt = (t) => from.v + t * (to.v - from.v);
-          ctx.strokeStyle = ramp(ctx, a, b, speedAt(f), speedAt(g), color);
+          ctx.strokeStyle = ramp(ctx, a, b, speedAt(f), speedAt(g), maximum, stops);
           ctx.beginPath();
         }
         ctx.moveTo(...a);
@@ -669,7 +675,7 @@ export class TripMap {
     dot.style.display = visible ? "" : "none";
     if (!visible) return;
     const color = Number.isFinite(sample.v)
-      ? sampleColor(sample.v, this.card.speedLimit)
+      ? sampleColor(sample.v, this.card.speedLimit, this.colorMaximum)
       : "#1599fa";
     const turn = Number.isFinite(sample.heading);
     const car = dot.querySelector(".course-car");

@@ -1,6 +1,8 @@
 import {
   MAX_GAP,
-  speedStops,
+  DEFAULT_SPEED_MAX,
+  scaledSpeedStops,
+  speedMinimum,
   speedRatio,
   speedColor,
   economy,
@@ -38,6 +40,7 @@ export function fuelSummary(fuel) {
 }
 
 export const speed = (v) => number(v, 0, " km/h");
+const scaleLabel = (v) => v.toLocaleString("cs-CZ", { maximumFractionDigits: v < 1 ? 4 : 2 });
 export function sampleSpeed(s, limit = null) {
   const prefix = s.interpolated ? "≈ " : "";
   if (limit != null && s.v > limit && Math.round(s.v) === limit) {
@@ -180,6 +183,7 @@ export function graph(card) {
   const { feed, fmt } = card,
     t = feed.current,
     samples = feed.samples,
+    colorMaximum = feed.colorMaximum ?? DEFAULT_SPEED_MAX,
     limit = feed.bookLimit === undefined ? (card.speedLimit ?? null) : feed.bookLimit;
   const trips = feed.graphTrips ?? feed.trips;
   const index = trips.indexOf(t);
@@ -197,7 +201,11 @@ export function graph(card) {
   }</span></div>
     <nav>${button("back", "Starší jízda", index >= trips.length - 1)}${button("next", "Novější jízda", index <= 0)}</nav></header>`;
   const footer = `<footer><span>${t.active ? (t.finishing || t.disconnected ? "Poslední" : "Teď") : "Průměr"} <b>${speed(t.active ? t.speed : t.trip_average_speed)}</b></span>
-    <span>Maximum <b>${speed(t.trip_max_speed)}</b></span></footer>`;
+    <span>Maximum <b>${
+      feed.bookScale?.mode === "dynamic" && Number.isFinite(feed.speedPeak)
+        ? scaleLabel(feed.speedPeak) + " km/h"
+        : speed(t.trip_max_speed ?? feed.speedPeak)
+    }</b></span></footer>`;
   if (!samples.length) {
     const msg = feed.historyError
       ? "Historie HA není dostupná."
@@ -212,12 +220,14 @@ export function graph(card) {
     bottom = h - 23,
     l = limit == null ? 33 : 39,
     r = w - (t.end - t.start < 300000 ? 27 : 18);
-  const max = samples.reduce((m, p) => Math.max(m, p.v), limit ?? 0);
+  const configuredMax =
+    feed.bookScale?.mode === "dynamic" || colorMaximum !== DEFAULT_SPEED_MAX ? colorMaximum : 0;
+  const max = samples.reduce((m, p) => Math.max(m, p.v), Math.max(limit ?? 0, configuredMax));
   const step = Math.max(10, Math.ceil(max / 30) * 10);
   const x = (time) => l + ((r - l) * (time - t.start)) / (t.end - t.start);
   const y = (v) => bottom - ((bottom - top) * v) / (3 * step);
   const half = Math.min((w - 45) / 2, (w >= 450 ? 95 : 81) + (limit != null ? 10 : 0));
-  card.chart = { x, y, l, r, w, half, limit };
+  card.chart = { x, y, l, r, w, half, limit, colorMaximum };
   const groups = [];
   for (const s of samples) {
     if (s.interpolated) continue;
@@ -231,7 +241,7 @@ export function graph(card) {
     .map((group) => {
       if (group.length === 1) {
         const s = group[0];
-        return `<circle cx="${x(s.time)}" cy="${y(s.v)}" r="2.6" fill="${sampleColor(s.v, limit)}"/>`;
+        return `<circle cx="${x(s.time)}" cy="${y(s.v)}" r="2.6" fill="${sampleColor(s.v, limit, colorMaximum)}"/>`;
       }
       const d = coords(group);
       const over =
@@ -274,8 +284,10 @@ export function graph(card) {
     header +
     `<svg class="chart" role="slider" tabindex="0" aria-label="Rychlost v čase${limit == null ? "" : ", limit " + limit + " km/h"}" aria-valuemin="0" aria-valuemax="${samples.length - 1}" aria-valuenow="0" viewBox="0 0 ${w} ${h}">
     <defs>
-    <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(1)}" y2="${y(180)}">
-      ${speedStops.map(([v, c]) => `<stop offset="${speedRatio(v)}" stop-color="${c}"/>`).join("")}
+    <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(speedMinimum(colorMaximum))}" y2="${y(colorMaximum)}">
+      ${scaledSpeedStops(colorMaximum)
+        .map(([v, c]) => `<stop offset="${speedRatio(v, colorMaximum)}" stop-color="${c}"/>`)
+        .join("")}
     </linearGradient>
     <linearGradient id="fade" x2="0" y2="1"><stop stop-color="var(--mint)" stop-opacity=".36"/><stop offset="100%" stop-color="var(--mint)" stop-opacity=".035"/></linearGradient></defs>
     <text x="1" y="14">km/h</text>${grid}${times}${threshold}${trace}
@@ -431,13 +443,16 @@ export function consumption(card) {
   );
 }
 
-const gradient = speedStops.map(([v, c]) => c + " " + speedRatio(v) * 100 + "%").join(",");
-export function legend(colored) {
+export function legend(colored, maximum = DEFAULT_SPEED_MAX) {
   if (!colored)
     return '<div class="legend"><span><i class="dot" style="--color:#a4b4c8"></i>Trasa bez časově spárované rychlosti</span></div>';
-  return `<div class="legend spectrum" aria-label="Rychlost v km/h">
+  const stops = scaledSpeedStops(maximum);
+  const position = (v) => speedRatio(v, maximum) * 100;
+  const gradient = stops.map(([v, c]) => c + " " + position(v) + "%").join(",");
+  const ticks = maximum <= 7 ? [stops[0], stops.at(-1)] : stops;
+  return `<div class="legend spectrum" aria-label="Rychlost v km/h do ${scaleLabel(maximum)}">
     <div><i style="background:linear-gradient(to right,${gradient})"></i>
-      <div>${speedStops.map(([v]) => `<span style="left:${speedRatio(v) * 100}%">${v}</span>`).join("")}</div>
+      <div>${ticks.map(([v]) => `<span style="left:${position(v)}%">${scaleLabel(v === maximum ? v : Math.round(v))}</span>`).join("")}</div>
     </div><span>km/h</span></div>`;
 }
 function bookFilter(feed) {

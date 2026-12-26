@@ -16,6 +16,8 @@ import {
   timeline,
   sampleAt,
   speedStops,
+  scaledSpeedStops,
+  measuredPeak,
   tripsFrom,
   positionAt,
 } from "../custom_components/chytre_auto/cards/measurements.js";
@@ -124,7 +126,7 @@ test("Geometrie, chybné řetězce a rozdělení rychlosti", () => {
     [43.252, -126.453],
   ]);
   assert.deepEqual(decodeRoute("?????"), []);
-  assert.equal(new Set([0, 30, 60, 90].map(speedColor)).size, 4);
+  assert.equal(new Set([0, 30, 60, 90].map((v) => speedColor(v))).size, 4);
 });
 test("Odmítnutí vzdáleného GPS bodu, mezer a nereálných přesunů", () => {
   const route = [
@@ -147,7 +149,7 @@ test("Odmítnutí vzdáleného GPS bodu, mezer a nereálných přesunů", () => 
   );
   const lines = matchRoute(route, samples);
   assert.equal(lines.length, 1);
-  assert.equal(lines[0].color, speedColor(40));
+  assert.deepEqual([lines[0].from.v, lines[0].to.v], [30, 50]);
   assert.equal(lines[0].points.length, 3);
   assert.equal(samples[2].mapPoint, undefined);
 });
@@ -293,8 +295,12 @@ test("Stejná silnice v opačném směru zachová správné pořadí barev i př
   const track = recordedRoute(positions, samples);
   assert.equal(track.segments.length, 2);
   assert.deepEqual(
-    track.lines.map((l) => l.color),
-    [20, 35, 67.5].map(speedColor),
+    track.lines.map(({ from, to }) => [from.v, to.v]),
+    [
+      [20, 20],
+      [20, 50],
+      [50, 85],
+    ],
   );
   assert.deepEqual(track.lines[1].points, [
     [50, 14.001],
@@ -577,6 +583,69 @@ test("Stupnice má 180 odstínů a rychlosti mimo rozsah zůstávají číselně
     assert.equal(speedColor(v), c);
     assert.ok(legend(1).includes(c));
     assert.ok(chart.includes(c));
+  }
+});
+
+test("Dynamická barva skončí na naměřeném maximu a pevná nad ním zůstane červená", () => {
+  const red = speedStops.at(-1)[1];
+  assert.equal(speedColor(86.75, 86.75), red);
+  assert.notEqual(speedColor(49, 86.75), red);
+  assert.equal(speedColor(125, 75), red);
+  assert.equal(speedColor(75, 75), red);
+  assert.equal(speedColor(0, 0.5), speedStops[0][1]);
+  assert.equal(speedColor(0.5, 0.5), red);
+  assert.equal(sampleColor(125, 110, 75), OVER_LIMIT_COLOR);
+  assert.deepEqual(scaledSpeedStops(86.75).at(-1), [86.75, red]);
+  assert.match(legend(true, 86.75), />86,75<\/span>/);
+  assert.equal(measuredPeak([{ v: 8 }, { v: 86.75 }, { v: 26 }, { v: NaN }]), 86.75);
+});
+
+test("Graf používá stupnici Knihy jízd stejného vozu a vykreslí i rychlost nad maximem stupnice", () => {
+  const id = "device_tracker.poloha",
+    hass = { connection: {} };
+  const book = { kind: "jizdy", hass, speedScale: { mode: "fixed", maximum: 75 }, render() {} };
+  const chart = {
+    kind: "rychlost",
+    hass,
+    width: 390,
+    pad: 14,
+    fmt: { period: () => "", time: () => "", seconds: () => "" },
+    render() {
+      if (this.feed?.current) this.html = graph(this);
+    },
+  };
+  const other = { ...chart };
+  const feed = subscribe(book, id);
+  chart.feed = subscribe(chart, id);
+  other.feed = subscribe(other, "device_tracker.jiny");
+  try {
+    feed.current = { ...trip, trip_max_speed: 128 };
+    feed.trips = [feed.current];
+    feed.samples = [
+      { time: start, v: 10 },
+      { time: start + 10000, v: 86.75 },
+    ];
+    feed.speedPeak = measuredPeak(feed.samples);
+    chart.render();
+    assert.equal(feed.colorMaximum, 75);
+    assert.equal(other.feed.colorMaximum, 180);
+    assert.equal(chart.chart.colorMaximum, 75);
+    assert.ok(chart.chart.y(86.75) >= 36);
+    assert.ok(chart.chart.y(86.75) < chart.chart.y(75));
+    book.speedScale = { mode: "dynamic", maximum: 75 };
+    feed.useBookScale(book);
+    assert.equal(chart.chart.colorMaximum, 86.75);
+    assert.match(chart.html, /86,75 km\/h/);
+    assert.match(chart.html, new RegExp('y2="' + chart.chart.y(86.75) + '"'));
+    feed.speedPeak = 45;
+    chart.render();
+    assert.equal(chart.chart.colorMaximum, 45);
+    feed.detach(book);
+    assert.equal(chart.chart.colorMaximum, 180);
+  } finally {
+    feed.detach(book);
+    feed.detach(chart);
+    other.feed.detach(other);
   }
 });
 test("Po sekundách mezi měřeními, bez zkrácení zatáčky a bez změny uložených dat", () => {

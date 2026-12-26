@@ -9,6 +9,8 @@ import {
   timeline,
   positionAt,
   sampleAt,
+  measuredPeak,
+  DEFAULT_SPEED_MAX,
 } from "./measurements.js";
 
 import { history, liveTrack } from "./live-track.js";
@@ -127,6 +129,7 @@ export function subscribe(card, entity) {
     (!feed.limitSource || (feed.bookLimit == null && card.speedLimit != null))
   )
     feed.useBookLimit(card);
+  if (card.kind === "jizdy" && !feed.scaleSource) feed.useBookScale(card);
   feed.schedule();
   return feed;
 }
@@ -141,6 +144,23 @@ class Feed {
     this.listId = 0;
     this.historyId = 0;
     this.invalidate();
+  }
+  get colorMaximum() {
+    const maximum =
+      this.bookScale?.mode === "dynamic"
+        ? (this.speedPeak ?? this.current?.trip_max_speed)
+        : this.bookScale?.maximum;
+    return Number.isFinite(maximum) && maximum > 0 ? maximum : DEFAULT_SPEED_MAX;
+  }
+  useBookScale(book) {
+    const previous = this.bookScale;
+    const next = book?.speedScale;
+    this.scaleSource = book;
+    this.bookScale = next;
+    if (previous?.mode === next?.mode && previous?.maximum === next?.maximum) return;
+    for (const card of this.cards) {
+      if (card.kind === "rychlost" || card.kind === "jizdy") card.render();
+    }
   }
   get liveEntry() {
     return !this.shownFilter && this.offset === 0 ? this.liveItem : null;
@@ -218,6 +238,7 @@ class Feed {
     this.route = track.route;
     this.segments = track.segments;
     this.lines = track.lines;
+    this.speedPeak = measuredPeak(track.samples);
     this.samples = timeline(track.samples, track.lines);
     this.heading = track.heading;
     this.livePoint = track.point;
@@ -269,6 +290,7 @@ class Feed {
     this.positions = [];
     this.segments = null;
     this.samples = [];
+    this.speedPeak = undefined;
     this.route = [];
     this.lines = [];
     this.heading = undefined;
@@ -281,6 +303,8 @@ class Feed {
     this.cards.delete(card);
     if (card === this.limitSource)
       this.useBookLimit([...this.cards].find((c) => c.kind === "jizdy"));
+    if (card === this.scaleSource)
+      this.useBookScale([...this.cards].find((c) => c.kind === "jizdy"));
     if (!this.map && !this.chart) {
       this.liveItem?.track.detach(this);
       if (this.current === this.liveItem) {
@@ -534,6 +558,7 @@ class Feed {
         detail.lines = matchRoute(detail.route, data.samples, snap);
         detail.positions = matchReplay(detail.route, detail.positions, snap);
       }
+      detail.speedPeak = measuredPeak(data.samples);
       detail.samples = timeline(data.samples, detail.lines);
     } catch {
       if (id !== this.historyId) return;

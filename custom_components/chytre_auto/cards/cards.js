@@ -1,6 +1,6 @@
 import { subscribe, related, vehicles } from "./feed.js";
 import { overview, graph, consumption, book, formatter, sampleSpeed } from "./views.js";
-import { sampleAt, sampleColor } from "./measurements.js";
+import { DEFAULT_SPEED_MAX, sampleAt, sampleColor } from "./measurements.js";
 import { styles } from "./styles.js";
 import { TripMap } from "./map.js";
 import { liveView, updateLive } from "./live.js";
@@ -33,6 +33,8 @@ class Editor extends HTMLElement {
           limit: this.kind === "spotreba" ? "Počet sloupců" : "Počet jízd",
           period: "Výchozí zobrazení",
           min_km: "Jízdy delší než (km)",
+          speed_scale: "Stupnice rychlosti",
+          speed_scale_max: "Maximum barevné stupnice (km/h)",
           speed_limit:
             this.kind === "rychlost"
               ? "Limit bez Knihy jízd (km/h)"
@@ -52,6 +54,7 @@ class Editor extends HTMLElement {
       this.append(this.form);
     }
     const kind = this.config.type.split("-").at(-1);
+    const scaleMode = this.config.speed_scale ?? "fixed";
     const schema = [
       {
         name: "entity",
@@ -72,6 +75,24 @@ class Editor extends HTMLElement {
         name: "speed_limit",
         selector: { number: { min: 0, max: 999, step: 1, mode: "box" } },
       });
+    if (kind === "jizdy") {
+      schema.push({
+        name: "speed_scale",
+        selector: {
+          select: {
+            options: [
+              { value: "fixed", label: "Pevné maximum" },
+              { value: "dynamic", label: "Dynamická stupnice podle jízdy" },
+            ],
+          },
+        },
+      });
+      if (scaleMode === "fixed")
+        schema.push({
+          name: "speed_scale_max",
+          selector: { number: { min: 1, max: 999, step: 1, mode: "box" } },
+        });
+    }
     if (kind === "spotreba")
       schema.push(
         {
@@ -92,11 +113,15 @@ class Editor extends HTMLElement {
         },
       );
     this.form.hass = this._hass;
-    if (this.kind !== kind) {
+    if (this.kind !== kind || this.scaleMode !== scaleMode) {
       this.kind = kind;
+      this.scaleMode = scaleMode;
       this.form.schema = schema;
     }
-    this.form.data = this.config;
+    this.form.data =
+      kind === "jizdy"
+        ? { speed_scale: "fixed", speed_scale_max: DEFAULT_SPEED_MAX, ...this.config }
+        : this.config;
   }
 }
 
@@ -156,6 +181,13 @@ class AutoCard extends HTMLElement {
       (!Number.isInteger(config.speed_limit) || config.speed_limit < 0 || config.speed_limit > 999)
     )
       throw new Error("Zadejte celé číslo od 0 do 999 km/h.");
+    if (this.kind === "jizdy") {
+      if (config.speed_scale != null && !["fixed", "dynamic"].includes(config.speed_scale))
+        throw new Error("Zvolte pevnou nebo dynamickou stupnici rychlosti.");
+      const maximum = config.speed_scale_max;
+      if (maximum != null && (!Number.isInteger(maximum) || maximum < 1 || maximum > 999))
+        throw new Error("Zadejte maximum stupnice od 1 do 999 km/h.");
+    }
     if (this.entity !== config.entity || this.kind === "spotreba") this.release();
     this.speedLimit = config.speed_limit ?? null;
     if (this.kind === "jizdy") this.feed?.useBookLimit(this);
@@ -164,6 +196,13 @@ class AutoCard extends HTMLElement {
     this.config = config;
     this.minimum = config.min_km ?? 1;
     this.count = config.limit ?? (this.kind === "spotreba" ? 7 : 10);
+    if (this.kind === "jizdy") {
+      const mode = config.speed_scale ?? "fixed";
+      const maximum = config.speed_scale_max ?? DEFAULT_SPEED_MAX;
+      const changed = this.speedScale?.mode !== mode || this.speedScale?.maximum !== maximum;
+      this.speedScale = { mode, maximum };
+      if (changed) this.feed?.useBookScale(this);
+    }
     this.refresh(true);
   }
   set hass(value) {
@@ -403,7 +442,7 @@ class AutoCard extends HTMLElement {
     if (!g) return;
     g.setAttribute("visibility", Number.isFinite(s?.v) ? "visible" : "hidden");
     if (!Number.isFinite(s?.v)) return;
-    const { x, y, w, half, limit } = this.chart,
+    const { x, y, w, half, limit, colorMaximum } = this.chart,
       a = x(s.time),
       b = y(s.v);
     const line = g.querySelector("line"),
@@ -413,7 +452,7 @@ class AutoCard extends HTMLElement {
     line.setAttribute("y1", 30);
     dot.setAttribute("cx", a);
     dot.setAttribute("cy", b);
-    const color = sampleColor(s.v, limit);
+    const color = sampleColor(s.v, limit, colorMaximum);
     dot.setAttribute("fill", color);
     g.querySelector("rect").setAttribute("stroke", color);
     g.querySelector(".bubble").setAttribute(

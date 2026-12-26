@@ -66,7 +66,13 @@ Kniha jízd, denní i měsíční souhrny, starší trasy, naměřené rychlosti
 
 Na stejné nástěnce zvolte pro karty **Kniha jízd** a **Rychlost** stejnou entitu polohy. Přesuňte ukazatel nad graf nebo se grafu dotkněte. Na trase se zvýrazní odpovídající místo s rychlostí a časem. Když ukážete na barevnou část trasy nebo na ni klepnete, zvýrazní se stejný okamžik v grafu. Šipkami vlevo a vpravo můžete procházet graf po sekundách. Klávesou **Esc** výběr bodu zrušíte.
 
-Graf i trasy na obou mapách používají společnou plynulou stupnici od **1 do 180 km/h**. Nula a rychlosti vyšší než 180 km/h mají krajní barvy. Číselný údaj se neomezuje.
+V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou stupnici podle jízdy**. Karta **Rychlost** pro stejnou entitu polohy převezme stejné barvy. Na mapě je rozsah uvedený v legendě.
+
+- U pevné stupnice nastavte maximum v km/h. Výchozí hodnota je **180 km/h**. Každé vozidlo může mít v Knize jízd jinou hodnotu. Rychlost na maximu a vyšší má stejnou červenou barvu a v grafu se zobrazí skutečná naměřená hodnota.
+- Dynamická stupnice používá maximum ze vzorků vybrané jízdy. U probíhající jízdy se může s novým maximem přepočítat. Graf používá také rychlosti bez přiřazené polohy, takže některé hodnoty lze zobrazit pouze v grafu.
+- Stupnice určuje barvy. **Rychlostní limit** dál slouží ke zvýraznění úseků, které limit překročily.
+
+V YAML odpovídají nastavení volby `speed_scale: fixed` s hodnotou `speed_scale_max: 110` nebo `speed_scale: dynamic`.
 
 Značka **≈** označuje dopočítaný údaj mezi dvěma měřeními. Rychlost se mění lineárně s časem, bod postupuje podle délky zaznamenané trasy. Přes mezeru delší než 45 sekund se hodnoty nedopočítávají. Bez spolehlivě přiřazené polohy zůstane údaj pouze v grafu. Dopočet slouží k prohlížení jízdy a nemění historii, průměry, spotřebu ani četnost zpráv z vozu.
 
