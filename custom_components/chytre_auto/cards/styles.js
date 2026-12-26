@@ -644,6 +644,38 @@ footer b {
 .map-dialog .zoom {
   bottom: calc(128px + env(safe-area-inset-bottom, 0px));
 }
+.replay:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  margin-top: 9px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.replay .replay-play,
+.replay select {
+  justify-content: center;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.replay input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--mint);
+}
+.replay output {
+  white-space: nowrap;
+}
+.map-dialog .replay {
+  margin: 0 0 8px;
+}
+.map-dialog:has(.replay:not([hidden])) .zoom {
+  bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+}
 .map-key {
   --hot: ${OVER_LIMIT_COLOR};
 }

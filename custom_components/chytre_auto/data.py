@@ -62,6 +62,25 @@ ACCELERATION = {"KilometersPerHourPerSecond": 1 / 3.6, "MetersPerSecondSquared":
 KM_PER_LITRE = {"KilometerPerLiter": 1, "KilometersPerLiter": 1}
 
 
+def heading_reading(vehicle: JSON, location: JSON) -> tuple[float | None, datetime | None]:
+    candidates = []
+    for reading, fix_time in (
+        (location.get("Heading"), timestamp(location.get("Timestamp"))),
+        (vehicle.get("Heading"), None),
+    ):
+        value = number(reading)
+        if value is None:
+            value = measurement(reading, {"Degree": 1, "Degrees": 1})
+        if value is not None and 0 <= value <= 360:
+            when = timestamp(obj(reading).get("Timestamp")) or fix_time
+            candidates.append((value % 360, when))
+    return max(
+        candidates,
+        key=lambda item: item[1] or datetime.min.replace(tzinfo=UTC),
+        default=(None, None),
+    )
+
+
 def consumption(field: Any) -> float | None:
     km_per_litre = measurement(field, KM_PER_LITRE)
     if km_per_litre is not None:
@@ -266,6 +285,13 @@ class Car:
         if new["latitude"] is None or older_measurement("position_time"):
             for key in ("latitude", "longitude", "position_time", "accuracy", "altitude"):
                 new[key] = old[key]
+        if (
+            new["heading"] is None
+            or older_measurement("heading_time")
+            or (new["heading_time"] is None and old["heading_time"] is not None)
+        ):
+            new["heading"] = old["heading"]
+            new["heading_time"] = old["heading_time"]
         if new["speed"] is None or older_measurement("speed_time"):
             new["speed"] = old["speed"]
             new["speed_time"] = old["speed_time"]
@@ -279,7 +305,7 @@ class Car:
         for key, value in old.items():
             if value is None or new.get(key) is not None:
                 continue
-            if key in ("driving", "moving", "position_time", "speed_time"):
+            if key in ("driving", "moving", "position_time", "speed_time", "heading_time"):
                 continue
             if key in ("parked", "parked_since") and (
                 new["parked"] is False or new["driving"] or new["moving"]
@@ -306,6 +332,7 @@ class Car:
         details = obj(v.get("VinDetails"))
         codes = v.get("DiagnosticCodes")
         lat, lng = coordinates(location)
+        heading, heading_time = heading_reading(v, location)
         result = {
             "latitude": lat,
             "longitude": lng,
@@ -337,9 +364,8 @@ class Car:
             "fuel_level": measurement(v.get("FuelLevel"), {"Percent": 1, "Percentage": 1, "%": 1}),
             "acceleration": measurement(v.get("Acceleration"), ACCELERATION),
             "deceleration": measurement(v.get("Deceleration"), ACCELERATION),
-            "heading": measurement(
-                v.get("Heading") or location.get("Heading"), {"Degree": 1, "Degrees": 1}
-            ),
+            "heading": heading,
+            "heading_time": heading_time,
             "altitude": number(location.get("Altitude")),
             "accuracy": measurement(location.get("Accuracy"), METERS),
             "gps_status": location.get("Status"),

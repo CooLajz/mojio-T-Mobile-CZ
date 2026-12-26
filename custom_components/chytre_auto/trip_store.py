@@ -18,7 +18,7 @@ from .data import (
     trip_litres,
 )
 
-SCHEMA = 1
+SCHEMA = 2
 # Jízdy jsou po vozidlech, proud událostí je společný pro celý účet.
 ACTIVITIES = ""
 PAGE = 100
@@ -72,7 +72,7 @@ class TripStore:
         try:
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
-            with self.connect():
+            with self.connect(upgrade=True):
                 return
         os.close(fd)
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -94,7 +94,7 @@ class TripStore:
                 );
                 CREATE TABLE samples (
                     car TEXT NOT NULL, time REAL NOT NULL, speed REAL, lat REAL, lon REAL, accuracy REAL, fuel REAL, km REAL,
-                    PRIMARY KEY (car,time)
+                    heading REAL, PRIMARY KEY (car,time)
                 ) WITHOUT ROWID;
 
             """)
@@ -102,13 +102,19 @@ class TripStore:
             db.execute(f"PRAGMA user_version={SCHEMA}")
 
     @contextmanager
-    def connect(self):
+    def connect(self, *, upgrade=False):
         # mode=rw nedovolí opožděné úloze znovu založit právě smazaný soubor.
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)) as db, db:
-            if db.execute("PRAGMA user_version").fetchone() != (SCHEMA,) or db.execute(
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in ((1, SCHEMA) if upgrade else (SCHEMA,)) or db.execute(
                 "SELECT account FROM owner"
             ).fetchall() != [(self.account,)]:
                 raise ArchiveError("Neznámá verze archivu jízd nebo nesprávný účet.")
+            if version == 1:
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("PRAGMA user_version").fetchone() == (1,):
+                    db.execute("ALTER TABLE samples ADD COLUMN heading REAL")
+                    db.execute(f"PRAGMA user_version={SCHEMA}")
             yield db
 
     def remove(self):
@@ -319,11 +325,12 @@ class TripStore:
     def save_samples(self, car, samples):
         with self.connect() as db:
             db.executemany(
-                """INSERT INTO samples VALUES(?,?,?,?,?,?,?,?)
+                """INSERT INTO samples(car,time,speed,lat,lon,accuracy,fuel,km,heading)
+                VALUES(?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(car,time) DO UPDATE SET speed=coalesce(excluded.speed,speed),
                     lat=coalesce(excluded.lat,lat),lon=coalesce(excluded.lon,lon),
                     accuracy=coalesce(excluded.accuracy,accuracy),fuel=coalesce(excluded.fuel,fuel),
-                    km=coalesce(excluded.km,km)""",
+                    km=coalesce(excluded.km,km),heading=coalesce(excluded.heading,heading)""",
                 ((car, *row) for row in samples),
             )
 
@@ -331,6 +338,7 @@ class TripStore:
         begin = start.timestamp()
         with self.connect() as db:
             result = []
+            headings = []
             if live:
                 end = datetime.now(UTC).timestamp()
                 if not 0 <= end - begin <= 48 * 3600:
@@ -361,13 +369,16 @@ class TripStore:
                     return {"samples": []}
                 end = trip[0]
             rows = db.execute(
-                """SELECT time,speed,lat,lon,accuracy,fuel,km FROM samples
+                """SELECT time,speed,lat,lon,accuracy,fuel,km,heading FROM samples
                 WHERE car=? AND time BETWEEN ? AND ? ORDER BY time""",
                 (car, begin, end),
             )
-            for t, v, lat, lon, accuracy, fuel, km in rows:
-                if live:
-                    result.append([round(t * 1000), v, lat, lon, accuracy, fuel, km])
+            for t, v, lat, lon, accuracy, fuel, km, heading in rows:
+                stamp = round(t * 1000)
+                if heading is not None:
+                    headings.append([stamp, heading])
+                if live and any(value is not None for value in (v, lat, fuel, km)):
+                    result.append([stamp, v, lat, lon, accuracy, fuel, km])
                 elif v is not None or lat is not None:
-                    result.append([round(t * 1000), v, lat, lon, accuracy])
-            return {"samples": result}
+                    result.append([stamp, v, lat, lon, accuracy])
+            return {"samples": result, "headings": headings}

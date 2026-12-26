@@ -16,6 +16,7 @@ import {
   sampleAt,
   speedStops,
   tripsFrom,
+  positionAt,
 } from "../custom_components/chytre_auto/cards/measurements.js";
 import { subscribe, related, PeriodFeed } from "../custom_components/chytre_auto/cards/feed.js";
 import {
@@ -1059,5 +1060,71 @@ test("Rychlé změny filtru nepřevezmou starý seznam ani pozdní trasu", async
   } finally {
     feed.detach(book);
     if (summary.card) summary.detach();
+  }
+});
+
+test("Směr využije husté GPS body se samostatným časem a interpoluje přes sever", () => {
+  const moving = (ms, lat, lon, heading) => ({
+    attributes: {
+      latitude: lat,
+      longitude: lon,
+      position_time: new Date(start + ms).toISOString(),
+      heading,
+      heading_time: new Date(start + ms).toISOString(),
+    },
+  });
+  const data = measurements(
+    [
+      moving(0, 50, 14, 350),
+      moving(250, 50.00009, 14.00001, 10),
+      moving(500, 50.0001, 14.00015, 90),
+      moving(700, 50.0001, 14.00025, 90),
+      moving(50000, 50.0002, 14.0003, 190),
+    ],
+    trip,
+  );
+  assert.equal(data.positions.length, 5);
+  assert.equal(data.samples.length, 0);
+  assert.equal(positionAt(data.positions, start + 125).heading, 0);
+  assert.equal(positionAt(data.positions, start + 250).heading, 10);
+  assert.equal(positionAt(data.positions, start + 375).heading, 50);
+  assert.equal(positionAt(data.positions, start + 1200), null);
+  assert.equal(positionAt(data.positions, start - 1), null);
+});
+
+test("Bez změřeného směru použije pohyb mezi body a ignoruje jitter v klidu", () => {
+  const points = [row(0, 30, 14), row(10, 30, 14.001), row(20, 0, 14.001001)];
+  const { positions } = measurements(points, trip);
+  assert.equal(positions[0].heading, 90);
+  assert.equal(positions[1].heading, 90);
+  assert.equal(positions[2].heading, undefined);
+});
+
+test("Přehrávání posouvá GPS i bez vzorku rychlosti a jiná jízda zruší přehrávání", () => {
+  const id = "device_tracker.poloha";
+  let tracked;
+  const card = {
+    kind: "jizdy",
+    hass: {},
+    render() {},
+    highlight(s) {
+      tracked = s;
+    },
+  };
+  const feed = subscribe(card, id);
+  try {
+    feed.positions = [
+      { time: start, point: [50, 14], heading: 350 },
+      { time: start + 1000, point: [50, 14.01], heading: 10 },
+    ];
+    feed.seek(start + 500);
+    assert.equal(tracked.heading, 0);
+    assert.ok(Math.abs(tracked.mapPoint[1] - 14.005) < 1e-10);
+    assert.equal(tracked.v, undefined);
+    feed.clearHistory();
+    assert.equal(feed.playhead, null);
+    assert.deepEqual(feed.positions, []);
+  } finally {
+    feed.detach(card);
   }
 });

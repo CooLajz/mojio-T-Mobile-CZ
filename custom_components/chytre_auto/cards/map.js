@@ -88,6 +88,42 @@ function speedControls(card) {
   return box;
 }
 
+function carIcon(color) {
+  return `<path class="car-body" fill="${color}" stroke="#fff" stroke-width="1.5"
+      d="M-5-12h10q3 0 4 5l1 14q0 5-4 5H-6q-4 0-4-5l1-14q1-5 4-5Z"/>
+    <path fill="#102535" d="M-5-7h10l2 5H-7ZM-6 6H6l-1 3H-5Z"/>
+    <path stroke="#fff" stroke-width="1.6" stroke-linecap="round" d="M-6-9h2m8 0h2"/>`;
+}
+
+function replayControls(card) {
+  const box = document.createElement("div");
+  box.className = "replay";
+  box.hidden = true;
+  box.innerHTML = `<button class="replay-play" type="button" aria-label="Přehrát jízdu" title="Přehrát jízdu">▶</button>
+    <input class="replay-time" type="range" min="0" step="any" aria-label="Čas přehrávání jízdy">
+    <output>0:00</output>
+    <select aria-label="Rychlost přehrávání"><option value="1">1×</option><option value="5" selected>5×</option><option value="10">10×</option></select>`;
+  const button = box.querySelector("button");
+  const input = box.querySelector("input");
+  const rate = box.querySelector("select");
+  button.onclick = () => {
+    const { feed } = card;
+    if (feed.playing) feed.pause();
+    else feed.play(Number(rate.value));
+  };
+  input.oninput = () => {
+    const { feed } = card;
+    feed.pause();
+    feed.seek(feed.positions[0].time + Number(input.value));
+  };
+  rate.onchange = () => {
+    if (!card.feed.playing) return;
+    card.feed.pause();
+    card.feed.play(Number(rate.value));
+  };
+  return box;
+}
+
 function sectionLabel(sections, limit, hasData) {
   const { count, isolated } = sections;
   const n = isolated.length;
@@ -119,6 +155,8 @@ export class TripMap {
     this.canvas = node.querySelector(".track");
     this.key = speedControls(card);
     if (card.kind === "jizdy") {
+      this.replay = replayControls(card);
+      this.key.prepend(this.replay);
       this.tip = document.createElement("div");
       this.tip.className = "map-tip";
       this.tip.hidden = true;
@@ -185,7 +223,8 @@ export class TripMap {
       this.tap = null;
     };
     node.onpointerleave = (e) => {
-      if (e.pointerType === "mouse") card.feed?.highlight?.(null);
+      if (e.pointerType === "mouse" && !card.feed?.playing && card.feed?.playhead == null)
+        card.feed?.highlight?.(null);
     };
     // Vložená mapa ponechá kolečko nástěnce. V dialogu přibližujeme kolem kurzoru.
     if (expanded) {
@@ -277,18 +316,41 @@ export class TripMap {
     this.route = feed.route;
     if (this.expanded) this.caption.textContent = this.card.fmt.period(this.trip);
     this.updateLimit();
+    this.updatePlayback(false);
     this.large?.update(feed);
     if (changed) this.fit();
     else this.draw();
   }
+  updatePlayback(includeLarge = true) {
+    if (!this.replay) return;
+    const { feed, fmt } = this.card;
+    this.replay.hidden = feed.positions.length < 2;
+    if (!this.replay.hidden) {
+      const start = feed.positions[0].time,
+        end = feed.positions.at(-1).time;
+      const button = this.replay.querySelector("button");
+      const action = feed.playing ? "Pozastavit jízdu" : "Přehrát jízdu";
+      button.textContent = feed.playing ? "⏸" : "▶";
+      button.setAttribute("aria-label", action);
+      button.title = action;
+      const input = this.replay.querySelector("input");
+      input.max = end - start;
+      input.value = (feed.playhead ?? start) - start;
+      const time = fmt.seconds(feed.playhead ?? start);
+      input.setAttribute("aria-valuetext", time);
+      this.replay.querySelector("output").value = time;
+    }
+    if (includeLarge) this.large?.updatePlayback(false);
+  }
   setLimit(value) {
     this.card.speedLimit = value;
-    this.card.feed.highlight?.(null);
+    if (this.card.feed.playhead == null) this.card.feed.highlight?.(null);
     if (this.card.kind === "jizdy") this.card.feed.useBookLimit(this.card);
     for (const map of [this, this.large]) {
       if (!map) continue;
       map.updateLimit();
       if (map.center) map.drawRoute();
+      if (map === this) map.highlight(this.card.feed.hover);
     }
   }
   updateLimit() {
@@ -371,12 +433,17 @@ export class TripMap {
     this.svg.innerHTML =
       marker(start, "#42e4da", "A") +
       (this.card.kind === "zive"
-        ? '<g transform="translate(' +
-          this.screen(end).join(" ") +
-          ')"><circle r="17" fill="#26b8ff" opacity=".3"/><circle r="8" fill="#1599fa" stroke="#fff" stroke-width="3"/></g>'
+        ? `<g class="live-car" transform="translate(${this.screen(end).join(" ")})">
+          <circle r="19" fill="#26b8ff" opacity=".34"/>${
+            Number.isFinite(this.card.feed.heading)
+              ? `<g transform="rotate(${this.card.feed.heading})">${carIcon("#1599fa")}</g>`
+              : '<circle r="8" fill="#1599fa" stroke="#fff" stroke-width="3"/>'
+          }</g>`
         : marker(end, "#ff887d", "B")) +
       (this.tip
-        ? '<g class="active-location"><circle r="14" opacity=".35"/><circle r="8" stroke="#14202c" stroke-width="5"/><circle r="7" stroke="white" stroke-width="2.5"/></g>'
+        ? `<g class="active-location"><circle r="18" opacity=".35"/>
+            <g class="course-car">${carIcon("currentColor")}</g>
+            <circle class="course-dot" r="7" stroke="#fff" stroke-width="2.5"/></g>`
         : "");
     this.highlight(this.card.feed.hover);
   }
@@ -457,7 +524,7 @@ export class TripMap {
     }
   }
   inspect(event) {
-    if (this.card.kind !== "jizdy" || !this.points) return;
+    if (this.card.kind !== "jizdy" || !this.points || this.card.feed.playing) return;
     const { left, top } = this.node.getBoundingClientRect();
     const feed = this.card.feed;
     const sample = event.target.closest("button,a")
@@ -489,11 +556,21 @@ export class TripMap {
     this.tip.hidden = !visible;
     dot.style.display = visible ? "" : "none";
     if (!visible) return;
-    const color = sampleColor(sample.v, this.card.speedLimit);
+    const color = Number.isFinite(sample.v)
+      ? sampleColor(sample.v, this.card.speedLimit)
+      : "#1599fa";
+    const turn = Number.isFinite(sample.heading);
+    const car = dot.querySelector(".course-car");
+    car.style.display = turn ? "" : "none";
+    dot.querySelector(".course-dot").style.display = turn ? "none" : "";
+    if (turn) car.setAttribute("transform", `rotate(${sample.heading})`);
+    dot.style.color = color;
     dot.setAttribute("transform", `translate(${x} ${y})`);
     dot.setAttribute("fill", color);
     this.tip.style.setProperty("--speed", color);
-    this.tip.querySelector("b").textContent = sampleSpeed(sample, this.card.speedLimit);
+    this.tip.querySelector("b").textContent = Number.isFinite(sample.v)
+      ? sampleSpeed(sample, this.card.speedLimit)
+      : "Rychlost neznámá";
     this.tip.querySelector("span").textContent = this.card.fmt.seconds(sample.time);
     this.tip.title = sample.interpolated
       ? "Dopočítaná rychlost a poloha"

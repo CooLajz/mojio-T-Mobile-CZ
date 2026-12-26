@@ -86,9 +86,11 @@ Používáte-li kartu **Rychlost** samostatně, můžete v jejím editoru nastav
 
 Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít mapu přes celé okno**. Mapu posouvejte tažením a přibližujte kolečkem myši, dvěma prsty nebo tlačítky **+** a **−**. Tlačítkem pod nimi zobrazíte opět celou trasu. U bodů se spárovanou rychlostí uvidíte po klepnutí nebo najetí myší čas a rychlost. Mapu zavřete křížkem nebo klávesou **Esc**. Vybraná jízda zůstane zachovaná.
 
+Pod mapou můžete přehrát zaznamenanou cestu nebo se posunout po její časové ose. Přehrávač je dostupný i v mapě přes celé okno. Autíčko se natáčí podle zaznamenaného směru z Mojio. U starších jízd a při chybějícím směru lze orientaci odvodit z dostatečného pohybu mezi GPS body. Přes mezeru delší než 45 sekund se poloha nepřehrává.
+
 ### Živá mapa
 
-Když vůz parkuje, karta ukazuje jeho poslední známou polohu a zónu. Jakmile se zapne **Probíhá jízda**, přepne se na trasu. Při čekání na semaforu zůstává trasa viditelná i při nulové rychlosti. Pokud kartu otevřete až během jízdy, načte dosavadní body z místní databáze a dostupnou trasu z Mojio. Další body přibývají podle hlášení vozu. Dokud Mojio nepotvrdí začátek jízdy, karta vychází z času zapnutí stavu v Home Assistantu a upozorní na možnou neúplnost.
+Když vůz parkuje, karta ukazuje jeho poslední známou polohu a zónu. Jakmile se zapne **Probíhá jízda**, přepne se na trasu. Při čekání na semaforu zůstává trasa viditelná i při nulové rychlosti. Pokud kartu otevřete až během jízdy, načte dosavadní body z místní databáze a dostupnou trasu z Mojio. Další body přibývají podle hlášení vozu. Autíčko se natáčí podle nových údajů o směru nebo podle pohybu mezi GPS body. Dokud Mojio nepotvrdí začátek jízdy, karta vychází z času zapnutí stavu v Home Assistantu a upozorní na možnou neúplnost.
 
 Od verze 0.2.1 si viditelnost řídíte sami v nastavení karty. **Pokud se karta přidaná ve verzi 0.2.0 při parkování stále skrývá**, otevřete **Upravit kartu → Viditelnost** a odstraňte podmínku **Probíhá jízda = zapnuto**. Aktualizace nemění uložené podmínky na Vaší nástěnce.
 
@@ -206,7 +208,7 @@ Pole `activities` obsahuje události vybraného vozu z místního archivu. Každ
 
 Akce `chytre_auto.get_consumption` vrátí v poli `periods` denní nebo měsíční souhrny. Zvolte `period: day` nebo `period: month`, nastavte `min_km` a `limit`. Pomocí `offset` přeskočíte poslední dny nebo měsíce. Pole `complete` udává dokončení importu dostupné historie, `online` stav spojení při poslední kontrole.
 
-Akce `chytre_auto.get_trip_history` použije hodnotu `trip_start` z knihy jízd. Pole `samples` obsahuje měření ve tvaru `[čas v ms od Unix epochy, km/h, šířka, délka, přesnost v m]`. Při nastavení `live: true` lze načíst průběh aktuální jízdy od zadaného času za posledních 48 hodin včetně čítačů paliva a kilometrů. Chybějící údaje mají hodnotu `null`.
+Akce `chytre_auto.get_trip_history` použije hodnotu `trip_start` z knihy jízd. Pole `samples` obsahuje měření ve tvaru `[čas v ms od Unix epochy, km/h, šířka, délka, přesnost v m]`. Při nastavení `live: true` lze načíst průběh aktuální jízdy od zadaného času za posledních 48 hodin včetně čítačů paliva a kilometrů. Chybějící údaje mají hodnotu `null`. Pole `headings` obsahuje samostatná měření ve tvaru `[čas v ms od Unix epochy, směr ve stupních]`. Směr se ukládá s časem z adaptéru nebo s časem GPS bodu, jehož součástí je.
 
 ## Kontroly a licence
 

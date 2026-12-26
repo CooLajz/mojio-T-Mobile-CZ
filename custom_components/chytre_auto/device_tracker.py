@@ -47,6 +47,7 @@ class CarTracker(CarEntity, TrackerEntity):
     def extra_state_attributes(self):
         when = self.values.get("position_time")
         measured = self.values.get("speed_time")
+        heading_time = self.values.get("heading_time")
         # Každý čítač má vlastní čas měření. Při obnově nespojovat uloženou
         # hodnotu s jiným časem ani nepoužívat čas záznamu GPS.
         car = self.coordinator.data.get(self.car_id)
@@ -58,6 +59,7 @@ class CarTracker(CarEntity, TrackerEntity):
         return {
             "position_time": when.isoformat() if when else None,
             "heading": self.values.get("heading"),
+            "heading_time": heading_time.isoformat() if heading_time else None,
             "speed_kmh": self.values.get("speed"),
             "speed_time": measured.isoformat() if measured else None,
             **totals,

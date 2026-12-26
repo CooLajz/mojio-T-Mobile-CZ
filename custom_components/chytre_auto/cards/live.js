@@ -156,6 +156,7 @@ export class LiveTrack {
     this.route = this.segments.flat();
     this.samples = samples;
     this.lines = track.lines;
+    this.heading = positions.at(-1)?.heading;
     this.lastTime = positions.at(-1)?.time;
     this.v = samples.at(-1)?.v;
     card.render();

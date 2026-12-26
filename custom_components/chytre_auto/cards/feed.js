@@ -5,6 +5,8 @@ import {
   matchRoute,
   recordedRoute,
   timeline,
+  positionAt,
+  sampleAt,
 } from "./measurements.js";
 
 export async function history(hass, entity, trip, live = false) {
@@ -16,9 +18,10 @@ export async function history(hass, entity, trip, live = false) {
     target: { entity_id: entity },
     return_response: true,
   });
-  const rows = data.response?.[entity]?.samples;
+  const response = data.response?.[entity];
+  const rows = response?.samples;
   if (!Array.isArray(rows)) throw Error("Chybí odpověď archivu");
-  return rows.map(([time, speed, lat, lon, accuracy, fuel, km]) => {
+  const readings = rows.map(([time, speed, lat, lon, accuracy, fuel, km]) => {
     const iso = new Date(time).toISOString();
     return {
       attributes: {
@@ -35,6 +38,10 @@ export async function history(hass, entity, trip, live = false) {
       },
     };
   });
+  for (const [time, heading] of response.headings ?? []) {
+    readings.push({ attributes: { heading, heading_time: new Date(time).toISOString() } });
+  }
+  return readings;
 }
 
 export function vehicles(hass) {
@@ -184,6 +191,9 @@ class Feed {
     }
   }
   clearHistory() {
+    this.pause();
+    this.playhead = null;
+    this.positions = [];
     this.historyId++;
     this.segments = null;
     this.samples = [];
@@ -248,6 +258,46 @@ class Feed {
   }
   notify() {
     for (const c of this.cards) c.render();
+  }
+  seek(time) {
+    if (!this.positions.length) return;
+    this.playhead = time;
+    const location = positionAt(this.positions, time);
+    const speed = sampleAt(this.samples, time);
+    this.highlight({
+      time,
+      v: speed?.v,
+      mapPoint: location?.point,
+      heading: location?.heading,
+      interpolated: true,
+    });
+    this.updatePlayback();
+  }
+  play(rate) {
+    if (this.positions.length < 2) return;
+    const begin = this.positions[0].time,
+      end = this.positions.at(-1).time;
+    if (this.playhead == null || this.playhead >= end) this.seek(begin);
+    this.playing = true;
+    const origin = this.playhead,
+      started = performance.now();
+    const tick = (now) => {
+      const time = Math.min(end, origin + (now - started) * rate);
+      this.seek(time);
+      if (time < end) this.frame = requestAnimationFrame(tick);
+      else this.pause();
+    };
+    this.frame = requestAnimationFrame(tick);
+    this.updatePlayback();
+  }
+  pause() {
+    if (!this.playing) return;
+    cancelAnimationFrame(this.frame);
+    this.playing = false;
+    this.updatePlayback();
+  }
+  updatePlayback() {
+    for (const card of this.cards) card.map?.updatePlayback();
   }
   highlight(sample, follow = false) {
     if (this.hover === sample && !follow) return;
@@ -350,6 +400,7 @@ class Feed {
       const data = measurements(raw, trip);
       this.samples = data.samples;
       this.approximate = data.approximate;
+      this.positions = data.positions.filter((p) => !(p.accuracy > 50));
       if (this.route.length < 2) {
         Object.assign(this, recordedRoute(data.positions, this.samples));
       } else {

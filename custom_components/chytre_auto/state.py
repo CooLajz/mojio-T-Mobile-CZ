@@ -10,6 +10,7 @@ from .data import Car, obj, timestamp
 
 TIME_KEYS = {
     "position_time",
+    "heading_time",
     "last_contact",
     "speed_time",
     "parked_since",

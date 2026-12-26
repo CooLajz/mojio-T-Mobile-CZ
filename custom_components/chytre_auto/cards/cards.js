@@ -323,6 +323,7 @@ class AutoCard extends HTMLElement {
   bindChart(svg) {
     const { feed, chart } = this;
     const pick = (e) => {
+      if (feed.playing) return;
       const rect = svg.getBoundingClientRect();
       const f = (((e.clientX - rect.left) * chart.w) / rect.width - chart.l) / (chart.r - chart.l);
       const t =
@@ -337,7 +338,8 @@ class AutoCard extends HTMLElement {
     };
     this.pinned = false;
     svg.onpointerleave = (e) => {
-      if (!this.pinned && e.pointerType === "mouse") feed.highlight(null);
+      if (!this.pinned && !feed.playing && feed.playhead == null && e.pointerType === "mouse")
+        feed.highlight(null);
     };
     svg.onkeydown = (e) => {
       if (e.key === "Escape") {
@@ -356,8 +358,8 @@ class AutoCard extends HTMLElement {
     if (this.map) this.map.highlight(s, follow);
     const g = this.content.querySelector(".cursor");
     if (!g) return;
-    g.setAttribute("visibility", s ? "visible" : "hidden");
-    if (!s) return;
+    g.setAttribute("visibility", Number.isFinite(s?.v) ? "visible" : "hidden");
+    if (!Number.isFinite(s?.v)) return;
     const { x, y, w, half, limit } = this.chart,
       a = x(s.time),
       b = y(s.v);
@@ -378,7 +380,8 @@ class AutoCard extends HTMLElement {
     const text = this.fmt.seconds(s.time) + " · " + sampleSpeed(s, limit);
     g.querySelector("text").textContent = text;
     g.ownerSVGElement.setAttribute("aria-valuetext", text);
-    g.ownerSVGElement.setAttribute("aria-valuenow", this.feed.samples.indexOf(s));
+    const index = this.feed.samples.indexOf(sampleAt(this.feed.samples, s.time));
+    if (index >= 0) g.ownerSVGElement.setAttribute("aria-valuenow", index);
   }
   clickControl(e) {
     const button = e.target.closest("button");

@@ -141,6 +141,7 @@ export function timeline(samples, lines) {
           while (i < points.length - 1 && fractions[i] < f) i++;
           const part = (f - fractions[i - 1]) / (fractions[i] - fractions[i - 1]);
           item.mapPoint = points[i - 1].map((x, k) => x + (points[i][k] - x) * part);
+          item.heading = interpolateHeading(prev.heading, s.heading, f);
         }
         result.push(item);
       }
@@ -294,10 +295,55 @@ export function gpsPoint({ latitude: lat, longitude: lon } = {}) {
   return [lat, lon];
 }
 
+// Na mapě je sever nahoře. Použijeme nejkratší rozdíl zeměpisných délek.
+function displacement(a, b) {
+  const east = (((b[1] - a[1] + 540) % 360) - 180) * Math.cos(((a[0] + b[0]) * Math.PI) / 360);
+  const north = b[0] - a[0];
+  return {
+    meters: Math.hypot(east, north) * 111320,
+    angle: ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360,
+  };
+}
+
+export function interpolateHeading(a, b, fraction) {
+  if (a == null || b == null) return a ?? b;
+  const delta = ((b - a + 540) % 360) - 180;
+  return (a + fraction * delta + 360) % 360;
+}
+
+function course(a, b) {
+  if (!a || !b || b.time - a.time > MAX_GAP || a.accuracy > MAX_OFFSET || b.accuracy > MAX_OFFSET)
+    return undefined;
+  const { meters, angle } = displacement(a.point, b.point);
+  const uncertainty = Math.min(8, Math.max(a.accuracy ?? 0, b.accuracy ?? 0) / 2);
+  return meters >= Math.max(3, uncertainty) ? angle : undefined;
+}
+
+export function positionAt(positions, time) {
+  let lo = 0,
+    hi = positions.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (positions[mid].time < time) lo = mid + 1;
+    else hi = mid;
+  }
+  const a = positions[lo - 1],
+    b = positions[lo];
+  if (b?.time === time) return b;
+  if (!a || !b || b.time - a.time > MAX_GAP || a.accuracy > MAX_OFFSET || b.accuracy > MAX_OFFSET)
+    return null;
+  const fraction = (time - a.time) / (b.time - a.time);
+  return {
+    point: a.point.map((value, i) => value + fraction * (b.point[i] - value)),
+    heading: interpolateHeading(a.heading, b.heading, fraction),
+  };
+}
+
 export function measurements(states, trip) {
   const within = (t) => t >= trip.start && t <= trip.end;
   const speeds = new Map(),
     gps = new Map(),
+    headings = new Map(),
     legacy = new Map();
   let lastLegacy = "";
   for (const row of states) {
@@ -307,6 +353,9 @@ export function measurements(states, trip) {
       v = a.speed_kmh;
     const point = gpsPoint(a);
     if (within(time) && point) gps.set(time, { time, point, accuracy: a.gps_accuracy });
+    const headingTime = Date.parse(a.heading_time);
+    if (within(headingTime) && Number.isFinite(a.heading) && a.heading >= 0 && a.heading <= 360)
+      headings.set(headingTime, a.heading % 360);
     if (!Number.isFinite(v) || v < 0) continue;
     const measured = Date.parse(a.speed_time);
     if (within(measured)) {
@@ -322,6 +371,20 @@ export function measurements(states, trip) {
   const order = (a, b) => a.time - b.time;
   const samples = [...speeds.values()].sort(order);
   const positions = [...gps.values()].sort(order);
+  const directions = [...headings].sort(([a], [b]) => a - b);
+  let nearest = 0;
+  for (let i = 0; i < positions.length; i++) {
+    const p = positions[i];
+    while (
+      nearest + 1 < directions.length &&
+      Math.abs(directions[nearest + 1][0] - p.time) < Math.abs(directions[nearest][0] - p.time)
+    )
+      nearest++;
+    const direction = directions[nearest];
+    if (p.accuracy > MAX_OFFSET) continue;
+    if (direction && Math.abs(direction[0] - p.time) <= 2000) p.heading = direction[1];
+    else p.heading = course(positions[i - 1], p) ?? course(p, positions[i + 1]);
+  }
   let i = 0;
   for (const s of samples) {
     while (
@@ -333,6 +396,7 @@ export function measurements(states, trip) {
     if (p && Math.abs(p.time - s.time) <= SYNC && !(p.accuracy > MAX_OFFSET)) {
       s.point = p.point;
       s.gpsTime = p.time;
+      if (p.heading != null) s.heading = p.heading;
     }
   }
   return {

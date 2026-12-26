@@ -417,6 +417,12 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         coordinator._handle_message(
             {
                 "Id": "car",
+                "Location": {
+                    "Timestamp": "2026-01-01T10:00:15Z",
+                    "Lat": 49,
+                    "Lng": 15,
+                    "Heading": 0,
+                },
                 "Speed": {
                     "Unit": "KilometersPerHour",
                     "Value": 42,
@@ -425,6 +431,30 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             }
         )
         MojioClient.trips.reset_mock()
+        coordinator._handle_message(
+            {
+                "Id": "car",
+                "Location": {"Timestamp": "2026-01-01T10:00:15.250Z", "Lat": 49.0001, "Lng": 15},
+            }
+        )
+        attrs = hass.states.get(tracker).attributes
+        self.assertEqual(attrs["heading"], 0)
+        self.assertEqual(attrs["heading_time"], "2026-01-01T10:00:15+00:00")
+        coordinator._handle_message(
+            {
+                "Id": "car",
+                "Heading": {
+                    "Value": 91,
+                    "Unit": "Degrees",
+                    "Timestamp": "2026-01-01T10:00:15.500Z",
+                },
+                "Location": {
+                    "Timestamp": "2026-01-01T10:00:15.500Z",
+                    "Lat": 49.0001,
+                    "Lng": 15.0001,
+                },
+            }
+        )
         MojioClient.activities.reset_mock()
         MojioClient.activities.side_effect = MojioError
         MojioClient.trips.side_effect = MojioError
@@ -451,6 +481,11 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         self.assertEqual(book["trips"][0]["polyline"], "test")
         history = await service("get_trip_history", trip_start=book["trips"][0]["trip_start"])
         self.assertIn(42, [x[1] for x in history["samples"]])
+        base = round(datetime(2026, 1, 1, 10, 0, 15, tzinfo=UTC).timestamp() * 1000)
+        self.assertEqual(history["headings"], [[base, 0], [base + 500, 91]])
+        self.assertEqual(
+            [x[0] for x in history["samples"] if x[0] >= base], [base, base + 250, base + 500]
+        )
         events = await service("get_activities")
         self.assertEqual(events["activities"][0]["activity"], "Jízda")
         MojioClient.activities.assert_not_awaited()

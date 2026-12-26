@@ -63,6 +63,19 @@ def merge_vehicle(previous: JSON, incoming: JSON, *, partial: bool) -> JSON:
                 field = {**old, **value}
                 if "Value" in value and "BaseValue" not in value:
                     field.pop("BaseValue", None)
+                if (
+                    key == "Heading"
+                    and "Timestamp" not in value
+                    and ("Value" in value or "BaseValue" in value)
+                ):
+                    field.pop("Timestamp", None)
+                if (
+                    key == "Location"
+                    and "Heading" not in value
+                    and "Timestamp" in value
+                    and timestamp(value["Timestamp"]) != timestamp(old.get("Timestamp"))
+                ):
+                    field.pop("Heading", None)
                 merged[key] = field
     if (
         partial

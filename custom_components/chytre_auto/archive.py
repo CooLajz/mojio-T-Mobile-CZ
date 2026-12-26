@@ -29,15 +29,17 @@ def counters(vehicle):
 def samples(data):
     v = data.values
     if (t := v.get("speed_time")) and number(v.get("speed")) is not None and v["speed"] >= 0:
-        yield (t.timestamp(), v["speed"], None, None, None, None, None)
+        yield (t.timestamp(), v["speed"], None, None, None, None, None, None)
     lat, lon = number(v.get("latitude")), number(v.get("longitude"))
     if (t := v.get("position_time")) and lat is not None and lon is not None and (lat or lon):
-        yield (t.timestamp(), None, lat, lon, number(v.get("accuracy")), None, None)
+        yield (t.timestamp(), None, lat, lon, number(v.get("accuracy")), None, None, None)
+    if (t := v.get("heading_time")) and v.get("heading") is not None:
+        yield (t.timestamp(), None, None, None, None, None, None, v["heading"])
     values = counters(data.vehicle)
     if (t := values["fuel_time"]) and values["fuel_total_l"] is not None:
-        yield (t.timestamp(), None, None, None, None, values["fuel_total_l"], None)
+        yield (t.timestamp(), None, None, None, None, values["fuel_total_l"], None, None)
     if (t := values["odometer_time"]) and values["odometer_km"] is not None:
-        yield (t.timestamp(), None, None, None, None, None, values["odometer_km"])
+        yield (t.timestamp(), None, None, None, None, None, values["odometer_km"], None)
 
 
 class Archive:
