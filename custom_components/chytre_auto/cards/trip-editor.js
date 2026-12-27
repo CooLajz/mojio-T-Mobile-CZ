@@ -4,7 +4,7 @@ import { escape } from "./views.js";
 export function openTripEditor(card, { chapter } = {}) {
   const feed = card.feed;
   const dialog = document.createElement("dialog");
-  dialog.className = "trip-editor";
+  dialog.className = chapter ? "trip-editor" : "trip-editor book-editor";
   const heading = chapter ? "Název zastávky" : "Upravit knihu jízd";
   dialog.setAttribute("aria-label", heading);
   const trip = feed.current?.active ? null : feed.current;
@@ -155,8 +155,10 @@ export function openTripEditor(card, { chapter } = {}) {
           ${tags.map((tag) => `<option value="${escape(tag.id)}" ${tagId === tag.id ? "selected" : ""}>${escape(tag.name)}</option>`).join("")}</select></label>
         <label>Název<input data-field="tagName" maxlength="80" value="${escape(tagName)}"></label>
         <label>Barva<input data-field="tagColor" type="color" value="${escape(tagColor)}"></label>
-        ${button("save_tag", tagId ? "Uložit změny štítku" : "Uložit štítek")}
-        ${tagId ? button("ask_delete_tag", "Smazat štítek") : ""}
+        <div class="edit-actions">
+          ${button("save_tag", tagId ? "Uložit změny štítku" : "Uložit štítek")}
+          ${tagId ? button("ask_delete_tag", "Smazat štítek") : ""}
+        </div>
       </div>
       ${confirmDelete ? `<div class="tag-confirm" role="group" aria-label="Potvrzení smazání štítku">
         <p>Smazat štítek <strong>${escape(tags.find((tag) => tag.id === tagId)?.name)}</strong>?

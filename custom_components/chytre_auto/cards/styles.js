@@ -85,6 +85,12 @@ export const styles = `
     position: absolute;
     inset: 0;
     width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
     opacity: 0;
     cursor: pointer;
   }
@@ -158,6 +164,10 @@ export const styles = `
   background: var(--panel);
   font-size: var(--normal);
 }
+.book-editor {
+  width: min(94vw, 740px);
+  container-type: inline-size;
+}
 .trip-editor::backdrop { background: #000a; }
 .trip-editor header { padding: 0 0 10px; }
 .trip-editor section { border-top: 1px solid var(--line); padding: 10px 0; }
@@ -212,8 +222,46 @@ export const styles = `
   padding: 5px 0;
   border-bottom: 1px solid var(--line);
 }
-.tag-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; }
-.tag-form label { display: grid; }
+.tag-options label, .tag-confirm p { overflow-wrap: anywhere; }
+.tag-options input { flex: none; }
+.tag-form {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) auto auto;
+  align-items: end;
+  gap: 8px;
+  margin-top: 10px;
+}
+.tag-form label { display: grid; min-width: 0; }
+.tag-form label:has(select) { position: relative; }
+.tag-form label:has(select)::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  bottom: 16px;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.trip-editor .tag-form select {
+  appearance: none;
+  padding-right: 30px;
+  text-overflow: ellipsis;
+}
+.tag-form select, .tag-form input { width: 100%; }
+.tag-form select, .tag-form input, .tag-form button { min-height: 36px; }
+.tag-form .edit-actions { justify-content: flex-end; }
+@container (max-width: 620px) {
+  .tag-form { grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) auto; }
+  .tag-form .edit-actions { grid-column: 1 / -1; }
+}
+@container (max-width: 360px) {
+  .tag-form { grid-template-columns: minmax(0, 1fr) auto; }
+  .tag-form label:first-child { grid-column: 1 / -1; }
+  .tag-form button { padding-inline: 6px; }
+}
 .tag-confirm {
   margin-top: 10px;
   padding: 8px 10px;
@@ -270,6 +318,10 @@ ha-card {
   box-shadow: var(--ha-card-box-shadow, none);
   font-size: var(--normal);
   line-height: 1.35;
+}
+/* Dlouhé řady sloupců se posouvají uvnitř grafu, záhlaví a součet zůstanou na místě. */
+ha-card:has(> .kilometry, > .spotreba) {
+  overflow-x: hidden;
 }
 .content {
   display: flex;
@@ -546,6 +598,10 @@ footer b {
 }
 .summary-header {
   align-items: center;
+}
+.summary-header .header-tools {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .summary-header h2 {
   overflow-wrap: normal;
