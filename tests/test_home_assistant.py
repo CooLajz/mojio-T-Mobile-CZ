@@ -556,6 +556,13 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         self.assertEqual(changes["count"], 2)
         tagged = await call("get_trips", period="2026-12-25", tag=tag["id"])
         self.assertEqual({row["trip_id"] for row in tagged["trips"]}, {"leg-0", "leg-1"})
+        renamed = await call(
+            "edit_trips", operation="save_tag", target=tag["id"], name="Výlet", color="#aabbcc"
+        )
+        self.assertEqual(renamed["tags"][0]["name"], "Výlet")
+        removed = await call("edit_trips", operation="delete_tag", target=tag["id"])
+        self.assertEqual(removed["tags"], [])
+        self.assertEqual((await call("get_trips", period="2026-12-25", tag=tag["id"]))["trips"], [])
         joined = await call("edit_trips", operation="join", trips=["leg-0", "leg-1"], name="Výlet")
         page = await call(
             "get_trips", completed_only=True, period="2026-12-25", known_key=original["key"]

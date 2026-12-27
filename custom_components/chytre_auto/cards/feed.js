@@ -181,6 +181,10 @@ export class PeriodFeed {
       if (request !== this.request) return;
       const data = result.response?.[entity];
       if (!Array.isArray(data?.periods) || !data.periods.length) throw Error();
+      if (this.book.tag && !data.tags?.some(({ id }) => id === this.book.tag)) {
+        this.book.setTag(undefined);
+        return;
+      }
       if (this.selectedPeriod && !data.periods.some((row) => row.start === this.selectedPeriod))
         this.book.setFilter(null);
       const signature = JSON.stringify([
@@ -706,6 +710,10 @@ class Feed {
       if (id !== this.listId || !this.cards.size) return;
       const page = result.response?.[this.entity];
       if (!page) throw new Error("Chybí odpověď služby");
+      if (tag && Array.isArray(page.trips) && !page.tags?.some(({ id }) => id === tag)) {
+        this.setTag(undefined);
+        return;
+      }
       complete = page.complete;
       const status = {
         complete,

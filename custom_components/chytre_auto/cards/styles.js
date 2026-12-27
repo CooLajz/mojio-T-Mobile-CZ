@@ -198,6 +198,14 @@ export const styles = `
 }
 .tag-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; }
 .tag-form label { display: grid; }
+.tag-confirm {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tag-confirm p { margin: 0 0 8px; }
+.tag-confirm [data-edit="delete_tag"] { color: var(--error-color, #ff7774); }
 .edit-error { color: var(--error-color, #ff7774); }
 .tag-picker { align-self: flex-start; }
 
@@ -1432,9 +1440,52 @@ footer b {
 .trip-record .row[aria-pressed="true"] {
   background: transparent;
 }
+.trip-tag-label {
+  display: none;
+}
 .trip-record .trip-tags {
   padding: 0 0.65em 0.45em;
   gap: 5px;
+}
+@supports (grid-template-columns: subgrid) {
+  @container (min-width: 650px) {
+    .log:has(.trip-tags) {
+      --trip-columns: minmax(0, 1.65fr) minmax(0, 1.35fr) minmax(70px, 0.8fr)
+        minmax(75px, 0.85fr) minmax(103px, 1.12fr) minmax(60px, 0.75fr) 0.8em;
+    }
+    .log:has(.trip-tags) .row {
+      grid-template-columns: var(--trip-columns);
+    }
+    .log:has(.trip-tags) .trip-tag-label {
+      display: block;
+    }
+    .log:has(.trip-tags) .row:not(.labels) > :nth-child(2) {
+      grid-column: 3;
+    }
+    .log:has(.trip-tags) .trip-record {
+      display: grid;
+      grid-template-columns: var(--trip-columns);
+      column-gap: 0.32em;
+      padding-inline: 0.65em;
+    }
+    .log:has(.trip-tags) .trip-record .row {
+      grid-area: 1 / 1 / 2 / -1;
+      grid-template-columns: subgrid;
+      padding-inline: 0;
+    }
+    .log:has(.trip-tags) .trip-tags {
+      grid-area: 1 / 2;
+      z-index: 1;
+      align-self: center;
+      padding: 0.24em 0;
+      pointer-events: none;
+    }
+    .log:has(.trip-tags) .trip-tag {
+      pointer-events: auto;
+      max-width: 100%;
+      min-width: 0;
+    }
+  }
 }
 .trip-record .trip-tag {
   gap: 3px;

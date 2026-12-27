@@ -15,9 +15,10 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
   const tagChanges = new Map();
   let tagScope = journey ? "journey" : "parts";
   const mode = chapter ? "pause" : hidden ? "hidden" : "edit";
+  const tag = mode === "edit" ? feed.tag : null;
   let offset = 0, page, busy = false, error = "";
   let name = journey?.journey_name ?? "";
-  let tagName = "", tagColor = "#38e6c6", tagId = "";
+  let tagName = "", tagColor = "#38e6c6", tagId = "", confirmDelete = false;
   const action = (service, data) => bookAction(card.hass, card.entity, service, data);
   const title = (row) => {
     const when = card.fmt.periodWithYear({
@@ -28,12 +29,16 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
   const button = (operation, title, extra = "") =>
     `<button type="button" data-edit="${operation}" ${extra}>${title}</button>`;
 
+  function readPage(offset, focus = null) {
+    return action("get_trips", {
+      view: mode === "hidden" ? "hidden" : "parts", limit: 20, offset,
+      completed_only: true, ...(focus ? { focus_trip: focus } : {}), ...(tag ? { tag } : {}),
+    });
+  }
+
   async function load(next = 0, focus = null) {
     await run(async () => {
-      page = await action("get_trips", {
-        view: mode === "hidden" ? "hidden" : "parts", limit: 20, offset: next,
-        completed_only: true, ...(focus ? { focus_trip: focus } : {}),
-      });
+      page = await readPage(next, focus);
       offset = page.offset ?? next;
       tags = page.tags ?? [];
     });
@@ -65,17 +70,17 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
   async function mutate(operation, fields = {}, refresh = false) {
     await run(async () => {
       const result = await action("edit_trips", { operation, ...fields });
-      feed.refreshAfterEdit(operation === "join" || operation === "edit_journey" ? result.id : trip?.trip_id);
+      if (operation === "delete_tag" && feed.tag === fields.target) feed.setTag(undefined);
+      else feed.refreshAfterEdit(operation === "join" || operation === "edit_journey" ? result.id : trip?.trip_id);
       if (operation === "save_tag") {
         tags = result.tags;
         if (!fields.target) tagChanges.set(result.id, true);
         tagId = tagName = "";
       } else if (refresh) {
-        const view = mode === "hidden" ? "hidden" : "parts";
-        page = await action("get_trips", { view, limit: 20, offset, completed_only: true });
+        page = await readPage(offset);
         if (!page.trips.length && offset) {
           offset -= 20;
-          page = await action("get_trips", { view, limit: 20, offset, completed_only: true });
+          page = await readPage(offset);
         }
       } else {
         dialog.close();
@@ -118,8 +123,15 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
           ${tags.map((tag) => `<option value="${escape(tag.id)}" ${tagId === tag.id ? "selected" : ""}>${escape(tag.name)}</option>`).join("")}</select></label>
         <label>Název<input data-field="tagName" maxlength="80" value="${escape(tagName)}"></label>
         <label>Barva<input data-field="tagColor" type="color" value="${escape(tagColor)}"></label>
-        ${button("save_tag", "Uložit štítek")}
-      </div></section>`;
+        ${button("save_tag", tagId ? "Uložit změny štítku" : "Uložit štítek")}
+        ${tagId ? button("ask_delete_tag", "Smazat štítek") : ""}
+      </div>
+      ${confirmDelete ? `<div class="tag-confirm" role="group" aria-label="Potvrzení smazání štítku">
+        <p>Smazat štítek <strong>${escape(tags.find((tag) => tag.id === tagId)?.name)}</strong>?
+          Odebere se ze všech jízd tohoto účtu.</p>
+        <div class="edit-actions">${button("cancel_delete_tag", "Zrušit")}
+          ${button("delete_tag", "Smazat ze všech jízd")}</div>
+      </div>` : ""}</section>`;
   }
 
   function rows() {
@@ -186,8 +198,11 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
     if (field === "tagId") {
       tagId = input.value;
       const tag = tags.find(({ id }) => id === tagId);
-      dialog.querySelector('[data-field="tagName"]').value = tagName = tag?.name ?? "";
-      dialog.querySelector('[data-field="tagColor"]').value = tagColor = tag?.color ?? "#38e6c6";
+      tagName = tag?.name ?? "";
+      tagColor = tag?.color ?? "#38e6c6";
+      confirmDelete = false;
+      render();
+      dialog.querySelector('[data-field="tagId"]')?.focus({ preventScroll: true });
     }
     if (field === "tagScope") {
       tagScope = input.value;
@@ -218,6 +233,13 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
     if (edit === "hide" || edit === "restore") mutate(edit, { target: id }, mode === "hidden" || id !== trip?.trip_id);
     if (edit === "unjoin") mutate("unjoin", { target: trip.trip_id });
     if (edit === "save_tag") mutate(edit, { name: tagName, color: tagColor, ...(tagId ? { target: tagId } : {}) });
+    if (edit === "ask_delete_tag" || edit === "cancel_delete_tag") {
+      confirmDelete = edit === "ask_delete_tag";
+      render();
+      dialog.querySelector(`[data-edit="${confirmDelete ? "cancel_delete_tag" : "ask_delete_tag"}"]`)
+        ?.focus({ preventScroll: true });
+    }
+    if (edit === "delete_tag" && confirmDelete && tagId) mutate(edit, { target: tagId });
     if (edit === "labels") mutate("apply_tags", {
       trips: tagTargets(),
       tags: [...tagChanges.keys()].filter((tag) => tagChanges.get(tag)),

@@ -526,7 +526,8 @@
         "set_tags": "Přiřadit štítky",
         "save_tag": "Uložit štítek",
         "name_pause": "Pojmenovat zastávku",
-        "apply_tags": "Upravit štítky vybraných jízd"
+        "apply_tags": "Upravit štítky vybraných jízd",
+        "delete_tag": "Smazat štítek ze všech jízd"
       }
     }
   }

@@ -66,15 +66,22 @@ def visibility(db, car):
     return row[0] if row else 0
 
 
-def tag_condition(tag):
+def tag_condition(tag, *, parts=False):
     if tag is None:
         return "", ()
+    trip = "e.id"
+    visible = ""
+    if parts:
+        # Filtr v editoru odpovídá řádku knihy, i když jde o část spojené jízdy.
+        trip = """coalesce((SELECT m.journey FROM book_members m
+                  WHERE m.car=e.car AND m.trip=e.id), e.id)"""
+        visible = " AND NOT EXISTS (SELECT 1 FROM book_excluded h WHERE h.car=e.car AND h.id=e.id)"
     return (
-        """ AND (EXISTS (SELECT 1 FROM book_labels l
-                   WHERE l.car=e.car AND l.trip=e.id AND l.tag=?)
+        f"""{visible} AND (EXISTS (SELECT 1 FROM book_labels l
+                   WHERE l.car=e.car AND l.trip={trip} AND l.tag=?)
             OR EXISTS (SELECT 1 FROM book_legs p JOIN book_labels l
                    ON l.car=p.car AND l.trip=p.id
-                   WHERE p.car=e.car AND p.journey=e.id AND l.tag=?))""",
+                   WHERE p.car=e.car AND p.journey={trip} AND l.tag=?))""",
         (tag, tag),
     )
 
@@ -258,6 +265,11 @@ def edit(
                 normalized=excluded.normalized,color=excluded.color""",
             (target, name, name.casefold(), color.lower()),
         )
+        return {"id": target, "tags": labels(db)}, False
+    if operation == "delete_tag":
+        if not db.execute("DELETE FROM book_tags WHERE id=?", (target,)).rowcount:
+            raise ValueError("Štítek nebyl nalezen.")
+        db.execute("DELETE FROM book_labels WHERE tag=?", (target,))
         return {"id": target, "tags": labels(db)}, False
     is_journey = bool(
         db.execute("SELECT 1 FROM book_journeys WHERE car=? AND id=?", (car, target)).fetchone()

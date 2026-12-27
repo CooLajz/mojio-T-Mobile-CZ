@@ -526,7 +526,8 @@
         "set_tags": "Assign labels",
         "save_tag": "Save label",
         "name_pause": "Name stop",
-        "apply_tags": "Edit labels of selected trips"
+        "apply_tags": "Edit labels of selected trips",
+        "delete_tag": "Delete label from every trip"
       }
     }
   }

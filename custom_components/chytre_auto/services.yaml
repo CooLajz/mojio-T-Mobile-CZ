@@ -248,6 +248,7 @@ edit_trips:
             - set_tags
             - apply_tags
             - save_tag
+            - delete_tag
             - name_pause
           translation_key: book_operation
     target:

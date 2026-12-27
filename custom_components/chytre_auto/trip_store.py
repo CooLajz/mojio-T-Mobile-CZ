@@ -451,7 +451,7 @@ class TripStore:
         if thresholds:
             where += " AND km>?"
             args.append(max(thresholds))
-        clause, values = trip_book.tag_condition(tag)
+        clause, values = trip_book.tag_condition(tag, parts=view == "parts")
         where += clause
         args.extend(values)
         with self.connect() as db:

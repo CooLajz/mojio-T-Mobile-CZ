@@ -46,7 +46,7 @@ Spojená jízda se v knize a souhrnech počítá jednou, v období odjezdu prvn�
 
 V úpravách můžete skrýt cestu nebo jednotlivou část. Skryté jízdy se vyřadí z knihy, souhrnů i heatmapy. Tlačítkem **Skryté jízdy** je můžete obnovit. Změna viditelnosti spustí přepočet heatmapy na pozadí. Do jeho dokončení karta počká na aktuální snímek.
 
-Zaškrtnutým jízdám můžete přiřadit nebo odebrat více barevných štítků najednou. Filtrem v Knize jízd, Spotřebě i Ujetých kilometrech vyberete jeden štítek pro dané vozidlo. Kliknutím na štítek v řádku jízdy filtr zapnete nebo zrušíte.
+Zaškrtnutým jízdám můžete přiřadit nebo odebrat více barevných štítků najednou. Filtrem v Knize jízd, Spotřebě i Ujetých kilometrech vyberete jeden štítek pro dané vozidlo. Kliknutím na štítek v řádku jízdy filtr zapnete nebo zrušíte. Výběr štítku se použije i v dialogu **Upravit**. V jeho části **Štítky** můžete vybraný štítek přejmenovat, změnit jeho barvu nebo jej smazat ze všech jízd účtu.
 
 Kartu **Kapitoly jízdy** (`custom:chytre-auto-kapitoly`) přidejte se stejnou entitou polohy jako Knihu jízd. Zastávky mezi částmi spojené cesty můžete pojmenovat. V přehrávači je můžete přeskočit. Podrobnosti volnoběhu se ukládají tehdy, když je Mojio poskytne. U starších záznamů je můžete zkusit doplnit akcí `chytre_auto.resync_trips` za vybraný den nebo měsíc.
 

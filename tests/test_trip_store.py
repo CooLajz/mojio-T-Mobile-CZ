@@ -259,6 +259,51 @@ class TripStoreTest(TestCase):
         self.assertEqual(records[0]["tag_ids"], [second])
         self.assertNotIn("tag_ids", records[1])
 
+    def test_renaming_and_deleting_a_label_across_vehicles(self):
+        store = self.store
+        store.save_page("a", [row(1)])
+        store.save_page("b", [row(2)])
+        label, _ = store.edit_book("a", "save_tag", name="Výlet", color="#aabbcc")
+        other, _ = store.edit_book("a", "save_tag", name="Práce", color="#bbccee")
+        tag = label["id"]
+        store.edit_book("a", "apply_tags", trips=["1"], tags=[tag])
+        store.edit_book("b", "apply_tags", trips=["2"], tags=[other["id"], tag])
+        renamed, _ = store.edit_book("a", "save_tag", tag, name="Dovolená", color="#112233")
+        self.assertIn({"id": tag, "name": "Dovolená", "color": "#112233"}, renamed["tags"])
+        self.assertEqual(
+            store.trips("a", 5, 0, False, False, tag=tag)["trips"][0]["tag_ids"], [tag]
+        )
+        self.assertEqual(len(store.trips("b", 5, 0, False, False, tag=tag)["trips"]), 1)
+
+        deleted, visibility = store.edit_book("a", "delete_tag", tag)
+        self.assertEqual([row["id"] for row in deleted["tags"]], [other["id"]])
+        self.assertFalse(visibility)
+        self.assertNotIn("tag_ids", store.trips("a", 5, 0, False, False)["trips"][0])
+        self.assertEqual(store.trips("b", 5, 0, False, False)["trips"][0]["tag_ids"], [other["id"]])
+        self.assertEqual(store.trips("b", 5, 0, False, False, tag=tag)["trips"], [])
+
+    def test_filtered_edit_list_matches_visible_trips_and_group_labels(self):
+        store = self.store
+        store.save_page("a", [row(n) for n in range(1, 7)])
+        label, _ = store.edit_book("a", "save_tag", name="Dovolená", color="#aabbcc")
+        tag = label["id"]
+        group, _ = store.edit_book("a", "join", None, ["2", "3"], "Cesta")
+        store.edit_book("a", "join", None, ["4", "5"], "Další cesta")
+        store.edit_book("a", "apply_tags", trips=["1", group["id"], "5"], tags=[tag])
+
+        def filtered_parts(limit, focus=None):
+            return store.trips("a", limit, 0, False, False, view="parts", tag=tag, focus_trip=focus)
+
+        self.assertEqual(
+            [trip["trip_id"] for trip in filtered_parts(10)["trips"]], ["1", "2", "3", "4", "5"]
+        )
+        store.edit_book("a", "hide", "5")
+        page = filtered_parts(2, "3")
+        self.assertEqual([trip["trip_id"] for trip in page["trips"]], ["3"])
+        self.assertEqual(page["offset"], 2)
+        store.edit_book("a", "hide", "1")
+        self.assertEqual([trip["trip_id"] for trip in filtered_parts(10)["trips"]], ["2", "3"])
+
     def test_parts_page_opens_at_selected_trip(self):
         self.store.save_page("a", [row(n) for n in range(1, 38)])
         self.store.save_page("b", [row(30)])

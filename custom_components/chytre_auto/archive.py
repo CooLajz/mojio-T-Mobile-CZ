@@ -95,7 +95,7 @@ class Archive:
         except STORAGE_ERRORS as err:
             raise HomeAssistantError("Úpravu knihy jízd nelze uložit.") from err
         # Štítky jsou sdílené pro všechna vozidla přihlášeného účtu.
-        if args[0] == "save_tag":
+        if args[0] in ("save_tag", "delete_tag"):
             self._revision.clear()
         else:
             self._revision.pop(car, None)

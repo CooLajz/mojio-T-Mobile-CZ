@@ -709,7 +709,7 @@ export function book(card) {
     filter +
     selectedDetails(feed.current) +
     map +
-    `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>
+    `<div class="log"><div class="row labels"><span>Datum a čas</span><span class="trip-tag-label">Štítky</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>
     <div class="entries">${liveRow}${rows}</div></div>
     ${
       feed.offset || feed.more || feed.trips.length > count

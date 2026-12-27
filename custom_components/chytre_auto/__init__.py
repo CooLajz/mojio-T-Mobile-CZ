@@ -131,6 +131,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
                         "set_tags",
                         "apply_tags",
                         "save_tag",
+                        "delete_tag",
                         "name_pause",
                     ]
                 ),
