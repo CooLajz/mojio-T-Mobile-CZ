@@ -267,7 +267,7 @@ class TripStoreTest(TestCase):
             db.execute("ALTER TABLE samples DROP COLUMN heading")
             for name in ("insert", "update", "delete"):
                 db.execute(f"DROP TRIGGER heat_trip_{name}")
-            for name in ("dirty", "trips", "cells", "state"):
+            for name in ("dirty", "trips", "cells", "state", "edges"):
                 db.execute(f"DROP TABLE heat_{name}")
             db.execute("PRAGMA user_version=1")
         with self.assertRaises(ArchiveError):

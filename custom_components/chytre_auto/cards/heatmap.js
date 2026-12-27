@@ -18,6 +18,7 @@ const colors = [
 const gradient =
   "linear-gradient(to right," + colors.map((rgb) => "rgb(" + rgb.join(",") + ")").join(",") + ")";
 const sprites = new Map();
+const EARTH_METERS = 40030229;
 
 function tabs(select) {
   const panel = document.createElement("nav");
@@ -60,13 +61,17 @@ function legend(panel, layer, maximum) {
   panel.setAttribute("aria-label", "Nejvyšší četnost " + maximum + " " + unit);
 }
 
-function sprite(index) {
-  if (sprites.has(index)) return sprites.get(index);
+function colorAt(index) {
   const position = (index / 32) * (colors.length - 1);
   const left = Math.min(colors.length - 2, Math.floor(position));
-  const color = colors[left]
+  return colors[left]
     .map((value, i) => Math.round(value + (colors[left + 1][i] - value) * (position - left)))
     .join(",");
+}
+
+function sprite(index) {
+  if (sprites.has(index)) return sprites.get(index);
+  const color = colorAt(index);
   const image = document.createElement("canvas");
   image.width = image.height = 40;
   const ctx = image.getContext("2d");
@@ -101,6 +106,7 @@ class HeatMap extends TripMap {
     this.legend.setAttribute("role", "group");
     this.key.append(this.legend);
     this.points = [];
+    this.lines = [];
   }
   update(feed) {
     const layer = this.card.layer;
@@ -109,11 +115,13 @@ class HeatMap extends TripMap {
     const changedLayer = this.layer !== layer;
     if (changedLayer) {
       this.points = [];
+      this.lines = [];
       this.window = null;
     }
     this.layer = layer;
     this.maximum = maximum;
     this.routeMeters = feed?.route_meters ?? 40;
+    this.endpointMeters = feed?.endpoint_meters ?? 150;
     this.bounds = bounds;
     markLayer(this.tabs, layer);
     legend(this.legend, layer, maximum);
@@ -182,6 +190,7 @@ class HeatMap extends TripMap {
       }
       if (touches(view.box, this.visibleBox)) {
         this.points = result.points.sort((a, b) => a[2] - b[2]);
+        this.lines = result.lines ?? [];
         this.spacing = result.spacing ?? 0;
         this.window = view;
         this.paint();
@@ -206,19 +215,75 @@ class HeatMap extends TripMap {
     ctx.setTransform(factor, 0, 0, factor, 0, 0);
     ctx.clearRect(0, 0, width, height);
     if (!this.maximum) return;
-    const cellPixels =
-      (this.routeMeters * this.scale * Math.cosh(Math.PI * (1 - 2 * this.center[1]))) / 40030229;
-    // Při oddálení se blízká políčka sloučí. Poloměr kopíruje rozteč
-    // skutečně vykreslených bodů, aby trasy nepřecházely na tečkovanou čáru.
-    const spacingPixels = (this.spacing ?? 0) * this.scale;
-    const radius =
-      this.layer === "routes" ? Math.max(5.5, cellPixels * 0.72, spacingPixels * 1.35) : 11;
+    if (this.layer === "routes" && this.lines.length) this.paintLines(ctx);
+    else this.paintPoints(ctx, width, height);
+  }
+  colorIndex(hits) {
+    return this.maximum <= 1 ? 0 : Math.min(32, Math.round((32 * (hits - 1)) / (this.maximum - 1)));
+  }
+  pixelsAt(y, meters) {
+    return (meters * this.scale * Math.cosh(Math.PI * (1 - 2 * y))) / EARTH_METERS;
+  }
+  paintLines(ctx) {
+    const paths = new Map();
+    for (const [hits, points] of this.lines) {
+      const index = this.colorIndex(hits);
+      if (!paths.has(index)) paths.set(index, new Path2D());
+      const path = paths.get(index);
+      path.moveTo(points[0] * this.scale - this.left, points[1] * this.scale - this.top);
+      for (let i = 2; i < points.length; i += 2)
+        path.lineTo(points[i] * this.scale - this.left, points[i + 1] * this.scale - this.top);
+    }
+    const width = Math.min(9, Math.max(4, 5 + (this.z - 11) * 0.6));
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    for (const [index, path] of paths) {
+      const rgb = colorAt(index);
+      ctx.strokeStyle = "rgba(" + rgb + ",0.18)";
+      ctx.lineWidth = width + 5;
+      ctx.stroke(path);
+      ctx.strokeStyle = "rgba(" + rgb + ",0.92)";
+      ctx.lineWidth = width;
+      ctx.stroke(path);
+    }
+  }
+  paintPoints(ctx, width, height) {
+    const routes = this.layer === "routes";
+    const routeRadius = Math.max(
+      5.5,
+      this.pixelsAt(this.center[1], this.routeMeters) * 0.72,
+      (this.spacing ?? 0) * this.scale * 1.35,
+    );
     for (const [x, y, hits] of this.points) {
       const px = x * this.scale - this.left;
       const py = y * this.scale - this.top;
-      if (px < -radius || py < -radius || px > width + radius || py > height + radius) continue;
-      const color = this.maximum === 1 ? 0 : Math.round((32 * (hits - 1)) / (this.maximum - 1));
-      ctx.drawImage(sprite(Math.min(32, color)), px - radius, py - radius, radius * 2, radius * 2);
+      const radius = routes ? routeRadius : this.pixelsAt(y, this.endpointMeters);
+      const visibleRadius = Math.max(4, radius);
+      if (
+        px < -visibleRadius ||
+        py < -visibleRadius ||
+        px > width + visibleRadius ||
+        py > height + visibleRadius
+      )
+        continue;
+      const color = this.colorIndex(hits);
+      ctx.globalAlpha = routes ? 1 : 0.48;
+      ctx.drawImage(sprite(color), px - radius, py - radius, radius * 2, radius * 2);
+      ctx.globalAlpha = 1;
+      if (!routes) {
+        const rgb = colorAt(color);
+        if (radius >= 8) {
+          ctx.beginPath();
+          ctx.arc(px, py, radius, 0, 2 * Math.PI);
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = "rgba(" + rgb + ",0.35)";
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(px, py, 3.5, 0, 2 * Math.PI);
+        ctx.fillStyle = "rgb(" + rgb + ")";
+        ctx.fill();
+      }
     }
   }
   destroy() {

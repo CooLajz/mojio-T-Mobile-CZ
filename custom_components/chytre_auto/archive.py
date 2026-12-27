@@ -181,7 +181,10 @@ class Archive:
                     patches.append(
                         await run(self.heatmap.calculate, car, batch, cutoff, now.tzinfo)
                     )
-                await self.write(self.heatmap.publish, car, earliest, now.tzinfo, rebuild, patches)
+                routes = await run(self.heatmap.prepare_routes, car, earliest, rebuild, patches)
+                await self.write(
+                    self.heatmap.publish, car, earliest, now.tzinfo, rebuild, patches, routes
+                )
         except STORAGE_ERRORS:
             self._heat_errors.add(car)
             _LOGGER.warning("Přepočet heatmapy se nezdařil. Předchozí výsledek zůstal uložený.")

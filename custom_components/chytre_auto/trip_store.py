@@ -17,9 +17,9 @@ from .data import (
     trip_distance,
     trip_litres,
 )
-from .heatmap import create_heatmap_schema, queue_gps_changes
+from .heatmap import create_heat_edges, create_heatmap_schema, queue_gps_changes
 
-SCHEMA = 4
+SCHEMA = 5
 # Jízdy jsou po vozidlech, proud událostí je společný pro celý účet.
 ACTIVITIES = ""
 PAGE = 100
@@ -108,7 +108,7 @@ class TripStore:
         # mode=rw nedovolí opožděné úloze znovu založit právě smazaný soubor.
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)) as db, db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in ((1, 2, 3, SCHEMA) if upgrade else (SCHEMA,)) or db.execute(
+            if version not in ((1, 2, 3, 4, SCHEMA) if upgrade else (SCHEMA,)) or db.execute(
                 "SELECT account FROM owner"
             ).fetchall() != [(self.account,)]:
                 raise ArchiveError("Neznámá verze archivu jízd nebo nesprávný účet.")
@@ -119,8 +119,10 @@ class TripStore:
                     db.execute("ALTER TABLE samples ADD COLUMN heading REAL")
                 if version in (1, 2):
                     create_heatmap_schema(db)
-                elif version == 3:
+                if version == 3:
                     db.execute("ALTER TABLE heat_state ADD COLUMN grid INTEGER NOT NULL DEFAULT 1")
+                if version in (3, 4):
+                    create_heat_edges(db)
                 if version < SCHEMA:
                     db.execute(f"PRAGMA user_version={SCHEMA}")
             yield db

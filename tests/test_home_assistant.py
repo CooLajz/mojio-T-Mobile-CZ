@@ -569,8 +569,9 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                     return_response=True,
                 )
             )[tracker]
-            self.assertGreater(len(result["points"]), 5)
-            self.assertGreater(result["spacing"], 0)
+            self.assertTrue(result["route_lines"])
+            self.assertTrue(result["lines"])
+            self.assertTrue(all(len(coords) >= 4 for _, coords in result["lines"]))
             await hass.services.async_call(DOMAIN, "reset_heatmap", data, blocking=True)
             self.assertIsNone(
                 (
