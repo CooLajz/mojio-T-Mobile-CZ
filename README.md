@@ -25,6 +25,7 @@ Karty se instalují přímo s integrací. Po aktualizaci restartujte Home Assist
 | --- | --- |
 | **Živá jízda** | Při parkování uvidíte polohu vozu bez trasy a časů. Během jízdy se zobrazí start A, aktuální poloha, rychlost, čas posledního zaměření GPS a průběžná spotřeba. Mapa upraví měřítko podle celé dosavadní trasy. |
 | **Přehled auta** | Stav jízdy, zónu, rychlost, uplynulý čas a ujeté kilometry během jízdy, napětí baterie a zapalování. U zaparkovaného vozu uvidíte, od kdy stojí. Klepnutím na zónu otevřete podrobnosti polohy. |
+| **Kapitoly jízdy** | Zaznamenaný volnoběh a zastávky ve vybrané jízdě. Výběrem kapitoly přesunete přehrávání i značku na mapě. |
 | **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou, průměrnou spotřebou a množstvím paliva v litrech. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Tlačítkem vpravo nahoře otevřete mapu přes celé okno. |
 | **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
 | **Spotřeba** | Denní a měsíční váženou spotřebu, počet jízd, vzdálenost a spotřebované litry. Můžete přepnout i na jednotlivé jízdy. |
@@ -36,6 +37,18 @@ V nástěnce typu **Sekce** nastavíte velikost karty na záložce **Rozložení
 Když kartu posunete mimo obrazovku, skryjete její sekci nebo přepnete do jiné záložky prohlížeče, karta přestane vykreslovat a pozastaví vlastní časovače. Sdílená data se obnovují, dokud je potřebuje některá viditelná karta. Při návratu ke stále otevřené nástěnce zůstane zachovaný výběr, filtr i přiblížení mapy. Přehrávání pozastavené po skrytí mapy i grafu můžete znovu spustit tlačítkem **Přehrát jízdu**. Integrace dál přijímá a ukládá měření nezávisle na otevřených kartách.
 
 Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
+
+### Úpravy knihy jízd
+
+Jako správce Home Assistantu otevřete v **Knize jízd** tlačítko **Upravit**. Zadejte název cesty, vyberte dvě nebo více dokončených jízd stejného vozidla a zvolte **Spojit vybrané jízdy**. Po výběru spojené jízdy můžete upravit její části nebo ji rozpojit zpět na původní jízdy. Při výběru částí můžete procházet i starší stránky.
+
+Spojená jízda se v knize a souhrnech počítá jednou, v období odjezdu první viditelné části. Vedle doby strávené jízdou uvidíte celkovou dobu včetně zastávek. Průměrná spotřeba vychází z doložených litrů a kilometrů těch částí, které mají údaj o palivu. U neúplných záznamů karta ukáže pokrytí.
+
+V úpravách můžete skrýt cestu nebo jednotlivou část. Skryté jízdy se vyřadí z knihy, souhrnů i heatmapy. Tlačítkem **Skryté jízdy** je můžete obnovit. Změna viditelnosti spustí přepočet heatmapy na pozadí. Do jeho dokončení karta počká na aktuální snímek.
+
+Každé jízdě můžete přiřadit více barevných štítků. Filtrem v Knize jízd, Spotřebě i Ujetých kilometrech vyberete jeden štítek pro dané vozidlo. Kliknutím na štítek u vybrané jízdy filtr zapnete nebo zrušíte.
+
+Kartu **Kapitoly jízdy** (`custom:chytre-auto-kapitoly`) přidejte se stejnou entitou polohy jako Knihu jízd. Zastávky mezi částmi spojené cesty můžete pojmenovat. V přehrávači je můžete přeskočit. Podrobnosti volnoběhu se ukládají tehdy, když je Mojio poskytne. U starších záznamů je můžete zkusit doplnit akcí `chytre_auto.resync_trips` za vybraný den nebo měsíc.
 
 ### Délkový filtr v Knize jízd
 

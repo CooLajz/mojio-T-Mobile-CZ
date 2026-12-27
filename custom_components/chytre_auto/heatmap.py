@@ -15,6 +15,7 @@ from .heat_routes import (
     route_lines,
     sample_routes,
 )
+from .trip_book import visibility
 
 ENDPOINT_RADIUS_METERS = 150
 GRID_VERSION = 7
@@ -229,6 +230,10 @@ class HeatmapStore:
     def __init__(self, store):
         self.store = store
 
+    def visibility(self, car):
+        with self.store.connect() as db:
+            return visibility(db, car)
+
     def plan(self, car, zone):
         with self.store.connect() as db:
             state = db.execute("SELECT zone,grid FROM heat_state WHERE car=?", (car,)).fetchone()
@@ -253,7 +258,9 @@ class HeatmapStore:
                 ).fetchone()
                 revision = revision[0] if revision else None
                 row = db.execute(
-                    "SELECT start,end,info FROM trips WHERE car=? AND id=?", args
+                    """SELECT start,end,info FROM trips t WHERE car=? AND id=?
+                    AND NOT EXISTS (SELECT 1 FROM book_excluded h WHERE h.car=t.car AND h.id=t.id)""",
+                    args,
                 ).fetchone()
                 if not row:
                     removed.append((trip_id, revision, None, None))
@@ -317,10 +324,12 @@ class HeatmapStore:
                 )
         return compile_edges(trips)
 
-    def publish(self, car, zone, rebuild, batches, routes):
+    def publish(self, car, zone, rebuild, batches, routes, visibility_revision=0):
         """Čtenář vidí celý předchozí snímek až do dokončení transakce."""
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if visibility(db, car) != visibility_revision:
+                return False
             if rebuild:
                 for table in ("heat_trips", "heat_cells"):
                     db.execute(f"DELETE FROM {table} WHERE car=?", (car,))
@@ -373,11 +382,12 @@ class HeatmapStore:
                     )
             updated = datetime.now(UTC).isoformat()
             db.execute(
-                """INSERT INTO heat_state(car,zone,updated,grid) VALUES (?,?,?,?)
-                ON CONFLICT(car) DO UPDATE SET
-                    zone=excluded.zone,updated=excluded.updated,grid=excluded.grid""",
-                (car, str(zone), updated, GRID_VERSION),
+                """INSERT INTO heat_state(car,zone,updated,grid,visibility) VALUES (?,?,?,?,?)
+                ON CONFLICT(car) DO UPDATE SET zone=excluded.zone,updated=excluded.updated,
+                    grid=excluded.grid,visibility=excluded.visibility""",
+                (car, str(zone), updated, GRID_VERSION, visibility_revision),
             )
+            return True
 
     def reset(self, car):
         """Smaže pouze odvozený výsledek pro jedno vozidlo."""
@@ -402,11 +412,15 @@ class HeatmapStore:
                 first = date.fromordinal(max(1, today.toordinal() - days + 1)).isoformat()
             dates = car, first, last
             state = db.execute(
-                "SELECT zone,updated,grid FROM heat_state WHERE car=?", (car,)
+                "SELECT zone,updated,grid,visibility FROM heat_state WHERE car=?", (car,)
             ).fetchone()
-            updated = state[1] if state else None
+            revision = visibility(db, car)
+            outdated = bool(state and state[3] != revision)
+            updated = state[1] if state and not outdated else None
+            if outdated and days is None:
+                first = last
             lines = bool(state and state[2] >= LINES_GRID_VERSION)
-            key = f"{updated or ''}/{first}/{last}/{now.tzinfo}"
+            key = f"{updated or ''}/{first}/{last}/{now.tzinfo}/{revision}"
             result = {
                 "key": key,
                 "updated": updated,
@@ -416,7 +430,8 @@ class HeatmapStore:
                 "endpoint_meters": ENDPOINT_RADIUS_METERS,
                 "route_lines": lines,
                 "incomplete": not self.store._status(db, car)["complete"],
-                "pending": bool(state and (state[0] != str(now.tzinfo) or state[2] != GRID_VERSION))
+                "pending": outdated
+                or bool(state and (state[0] != str(now.tzinfo) or state[2] != GRID_VERSION))
                 or bool(
                     db.execute("SELECT 1 FROM heat_dirty WHERE car=? LIMIT 1", (car,)).fetchone()
                 ),

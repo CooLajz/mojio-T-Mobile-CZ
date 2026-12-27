@@ -205,6 +205,30 @@ def trip_values(trip: JSON) -> JSON:
     return result
 
 
+def idle_chapters(events):
+    """Normalizuje pouze události s doloženým časem a trváním."""
+    result = []
+    for event in events:
+        event = obj(event)
+        state = obj(event.get("IdleState"))
+        when = timestamp(state.get("StartTime"))
+        seconds = measurement(
+            state.get("Duration"), {"Milliseconds": 0.001, "Seconds": 1, "Minutes": 60}
+        )
+        if when and seconds is not None and seconds > 0:
+            lat, lon = coordinates(obj(event.get("Location")))
+            result.append(
+                {
+                    "kind": "idle",
+                    "time": when.isoformat(),
+                    "duration": seconds,
+                    "latitude": lat,
+                    "longitude": lon,
+                }
+            )
+    return result
+
+
 def trip_details(trip: JSON, include_route: bool, *, include_polyline: bool = False) -> JSON:
     """Citlivou trasu vrací pouze na vyžádání mimo stav senzorů."""
     result = trip_values(trip)

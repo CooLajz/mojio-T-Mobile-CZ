@@ -39,6 +39,101 @@ class TripStoreTest(TestCase):
         self.store = TripStore(path, "test")
         self.store.prepare()
 
+    def test_journey_uses_only_visible_legs_and_weighted_known_fuel(self):
+        store = self.store
+        records = [row(1, 30, 8), row(2, 20, None), row(3, 10, 4)]
+        store.save_page("a", records)
+        store.save_page("b", [row(4)])
+        with self.assertRaises(ValueError):
+            store.edit_book("a", "join", None, ["3", "4"], "Jiný vůz")
+        result, changed = store.edit_book("a", "join", None, ["1", "3", "2"], "Dovolená")
+        journey = result["id"]
+        self.assertFalse(changed)
+
+        def query():
+            return store.trips("a", 10, 0, False, False)["trips"]
+
+        (item,) = query()
+        self.assertEqual(item["parts"], ["3", "2", "1"])
+        self.assertEqual(item["trip_distance"], 60)
+        self.assertEqual(item["trip_fuel_used"], 2.8)
+        self.assertEqual(item["trip_consumption"], 7)
+        self.assertEqual((item["visible_parts"], item["fuel_parts"]), (3, 2))
+        self.assertEqual((item["trip_duration"], item["elapsed_duration"]), (90, 150))
+        consumption = store.consumption("a", NOW, "day", 1, 0, 0)["periods"][0]
+        self.assertEqual((consumption["count"], consumption["average"]), (1, 7))
+        self.assertEqual(consumption["distance"], 40)
+        self.assertEqual(store.distance("a", NOW, "day", 1, 0)["periods"][0]["distance"], 60)
+
+        tag, _ = store.edit_book("a", "save_tag", None, (), "Služební", "#aabbcc")
+        store.edit_book("a", "set_tags", "2", tags=[tag["id"]])
+        self.assertEqual(store.distance("a", NOW, "day", 1, 0, tag["id"])["periods"][0]["count"], 1)
+        self.assertTrue(store.edit_book("a", "hide", "2")[1])
+        store.save_page("a", records)
+        (item,) = query()
+        self.assertEqual(item["trip_distance"], 40)
+        self.assertEqual(item["tag_ids"], [])
+        self.assertEqual(store.distance("a", NOW, "day", 1, 0, tag["id"])["periods"][0]["count"], 0)
+        self.assertEqual(
+            store.trips("a", 10, 0, False, False, view="hidden")["trips"][0]["trip_id"], "2"
+        )
+        store.edit_book("a", "hide", journey)
+        self.assertEqual(query(), [])
+        self.assertEqual(store.excluded("a"), {"1", "2", "3", journey})
+        store.edit_book("a", "restore", journey)
+        self.assertEqual(store.excluded("a"), {"2"})
+        store.edit_book("a", "restore", "2")
+        store.edit_book("a", "edit_journey", journey, ["3", "1"], "Návrat")
+        self.assertEqual(len(query()), 2)
+        store.edit_book("a", "unjoin", journey)
+        self.assertEqual({trip["trip_id"] for trip in query()}, {"1", "2", "3"})
+        store.prepare()
+        self.assertEqual(query()[1]["tag_ids"], [tag["id"]])
+
+    def test_chapters_keep_measured_idle_and_real_stops_between_visible_legs(self):
+        first, second, third = row(3), row(2), row(1)
+        start = NOW - timedelta(minutes=3)
+        first["EndLocation"] = {"Lat": 49.2, "Lng": 16.6}
+        first["IdleEvents"] = [
+            {
+                "IdleState": {
+                    "StartTime": (start + timedelta(seconds=2)).isoformat(),
+                    "Duration": {"Unit": "Seconds", "Value": 8},
+                },
+                "Location": {"Lat": 49.1, "Lng": 16.5},
+            }
+        ]
+        self.store.save_page("a", [third, second, first])
+        self.store.save_page("a", [{**first, "IdleEvents": None}])
+        result, _ = self.store.edit_book("a", "join", None, ["1", "3", "2"], "Cesta")
+        key = result["id"]
+        self.store.edit_book("a", "name_pause", key, name="Oběd", after="3")
+        data = self.store.history("a", start, trip_id=key, include_chapters=True)
+        self.assertEqual([p["trip_id"] for p in data["parts"]], ["3", "2", "1"])
+        idle, pause, last_pause = data["chapters"]
+        self.assertEqual((idle["kind"], idle["duration"], idle["latitude"]), ("idle", 8, 49.1))
+        self.assertEqual((pause["kind"], pause["name"], pause["duration"]), ("pause", "Oběd", 30))
+        self.assertEqual(last_pause["after"], "2")
+        self.assertNotIn("chapters", self.store.trips("a", 3, 0, True, True)["trips"][0])
+        self.store.edit_book("a", "hide", "2")
+        self.assertEqual(
+            self.store.history("a", start, trip_id=key, include_chapters=True)["chapters"], [idle]
+        )
+
+    def test_upgrade_v5_preserves_source_data(self):
+        self.store.save_page("a", [row(1)])
+        with sqlite3.connect(self.store.path) as db:
+            for kind, name in db.execute(
+                "SELECT type,name FROM sqlite_master WHERE name LIKE 'book_%' AND type IN ('view','table') ORDER BY type DESC"
+            ).fetchall():
+                db.execute(f"DROP {kind} {name}")
+            db.execute("ALTER TABLE heat_state DROP COLUMN visibility")
+            db.execute("PRAGMA user_version=5")
+        self.store.prepare()
+        self.assertEqual(self.store.trips("a", 10, 0, False, True)["trips"][0]["polyline"], "coded")
+        self.store.edit_book("a", "hide", "1")
+        self.assertEqual(self.store.trips("a", 10, 0, False, False)["trips"], [])
+
     def test_distance_weighting_and_missing(self):
         s = self.store
         records = [
@@ -266,6 +361,11 @@ class TripStoreTest(TestCase):
         self.store.save_page(car, [row(0)])
         self.store.save_samples(car, [(stamp, 23, 50, 14, 2, None, None, None)])
         with sqlite3.connect(path) as db:
+            for kind, name in db.execute(
+                "SELECT type,name FROM sqlite_master WHERE name LIKE 'book_%' AND type IN ('view','table') ORDER BY type DESC"
+            ).fetchall():
+                db.execute(f"DROP {kind} {name}")
+            db.execute("ALTER TABLE heat_state DROP COLUMN visibility")
             db.execute("ALTER TABLE samples DROP COLUMN heading")
             for name in ("insert", "update", "delete"):
                 db.execute(f"DROP TRIGGER heat_trip_{name}")

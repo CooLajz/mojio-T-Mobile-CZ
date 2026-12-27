@@ -328,6 +328,14 @@
         "consumption_min_km": {
           "name": "Only trips included in consumption",
           "description": "Set a distance threshold in km. Include only longer trips with known fuel use."
+        },
+        "tag": {
+          "name": "Label ID",
+          "description": "Include trips with this label."
+        },
+        "view": {
+          "name": "Archive view",
+          "description": "Select the trip log, hidden trips, or original records."
         }
       }
     },
@@ -364,6 +372,10 @@
         "offset": {
           "name": "Skip periods",
           "description": "Skip this many recent periods."
+        },
+        "tag": {
+          "name": "Label ID",
+          "description": "Include trips with this label."
         }
       }
     },
@@ -382,6 +394,10 @@
         "offset": {
           "name": "Skip periods",
           "description": "Skip this many recent periods."
+        },
+        "tag": {
+          "name": "Label ID",
+          "description": "Include trips with this label."
         }
       }
     },
@@ -436,6 +452,44 @@
         "live": {
           "name": "Live trip",
           "description": "Return readings since departure including initial counter values."
+        },
+        "include_chapters": {
+          "name": "Include chapters",
+          "description": "Return recorded idling and stops between grouped trip legs."
+        }
+      }
+    },
+    "edit_trips": {
+      "name": "Edit trip log",
+      "description": "Save grouped trips, hidden trips, labels, and stop names in the local archive.",
+      "fields": {
+        "operation": {
+          "name": "Operation",
+          "description": "Select the change to apply."
+        },
+        "target": {
+          "name": "Record ID",
+          "description": "The trip, grouped trip, or label ID for the selected operation."
+        },
+        "trips": {
+          "name": "Grouped trip members",
+          "description": "Enter IDs of completed trips from the same vehicle."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the grouped trip, label, or stop."
+        },
+        "color": {
+          "name": "Label color",
+          "description": "Enter a color in #RRGGBB format."
+        },
+        "tags": {
+          "name": "Labels",
+          "description": "Enter IDs of labels to assign to the trip."
+        },
+        "after": {
+          "name": "Previous leg",
+          "description": "ID of the grouped trip leg ending before the stop you want to name."
         }
       }
     }
@@ -445,6 +499,25 @@
       "options": {
         "day": "Days",
         "month": "Months"
+      }
+    },
+    "book_view": {
+      "options": {
+        "visible": "Trip log",
+        "hidden": "Hidden trips",
+        "parts": "Original trips"
+      }
+    },
+    "book_operation": {
+      "options": {
+        "join": "Group trips",
+        "edit_journey": "Edit grouped trip",
+        "unjoin": "Ungroup trips",
+        "hide": "Hide trip",
+        "restore": "Restore trip",
+        "set_tags": "Assign labels",
+        "save_tag": "Save label",
+        "name_pause": "Name stop"
       }
     }
   }

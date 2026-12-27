@@ -6,12 +6,15 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from . import trip_book
 from .api import JSON, MojioError
 from .data import (
     activity_values,
+    idle_chapters,
     obj,
     timestamp,
     trip_details,
@@ -20,7 +23,7 @@ from .data import (
 )
 from .heatmap import create_heat_edges, create_heatmap_schema, queue_gps_changes
 
-SCHEMA = 5
+SCHEMA = 6
 # Jízdy jsou po vozidlech, proud událostí je společný pro celý účet.
 ACTIVITIES = ""
 PAGE = 100
@@ -35,10 +38,19 @@ def stored_details(trip, previous):
     """Při neúplné aktualizaci stejné jízdy zachová hodnoty vynechaných polí."""
     info = trip_details(trip, True)
     km, fuel = trip_distance(trip), trip_litres(trip)
+    if isinstance(events := trip.get("IdleEvents"), list):
+        info["chapters"] = idle_chapters(events)
     if not previous:
         return info, km, fuel
     old_km, old_fuel, raw = previous
     old = json.loads(raw)
+    if "chapters" in old:
+        # Zkrácená aktualizace může obsahovat pouze souhrn, zachováme známé události.
+        chapters = {(event["time"], event["duration"]): event for event in old["chapters"]}
+        chapters.update(
+            {(event["time"], event["duration"]): event for event in info.get("chapters", [])}
+        )
+        info["chapters"] = list(chapters.values())
     for field, key in (
         ("Duration", "trip_duration"),
         ("Distance", "trip_distance"),
@@ -167,6 +179,7 @@ class TripStore:
 
             """)
             create_heatmap_schema(db)
+            trip_book.create_book_schema(db)
             db.execute("INSERT INTO owner VALUES (?)", (self.account,))
             db.execute(f"PRAGMA user_version={SCHEMA}")
 
@@ -175,7 +188,7 @@ class TripStore:
         # mode=rw nedovolí opožděné úloze znovu založit právě smazaný soubor.
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)) as db, db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in ((1, 2, 3, 4, SCHEMA) if upgrade else (SCHEMA,)) or db.execute(
+            if version not in ((1, 2, 3, 4, 5, SCHEMA) if upgrade else (SCHEMA,)) or db.execute(
                 "SELECT account FROM owner"
             ).fetchall() != [(self.account,)]:
                 raise ArchiveError("Neznámá verze archivu jízd nebo nesprávný účet.")
@@ -191,6 +204,7 @@ class TripStore:
                 if version in (3, 4):
                     create_heat_edges(db)
                 if version < SCHEMA:
+                    trip_book.create_book_schema(db)
                     db.execute(f"PRAGMA user_version={SCHEMA}")
             yield db
 
@@ -409,8 +423,23 @@ class TripStore:
         bounds=None,
         consumption_min_km=None,
         min_km=None,
+        view="visible",
+        tag=None,
     ):
-        where = "car=?"
+        source = "book_entries"
+        where = "e.car=?"
+        if view == "parts":
+            source = "(SELECT trips.*,0 AS joined FROM trips)"
+        elif view == "hidden":
+            source = """(
+                SELECT t.*,0 AS joined FROM trips t JOIN book_hidden h ON t.car=h.car AND t.id=h.id
+                UNION ALL
+                SELECT j.car,j.id,min(t.start),max(t.end),sum(t.km),sum(t.fuel),NULL,1
+                FROM book_journeys j JOIN book_hidden h ON j.car=h.car AND j.id=h.id
+                JOIN book_members m ON m.car=j.car AND m.journey=j.id
+                JOIN trips t ON t.car=m.car AND t.id=m.trip
+                GROUP BY j.car,j.id
+            )"""
         args = [car]
         if bounds is not None:
             where += " AND start>=? AND start<?"
@@ -421,38 +450,74 @@ class TripStore:
         if thresholds:
             where += " AND km>?"
             args.append(max(thresholds))
+        clause, values = trip_book.tag_condition(tag)
+        where += clause
+        args.extend(values)
         with self.connect() as db:
             # Filtr patří před stránkování i výběr nejnovějších 50 záznamů.
             db.execute("BEGIN")
             total = (
-                db.execute(f"SELECT count(*) FROM trips WHERE {where}", args).fetchone()[0]
+                db.execute(f"SELECT count(*) FROM {source} e WHERE {where}", args).fetchone()[0]
                 if bounds is not None
                 else None
             )
             rows = db.execute(
-                f"SELECT id,info FROM trips WHERE {where} ORDER BY start DESC,id LIMIT ? OFFSET ?",
+                f"SELECT id,info,joined FROM {source} e WHERE {where} ORDER BY start DESC,id LIMIT ? OFFSET ?",
                 (*args, limit + 1, offset),
             ).fetchall()
             result = []
-            for trip_id, info in rows[:limit]:
-                record = json.loads(info)
-                record["trip_id"] = trip_id
+            for trip_id, info, joined in rows[:limit]:
+                if joined:
+                    record = trip_book.journey_record(
+                        db, car, trip_id, trip_book.legs(db, car, trip_id, hidden=view == "hidden")
+                    )
+                else:
+                    record = json.loads(info)
+                    record.pop("chapters", None)
+                    record["trip_id"] = trip_id
+                    if tags := trip_book.trip_tags(db, car, trip_id):
+                        record["tag_ids"] = tags
+                    if view != "visible":
+                        membership = db.execute(
+                            "SELECT journey FROM book_members WHERE car=? AND trip=?",
+                            (car, trip_id),
+                        ).fetchone()
+                        record["journey_id"] = membership[0] if membership else None
+                        record["hidden"] = bool(
+                            db.execute(
+                                "SELECT 1 FROM book_excluded WHERE car=? AND id=?", (car, trip_id)
+                            ).fetchone()
+                        )
                 if not include_route:
                     record.pop("start", None)
                     record.pop("end", None)
                     if not include_polyline:
                         record.pop("polyline", None)
                 result.append(record)
+            tags = trip_book.labels(db)
             return {
                 "trips": result,
+                **({"tags": tags} if tags else {}),
                 "more": len(rows) > limit,
                 **({"total": total} if total is not None else {}),
                 **self._status(db, car),
             }
 
-    def _period_summary(self, car, now, period, limit, offset, summarize):
+    def edit_book(self, car, *args, **kwargs):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return trip_book.edit(db, car, *args, **kwargs)
+
+    def excluded(self, car):
+        with self.connect() as db:
+            return {
+                row[0] for row in db.execute("SELECT id FROM book_excluded WHERE car=?", (car,))
+            }
+
+    def _period_summary(self, car, now, period, limit, offset, summarize, tag):
         dates = periods(now.date(), period == "month", limit, offset)
         edges = period_edges(dates, now.tzinfo)
+        clause, args = trip_book.tag_condition(tag)
         with self.connect() as db:
             db.execute("BEGIN")
             groups = [
@@ -460,18 +525,26 @@ class TripStore:
                 for i, day in enumerate(dates[:-1])
             ]
             older = db.execute(
-                "SELECT 1 FROM trips WHERE car=? AND start<? LIMIT 1", (car, edges[0])
+                f"SELECT 1 FROM book_entries e WHERE car=? AND start<? {clause} LIMIT 1",
+                (car, edges[0], *args),
             ).fetchone()
-            return {"periods": groups, "more": bool(older), **self._status(db, car)}
+            tags = trip_book.labels(db)
+            return {
+                "periods": groups,
+                "more": bool(older),
+                **({"tags": tags} if tags else {}),
+                **self._status(db, car),
+            }
 
-    def consumption(self, car, now, period, limit, offset, min_km):
+    def consumption(self, car, now, period, limit, offset, min_km, tag=None):
+        clause, args = trip_book.tag_condition(tag)
+
         def summarize(db, bounds):
             count, km, fuel, missing = db.execute(
-                """
-                SELECT count(fuel), sum(CASE WHEN fuel IS NOT NULL THEN km END), sum(fuel),
-                       count(*)-count(fuel)
-                FROM trips WHERE car=? AND start>=? AND start<? AND km>?""",
-                (*bounds, min_km),
+                f"""
+                SELECT count(fuel), sum(fuel_km), sum(fuel), count(*)-count(fuel)
+                FROM book_entries e WHERE car=? AND start>=? AND start<? AND km>? {clause}""",
+                (*bounds, min_km, *args),
             ).fetchone()
             return {
                 "count": count,
@@ -481,22 +554,24 @@ class TripStore:
                 "average": 100 * fuel / km if km else None,
             }
 
-        return self._period_summary(car, now, period, limit, offset, summarize)
+        return self._period_summary(car, now, period, limit, offset, summarize, tag)
 
-    def distance(self, car, now, period, limit, offset):
+    def distance(self, car, now, period, limit, offset, tag=None):
+        clause, args = trip_book.tag_condition(tag)
+
         def summarize(db, bounds):
             count, km, missing = db.execute(
-                """
+                f"""
                 SELECT count(km), sum(km), count(*)-count(km)
                 FROM (
                     SELECT CASE WHEN km >= 0 THEN km END AS km
-                    FROM trips WHERE car=? AND start>=? AND start<?
+                    FROM book_entries e WHERE car=? AND start>=? AND start<? {clause}
                 )""",
-                bounds,
+                (*bounds, *args),
             ).fetchone()
             return {"count": count, "missing": missing, "distance": km if count or missing else 0}
 
-        return self._period_summary(car, now, period, limit, offset, summarize)
+        return self._period_summary(car, now, period, limit, offset, summarize, tag)
 
     def save_samples(self, car, samples, changed_times=None):
         combined = {}
@@ -544,12 +619,29 @@ class TripStore:
                 queue_gps_changes(db, car, min(fixes), max(fixes))
             return changed
 
-    def history(self, car, start, live=False, trip_id=None, include_polyline=False, since=None):
+    def history(
+        self,
+        car,
+        start,
+        live=False,
+        trip_id=None,
+        include_polyline=False,
+        since=None,
+        include_chapters=False,
+    ):
         begin = start.timestamp()
         with self.connect() as db:
             result = []
             headings = []
             detail = {}
+            db.execute("BEGIN")
+            if not live and trip_id and trip_id.startswith("journey:"):
+                rows = trip_book.legs(db, car, trip_id)
+                if not rows or rows[0][1] != begin:
+                    return {"samples": []}
+                return self._journey_history(
+                    db, car, trip_id, rows, include_polyline, include_chapters
+                )
             if live:
                 end = datetime.now(UTC).timestamp()
                 if not 0 <= end - begin <= 48 * 3600:
@@ -590,19 +682,81 @@ class TripStore:
                         "Více jízd se stejným začátkem. Zadejte identifikátor jízdy."
                     )
                 end, info = matches[0]
-                if include_polyline:
-                    detail["polyline"] = json.loads(info).get("polyline")
-            rows = db.execute(
-                """SELECT time,speed,lat,lon,accuracy,fuel,km,heading FROM samples
-                WHERE car=? AND time BETWEEN ? AND ? ORDER BY time""",
-                (car, begin, end),
+                detail = self._history_detail(info, include_polyline, include_chapters)
+            return self._history_samples(db, car, begin, end, live, result, headings) | detail
+
+    @staticmethod
+    def _history_detail(raw, include_polyline, include_chapters):
+        info = json.loads(raw)
+        detail = {}
+        if include_polyline:
+            detail["polyline"] = info.get("polyline")
+        if include_chapters:
+            detail["chapters"] = info.get("chapters", [])
+        return detail
+
+    def _journey_history(self, db, car, trip, legs, polyline, include_chapters):
+        names = dict(
+            db.execute(
+                "SELECT after_trip,name FROM book_pause_names WHERE car=? AND journey=?",
+                (car, trip),
             )
-            for t, v, lat, lon, accuracy, fuel, km, heading in rows:
-                stamp = round(t * 1000)
-                if heading is not None:
-                    headings.append([stamp, heading])
-                if live and any(value is not None for value in (v, lat, fuel, km)):
-                    result.append([stamp, v, lat, lon, accuracy, fuel, km])
-                elif v is not None or lat is not None:
-                    result.append([stamp, v, lat, lon, accuracy])
-            return {"samples": result, "headings": headings, **detail}
+        )
+        ids = trip_book.original_ids(db, car, trip)
+        next_part = dict(pairwise(ids))
+        parts, chapters = [], []
+        for index, (part, begin, end, _, _, raw) in enumerate(legs):
+            detail = self._history_detail(raw, polyline, include_chapters)
+            chapters.extend(detail.pop("chapters", []))
+            data = self._history_samples(db, car, begin, end, False, [], [])
+            info = json.loads(raw)
+            parts.append(
+                {
+                    **data,
+                    **detail,
+                    "trip_id": part,
+                    "trip_start": trip_book.iso(begin),
+                    "trip_end": trip_book.iso(end),
+                    "trip_distance": info.get("trip_distance"),
+                }
+            )
+            if (
+                include_chapters
+                and index + 1 < len(legs)
+                and next_part.get(part) == legs[index + 1][0]
+                and (gap := legs[index + 1][1] - end) > 0
+            ):
+                location = info.get("end") or {}
+                chapters.append(
+                    {
+                        "kind": "pause",
+                        "time": trip_book.iso(end),
+                        "duration": gap,
+                        "after": part,
+                        "name": names.get(part),
+                        "latitude": location.get("latitude"),
+                        "longitude": location.get("longitude"),
+                    }
+                )
+        return {
+            "parts": parts,
+            "samples": [],
+            **({"chapters": chapters} if include_chapters else {}),
+        }
+
+    @staticmethod
+    def _history_samples(db, car, begin, end, live, result, headings):
+        rows = db.execute(
+            """SELECT time,speed,lat,lon,accuracy,fuel,km,heading FROM samples
+            WHERE car=? AND time BETWEEN ? AND ? ORDER BY time""",
+            (car, begin, end),
+        )
+        for t, v, lat, lon, accuracy, fuel, km, heading in rows:
+            stamp = round(t * 1000)
+            if heading is not None:
+                headings.append([stamp, heading])
+            if live and any(value is not None for value in (v, lat, fuel, km)):
+                result.append([stamp, v, lat, lon, accuracy, fuel, km])
+            elif v is not None or lat is not None:
+                result.append([stamp, v, lat, lon, accuracy])
+        return {"samples": result, "headings": headings}

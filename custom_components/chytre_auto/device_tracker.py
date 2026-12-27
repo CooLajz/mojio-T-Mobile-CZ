@@ -84,14 +84,29 @@ class CarTracker(CarEntity, TrackerEntity):
         )
         return result
 
-    async def async_get_consumption(self, limit, offset, period, min_km):
+    async def async_get_consumption(self, limit, offset, period, min_km, tag=None):
         return await self._read(
-            self.coordinator.archive.store.consumption, dt_util.now(), period, limit, offset, min_km
+            self.coordinator.archive.store.consumption,
+            dt_util.now(),
+            period,
+            limit,
+            offset,
+            min_km,
+            tag,
         )
 
-    async def async_get_distance(self, limit, offset, period):
+    async def async_get_distance(self, limit, offset, period, tag=None):
         return await self._read(
-            self.coordinator.archive.store.distance, dt_util.now(), period, limit, offset
+            self.coordinator.archive.store.distance, dt_util.now(), period, limit, offset, tag
+        )
+
+    async def async_edit_trips(
+        self, operation, target=None, trips=(), name=None, color=None, tags=(), after=None
+    ):
+        if not self.available:
+            raise HomeAssistantError("Vozidlo není dostupné.")
+        return await self.coordinator.archive.edit_book(
+            self.car_id, operation, target, trips, name, color, tags, after
         )
 
     async def async_update_heatmap(self):
@@ -128,7 +143,13 @@ class CarTracker(CarEntity, TrackerEntity):
         await self.coordinator.archive.resync(self.car_id, bounds)
 
     async def async_get_trip_history(
-        self, trip_start, live=False, trip_id=None, include_polyline=False, since=None
+        self,
+        trip_start,
+        live=False,
+        trip_id=None,
+        include_polyline=False,
+        since=None,
+        include_chapters=False,
     ):
         when = timestamp(trip_start)
         if not when:
@@ -140,7 +161,13 @@ class CarTracker(CarEntity, TrackerEntity):
             )
         await self.coordinator.archive.flush()
         return await self._read(
-            self.coordinator.archive.store.history, when, live, trip_id, include_polyline, after
+            self.coordinator.archive.store.history,
+            when,
+            live,
+            trip_id,
+            include_polyline,
+            after,
+            include_chapters,
         )
 
     async def async_get_trips(
@@ -154,6 +181,8 @@ class CarTracker(CarEntity, TrackerEntity):
         consumption_min_km=None,
         min_km=None,
         known_key=None,
+        view="visible",
+        tag=None,
     ):
         try:
             bounds = period_bounds(period, dt_util.now().tzinfo) if period is not None else None
@@ -165,6 +194,8 @@ class CarTracker(CarEntity, TrackerEntity):
         current = car.vehicle.get("CurrentTrip") if car else None
         local = (
             completed_only
+            or view != "visible"
+            or tag is not None
             or bounds is not None
             or consumption_min_km is not None
             or min_km is not None
@@ -195,6 +226,8 @@ class CarTracker(CarEntity, TrackerEntity):
                 bounds,
                 consumption_min_km,
                 min_km,
+                view,
+                tag,
             )
             revision = archive.revision(self.car_id)
             key = f"{revision}/{query}"
@@ -202,13 +235,7 @@ class CarTracker(CarEntity, TrackerEntity):
                 return {**await self._read(archive.store.status), "key": key, "unchanged": True}
             result = await self._read(
                 archive.store.trips,
-                limit,
-                offset,
-                include_route,
-                include_polyline,
-                bounds,
-                consumption_min_km,
-                min_km,
+                *query,
             )
             result["key"] = key
             # Souběžný zápis mohl změnit jízdu mezi čtením SQLite a návratem
@@ -224,8 +251,10 @@ class CarTracker(CarEntity, TrackerEntity):
         if isinstance(current, dict):
             current = current.get("Id")
         records = []
+        archive = self.coordinator.archive
+        excluded = await archive.read(archive.store.excluded, self.car_id)
         for trip in trips:
-            if trip.get("Deleted"):
+            if trip.get("Deleted") or trip.get("Id") in excluded:
                 continue
             record = trip_details(trip, include_route, include_polyline=include_polyline)
             record["trip_id"] = trip.get("Id")

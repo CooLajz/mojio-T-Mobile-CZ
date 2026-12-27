@@ -520,6 +520,54 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         await hass.config_entries.async_remove(self.entry.entry_id)
         self.assertFalse(await hass.async_add_executor_job(path.exists))
 
+    async def test_trip_book_actions_use_local_archive(self):
+        hass = self.hass
+        tracker = self._id("location", "device_tracker")
+        archive = self.entry.runtime_data.archive
+        anchor = datetime(2026, 12, 25, 12, tzinfo=UTC)
+        records = [
+            {
+                "Id": f"leg-{i}",
+                "Completed": True,
+                "StartTimestamp": (anchor + timedelta(minutes=i)).isoformat(),
+                "EndTimestamp": (anchor + timedelta(minutes=i, seconds=30)).isoformat(),
+                "Distance": {"Unit": "Kilometers", "Value": 10},
+            }
+            for i in (1, 0)
+        ]
+        await archive.write(archive.store.save_page, "car", records)
+
+        async def call(service, **data):
+            response = await hass.services.async_call(
+                DOMAIN, service, {"entity_id": tracker, **data}, blocking=True, return_response=True
+            )
+            return response[tracker]
+
+        original = await call("get_trips", completed_only=True, period="2026-12-25")
+        joined = await call("edit_trips", operation="join", trips=["leg-0", "leg-1"], name="Výlet")
+        page = await call(
+            "get_trips", completed_only=True, period="2026-12-25", known_key=original["key"]
+        )
+        (trip,) = page["trips"]
+        self.assertEqual((trip["trip_id"], trip["trip_distance"]), (joined["id"], 20))
+        history = await call(
+            "get_trip_history",
+            trip_start=trip["trip_start"],
+            trip_id=trip["trip_id"],
+            include_chapters=True,
+        )
+        self.assertEqual(history["chapters"][0]["duration"], 30)
+        await call("edit_trips", operation="hide", target=trip["trip_id"])
+        self.assertEqual(
+            (await call("get_trips", completed_only=True, period="2026-12-25"))["trips"], []
+        )
+        hidden = await call("get_trips", view="hidden")
+        self.assertEqual(hidden["trips"][0]["trip_id"], trip["trip_id"])
+        await call("edit_trips", operation="restore", target=trip["trip_id"])
+        self.assertEqual(
+            len((await call("get_trips", completed_only=True, period="2026-12-25"))["trips"]), 1
+        )
+
     async def test_heatmap_action_reads_archive_without_mojio(self):
         hass = self.hass
         tracker = self._id("location", "device_tracker")

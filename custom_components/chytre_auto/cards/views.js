@@ -108,7 +108,7 @@ function picker(key, label, values, current, option) {
     .join("")}</select>${icon("down")}</label>`;
 }
 const duration = (t) => {
-  const min = Math.round((t.end - t.start) / 60000);
+  const min = Math.round((t.trip_duration ?? (t.end - t.start) / 1000) / 60);
   return min < 1
     ? "&lt; 1 min"
     : min >= 60
@@ -255,13 +255,15 @@ export function graph(card) {
   const groups = [];
   for (const s of samples) {
     if (s.interpolated) continue;
-    if (!groups.length || s.time - groups.at(-1).at(-1).time > MAX_GAP) groups.push([]);
+    if (!groups.length || s.breakBefore || s.time - groups.at(-1).at(-1).time > MAX_GAP)
+      groups.push([]);
     groups.at(-1).push(s);
   }
   const gaps = groups
     .slice(1)
     .map(([after], i) => {
       const before = groups[i].at(-1);
+      if (after.breakBefore) return "";
       return `<line class="speed-gap" x1="${x(before.time)}" y1="${y(before.v)}" x2="${x(after.time)}" y2="${y(after.v)}"
         stroke="var(--muted)" stroke-opacity=".75" stroke-width="2" stroke-dasharray="4 4"/>`;
     })
@@ -500,10 +502,20 @@ function periodView(card) {
     ${archiveNotice(data)}`;
 }
 
+function tagPicker(feed) {
+  const tags = feed.book ? feed.current?.tags ?? feed.book.tags : feed.tags;
+  const selected = (feed.book ?? feed).tag;
+  if (!tags?.length) return "";
+  return `<label class="picker tag-picker"><select data-action="tag" aria-label="Filtrovat jízdy podle štítku">
+    <option value="">Všechny štítky</option>
+    ${tags.map((tag) => `<option value="${escape(tag.id)}" ${tag.id === selected ? "selected" : ""}>${escape(tag.name)}</option>`).join("")}
+    </select>${icon("down")}</label>`;
+}
+
 export function consumption(card) {
   const { feed, fmt, minimum, period, count } = card;
   const heading = `<header><div><h2>Spotřeba</h2><span>l/100 km</span></div>${picker("minimum", "Minimální délka jízdy", [0, 1, 5, 10, 20, 50], minimum, (v) => (v ? "Nad " + number(v, Number.isInteger(v) ? 0 : 1) + " km" : "Všechny"))}</header>
-    ${periodSwitch([...periodTabs, ["trip", "Jízdy"]], period, "Zobrazení spotřeby")}`;
+    ${periodSwitch([...periodTabs, ["trip", "Jízdy"]], period, "Zobrazení spotřeby")}${tagPicker(feed)}`;
   if (period !== "trip") return feed.current ? heading + periodView(card) : heading;
   const rows = economy(feed.trips, minimum, count);
   if (!rows.length)
@@ -532,7 +544,7 @@ export function consumption(card) {
 
 export function distance(card) {
   const heading = `<header><div><h2>Ujeté kilometry</h2><span>km</span></div></header>
-    ${periodSwitch(periodTabs, card.period, "Zobrazení ujetých kilometrů")}`;
+    ${periodSwitch(periodTabs, card.period, "Zobrazení ujetých kilometrů")}${tagPicker(card.feed)}`;
   return card.feed.current ? heading + periodView(card) : heading;
 }
 
@@ -585,10 +597,54 @@ function bookDistance(km) {
   return number(km, 1, " km");
 }
 
+function timeSpan(seconds) {
+  const total = Math.round(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const rest = total % 60;
+  const parts = [hours ? hours + " h" : "", minutes ? minutes + " min" : "",
+    rest ? rest + " s" : ""].filter(Boolean);
+  return parts.length ? parts.join(" ") : "0 s";
+}
+
+export function chapterTitle(chapter) {
+  return chapter.name || (chapter.kind === "idle" ? "Volnoběh" : "Zastávka");
+}
+
+export function chapters(card) {
+  const { feed, fmt } = card;
+  const heading = `<header><div><h2>Kapitoly jízdy</h2>
+    ${feed.current ? `<span>${escape(feed.current.journey_name || fmt.period(feed.current))}</span>` : ""}</div></header>`;
+  if (!feed.chapters.length) return heading + '<div class="empty">Pro vybranou jízdu nejsou uložené kapitoly.</div>';
+  return heading + `<div class="chapter-list">${feed.chapters.map((chapter, i) =>
+    `<div class="chapter-row"><button data-chapter="${i}"><span class="chapter-icon">${icon(chapter.kind === "idle" ? "clock" : "pin")}</span>
+      <span><strong>${escape(chapterTitle(chapter))}</strong><small>${fmt.label(chapter.stamp)} · ${fmt.seconds(chapter.stamp)}</small></span>
+      <b>${timeSpan(chapter.duration)}</b></button>
+      ${chapter.kind === "pause" && card.hass.user?.is_admin ? `<button data-name-pause="${i}" aria-label="Pojmenovat zastávku">Upravit</button>` : ""}</div>`,
+  ).join("")}</div>`;
+}
+
+function selectedDetails(feed) {
+  const trip = feed.current;
+  const tags = (feed.tags ?? []).filter(({ id }) => trip.tag_ids?.includes(id));
+  if (!trip.parts && !tags.length) return "";
+  return `<div class="selected-trip">
+    ${trip.parts ? `<strong>${escape(trip.journey_name)}</strong>
+      <span>${trip.visible_parts}/${trip.parts.length} částí · Doba jízdy ${timeSpan(trip.trip_duration)} · Celkem ${timeSpan(trip.elapsed_duration)}</span>
+      ${trip.fuel_parts < trip.visible_parts ? `<small>Palivo doloženo u ${trip.fuel_parts}/${trip.visible_parts} částí (${bookDistance(trip.fuel_distance)}).</small>` : ""}` : ""}
+    ${tags.length ? `<div class="trip-tags">${tags.map((tag) =>
+      `<button class="trip-tag" data-tag="${escape(tag.id)}" aria-pressed="${feed.tag === tag.id}">
+        <i class="tag-dot" style="--tag-color:${escape(tag.color)}"></i>${escape(tag.name)}</button>`,
+      ).join("")}</div>` : ""}</div>`;
+}
+
 export function book(card) {
   const { feed, fmt, count } = card;
   const heading = `<header><h2>Kniha jízd</h2>${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}</header>`;
-  const filter = bookFilter(feed);
+  const filter = bookFilter(feed) + (card.hass?.user?.is_admin || feed.tags?.length
+    ? `<div class="book-tools">${tagPicker(feed)}
+      ${card.hass?.user?.is_admin ? '<button data-action="edit-book">Upravit</button><button data-action="hidden-trips">Skryté jízdy</button>' : ""}</div>`
+    : "");
   const minimum = feed.shownMinimum;
   const live = feed.liveEntry;
   const liveRow = live
@@ -624,7 +680,7 @@ export function book(card) {
     .slice(0, count)
     .map(
       (t, i) => `<button class="row" data-index="${i}" aria-pressed="${feed.current === t}">
-    <span>${fmt.period(t, '<br class="date-break"> ')}</span><span>${bookDistance(t.trip_distance)}</span><span>${duration(t)}</span>
+    <span>${t.journey_name ? `<strong>${escape(t.journey_name)}</strong><small>${fmt.period(t)}</small>` : fmt.period(t, '<br class="date-break"> ')}</span><span>${bookDistance(t.trip_distance)}</span><span>${duration(t)}</span>
     <span>${number(t.trip_consumption, 1)}<small>${Number.isFinite(t.trip_consumption) ? " l/100 km" : ""}</small></span>
     <span>${litres(t.trip_fuel_used)}</span>${icon("next")}</button>`,
     )
@@ -632,6 +688,7 @@ export function book(card) {
   return (
     heading +
     filter +
+    selectedDetails(feed) +
     map +
     `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>
     <div class="entries">${liveRow}${rows}</div></div>

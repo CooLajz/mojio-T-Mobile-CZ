@@ -68,6 +68,55 @@ export function checkTripEnd(feed, value) {
 }
 
 // Souhrny si ponechají vlastní stránku. Pouze výběr sloupce se sdílí s knihou vozu.
+export async function bookAction(hass, entity, service, service_data) {
+  const result = await hass.callWS({
+    type: "call_service", domain: "chytre_auto", service, service_data,
+    target: { entity_id: entity }, return_response: true,
+  });
+  const data = result.response?.[entity];
+  if (!data) throw Error("Chybí odpověď archivu.");
+  return data;
+}
+
+function trackDetail(trip, { readings, polyline, writeError }) {
+  const detail = { route: decodeRoute(polyline ?? trip.polyline) };
+  const data = measurements(readings, trip);
+  detail.approximate = data.approximate;
+  detail.positions = data.positions.filter((p) => !(p.accuracy > 50));
+  if (detail.route.length < 2) {
+    Object.assign(detail, recordedRoute(data.positions, data.samples));
+  } else {
+    const snap = routeMatcher(detail.route);
+    detail.lines = matchRoute(detail.route, data.samples, snap);
+    detail.positions = matchReplay(detail.route, detail.positions, snap);
+  }
+  detail.speedPeak = measuredPeak(data.samples);
+  detail.samples = timeline(data.samples, detail.lines);
+  if (writeError) detail.historyError = true;
+  return detail;
+}
+
+export function journeyDetail(parts) {
+  const detail = { route: [], segments: [], positions: [], samples: [], lines: [] };
+  for (const part of parts) {
+    const trip = tripsFrom([{ ...part, completed: true }])[0];
+    if (!trip) continue;
+    const track = trackDetail(trip, part);
+    for (const key of ["positions", "samples"]) {
+      // Nepropojujeme poslední a první bod různých jízd ani při krátké pauze.
+      const rows = track[key].filter((row) => row.time > (detail[key].at(-1)?.time ?? -Infinity));
+      if (rows.length && detail[key].length) rows[0] = { ...rows[0], breakBefore: true };
+      detail[key].push(...rows);
+    }
+    for (const key of ["route", "lines"]) detail[key].push(...track[key]);
+    detail.segments.push(...(track.segments ?? [track.route]).filter((segment) => segment.length));
+    if (Number.isFinite(track.speedPeak))
+      detail.speedPeak = Math.max(detail.speedPeak ?? 0, track.speedPeak);
+    detail.approximate ||= track.approximate;
+  }
+  return detail;
+}
+
 export class PeriodFeed {
   constructor(card, book) {
     this.card = card;
@@ -119,6 +168,7 @@ export class PeriodFeed {
     const { entity, kind, period, minimum, count } = card;
     const service_data = { period, limit: count, offset };
     if (kind === "spotreba") service_data.min_km = minimum;
+    if (this.book.tag) service_data.tag = this.book.tag;
     try {
       const result = await this.hass.callWS({
         type: "call_service",
@@ -135,6 +185,8 @@ export class PeriodFeed {
         this.book.setFilter(null);
       const signature = JSON.stringify([
         data.periods,
+        data.tags,
+        this.book.tag,
         data.more,
         data.complete,
         data.online,
@@ -202,6 +254,7 @@ class Feed {
     this.cards = new Set();
     this.summaries = new Set();
     this.filter = null;
+    this.tags = [];
     this.minimum = 0;
     this.listId = 0;
     this.historyId = 0;
@@ -216,7 +269,7 @@ class Feed {
   }
   get detailActive() {
     for (const card of this.cards)
-      if (card.active !== false && (card.kind === "jizdy" || card.kind === "rychlost")) return true;
+      if (card.active !== false && ["jizdy", "rychlost", "kapitoly"].includes(card.kind)) return true;
     return false;
   }
   get colorMaximum() {
@@ -234,7 +287,7 @@ class Feed {
   }
   liveForPage(filter, offset, minimum) {
     const item = this.liveItem;
-    return !filter && offset === 0 && (!minimum || item?.trip_distance > minimum) ? item : null;
+    return !this.tag && !filter && offset === 0 && (!minimum || item?.trip_distance > minimum) ? item : null;
   }
   get liveEntry() {
     return this.liveForPage(this.shownFilter, this.offset, this.shownMinimum);
@@ -403,6 +456,7 @@ class Feed {
     this.playhead = null;
     this.playbackSample = null;
     this.positions = [];
+    this.chapters = [];
     this.segments = null;
     this.liveSamples = null;
     this.samples = [];
@@ -489,6 +543,18 @@ class Feed {
     this.more = false;
     this.clearHistory();
   }
+  setTag(tag) {
+    if (this.tag === tag) return;
+    this.tag = tag;
+    this.refreshAfterEdit();
+  }
+  refreshAfterEdit(preferred) {
+    this.preferredTrip = preferred;
+    this.pageKey = null;
+    this.historyRequested = false;
+    this.reloadFirstPage();
+    for (const summary of this.summaries) summary.load(0);
+  }
   setFilter(next) {
     const previous = this.filter;
     if (previous === next) return;
@@ -534,11 +600,25 @@ class Feed {
     for (const c of this.cards) if (!liveOnly || c.kind !== "spotreba") renderCard(c);
   }
   seek(time, keepVisible = false) {
-    if (!this.positions.length) return;
+    if (!this.positions.length && !this.chapters.length) return;
     this.playhead = time;
-    this.playbackSample = playbackSampleAt(this.positions, this.samples, time);
+    const pause = this.chapters.find(
+      (chapter) => chapter.kind === "pause" && chapter.point &&
+        time >= chapter.stamp && time < chapter.stamp + chapter.duration * 1000,
+    );
+    this.playbackSample = pause
+      ? { time, mapPoint: pause.point }
+      : playbackSampleAt(this.positions, this.samples, time);
     this.highlight(this.playbackSample, keepVisible);
     this.updatePlayback();
+  }
+  seekChapter(chapter) {
+    this.pause();
+    this.seek(chapter.stamp, true);
+    if (chapter.point) {
+      this.playbackSample = { ...this.playbackSample, mapPoint: chapter.point };
+      this.highlight(this.playbackSample, true);
+    }
   }
   play(rate) {
     if (this.positions.length < 2 || !this.detailActive) return;
@@ -547,10 +627,21 @@ class Feed {
       end = this.positions.at(-1).time;
     if (this.playhead == null || this.playhead >= end) this.seek(begin);
     this.playing = true;
-    const origin = this.playhead,
-      started = performance.now();
+    let origin = this.playhead;
+    const started = performance.now();
+    let previous = origin;
     const tick = (now) => {
-      const time = Math.min(end, origin + (now - started) * rate);
+      let time = Math.min(end, origin + (now - started) * rate);
+      if (this.skipPauses) {
+        for (const pause of this.chapters) {
+          const until = pause.stamp + pause.duration * 1000;
+          if (pause.kind === "pause" && time >= pause.stamp && previous < until && time < until) {
+            origin += until - time;
+            time = Math.min(end, until);
+          }
+        }
+      }
+      previous = time;
       this.seek(time);
       if (time < end) this.frame = requestAnimationFrame(tick);
       else this.pause();
@@ -581,9 +672,10 @@ class Feed {
     this.busy = true;
     const id = ++this.listId;
     const size = this.pageSize;
-    const { filter, minimum } = this;
+    const { filter, minimum, tag } = this;
     const pageChanging =
-      filter !== this.shownFilter || offset !== this.offset || minimum !== this.shownMinimum;
+      filter !== this.shownFilter || tag !== this.shownTag ||
+      offset !== this.offset || minimum !== this.shownMinimum;
     this.pageChanging = pageChanging;
     this.requestedOffset = offset;
     if (pageChanging) this.cancelSelection();
@@ -600,6 +692,7 @@ class Feed {
     )
       params.known_key = this.pageKey;
     if (minimum) params.min_km = minimum;
+    if (tag) params.tag = tag;
     if (filter) params.period = filter.period === "month" ? filter.key.slice(0, 7) : filter.key;
     try {
       const result = await this.hass.callWS({
@@ -640,6 +733,7 @@ class Feed {
         records.length === this.trips.length &&
         page.more === this.more &&
         page.total === this.total &&
+        JSON.stringify(page.tags ?? []) === JSON.stringify(this.tags) &&
         records.every((t, i) => t.history_key && t.history_key === this.trips[i].history_key);
       if ((params.known_key && page.unchanged && page.key === params.known_key) || identical) {
         Object.assign(this, status);
@@ -658,6 +752,8 @@ class Feed {
           trips: next,
           offset,
           shownFilter: filter,
+          shownTag: tag,
+          tags: page.tags ?? [],
           shownMinimum: minimum,
           more: page.more,
           total: page.total,
@@ -687,13 +783,15 @@ class Feed {
         this.resumeTrip ||
         (!pageChanging &&
           (this.pendingTrip || this.playhead != null || liveEntry || target !== this.trips[0]));
-      const selected =
+      const preferred = this.preferredTrip && next.find((t) => t.trip_id === this.preferredTrip);
+      this.preferredTrip = null;
+      const selected = preferred || (
         !pageChanging && target === liveEntry && liveEntry
           ? finished || liveEntry
           : (retain && matching) ||
             (selectLast ? next.at(-1) : next[0]) ||
             (!finished && liveEntry) ||
-            null;
+            null);
       const same =
         selected &&
         target &&
@@ -779,21 +877,22 @@ class Feed {
         () => id === this.historyId,
       );
       if (id !== this.historyId) return;
-      const { readings, polyline, writeError } = result;
-      if (polyline) detail.route = decodeRoute(polyline);
-      if (writeError) detail.historyError = true;
-      const data = measurements(readings, trip);
-      detail.approximate = data.approximate;
-      detail.positions = data.positions.filter((p) => !(p.accuracy > 50));
-      if (detail.route.length < 2) {
-        Object.assign(detail, recordedRoute(data.positions, data.samples));
-      } else {
-        const snap = routeMatcher(detail.route);
-        detail.lines = matchRoute(detail.route, data.samples, snap);
-        detail.positions = matchReplay(detail.route, detail.positions, snap);
+      Object.assign(detail, result.parts ? journeyDetail(result.parts) : trackDetail(trip, result));
+      if (result.writeError) detail.historyError = true;
+      detail.chapters = result.chapters
+        .map((chapter) => ({
+          ...chapter,
+          stamp: Date.parse(chapter.time),
+          point: Number.isFinite(chapter.latitude) && Number.isFinite(chapter.longitude)
+            ? [chapter.latitude, chapter.longitude] : null,
+        }))
+        .filter((chapter) => Number.isFinite(chapter.stamp) &&
+          chapter.stamp >= trip.start && chapter.stamp < trip.end)
+        .sort((a, b) => a.stamp - b.stamp);
+      if (!detail.route.length) {
+        detail.route = detail.chapters.map((chapter) => chapter.point).filter(Boolean);
+        detail.segments = [];
       }
-      detail.speedPeak = measuredPeak(data.samples);
-      detail.samples = timeline(data.samples, detail.lines);
     } catch {
       if (id !== this.historyId) return;
       detail.historyError = true;

@@ -210,7 +210,7 @@ export class HeatmapCard extends VisibleCard {
     const note = [];
     if (!data.updated) {
       note.push(
-        data.running ? "Počítá se první heatmapa." : "Spusťte akci Přepočítat heatmapu jízd.",
+        data.running ? "Probíhá přepočet heatmapy." : "Spusťte akci Přepočítat heatmapu jízd.",
       );
     } else {
       if (!hasLayer) note.push("V této vrstvě nejsou údaje za vybrané období.");

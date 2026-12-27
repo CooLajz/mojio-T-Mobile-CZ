@@ -328,6 +328,14 @@
         "consumption_min_km": {
           "name": "Pouze jízdy zahrnuté do průměru",
           "description": "Zadejte hranici délky v km. Zahrnou se pouze delší jízdy s údajem o spotřebě."
+        },
+        "tag": {
+          "name": "Identifikátor štítku",
+          "description": "Zahrne jízdy s tímto štítkem."
+        },
+        "view": {
+          "name": "Pohled do archivu",
+          "description": "Vyberte knihu jízd, skryté jízdy nebo původní záznamy."
         }
       }
     },
@@ -364,6 +372,10 @@
         "offset": {
           "name": "Přeskočit období",
           "description": "Počet posledních období, která se mají vynechat."
+        },
+        "tag": {
+          "name": "Identifikátor štítku",
+          "description": "Zahrne jízdy s tímto štítkem."
         }
       }
     },
@@ -382,6 +394,10 @@
         "offset": {
           "name": "Přeskočit období",
           "description": "Počet posledních období, která se mají vynechat."
+        },
+        "tag": {
+          "name": "Identifikátor štítku",
+          "description": "Zahrne jízdy s tímto štítkem."
         }
       }
     },
@@ -436,6 +452,44 @@
         "live": {
           "name": "Probíhající jízda",
           "description": "Načte měření od odjezdu včetně výchozí hodnoty čítačů."
+        },
+        "include_chapters": {
+          "name": "Zahrnout kapitoly",
+          "description": "Vrátí zaznamenaný volnoběh a zastávky mezi částmi spojené jízdy."
+        }
+      }
+    },
+    "edit_trips": {
+      "name": "Upravit knihu jízd",
+      "description": "Uloží změny spojených jízd, skrytí, štítků a názvů zastávek do místního archivu.",
+      "fields": {
+        "operation": {
+          "name": "Operace",
+          "description": "Vyberte požadovanou změnu."
+        },
+        "target": {
+          "name": "Identifikátor",
+          "description": "Identifikátor jízdy, spojené jízdy nebo štítku podle operace."
+        },
+        "trips": {
+          "name": "Části spojené jízdy",
+          "description": "Zadejte identifikátory dokončených jízd stejného vozidla."
+        },
+        "name": {
+          "name": "Název",
+          "description": "Název cesty, štítku nebo zastávky."
+        },
+        "color": {
+          "name": "Barva štítku",
+          "description": "Zadejte barvu ve formátu #RRGGBB."
+        },
+        "tags": {
+          "name": "Štítky",
+          "description": "Zadejte identifikátory štítků, které se mají k jízdě přiřadit."
+        },
+        "after": {
+          "name": "Předcházející jízda",
+          "description": "Identifikátor části spojené jízdy, která končí před pojmenovanou zastávkou."
         }
       }
     }
@@ -445,6 +499,25 @@
       "options": {
         "day": "Dny",
         "month": "Měsíce"
+      }
+    },
+    "book_view": {
+      "options": {
+        "visible": "Kniha jízd",
+        "hidden": "Skryté jízdy",
+        "parts": "Původní jízdy"
+      }
+    },
+    "book_operation": {
+      "options": {
+        "join": "Spojit jízdy",
+        "edit_journey": "Upravit spojenou jízdu",
+        "unjoin": "Rozpojit jízdu",
+        "hide": "Skrýt jízdu",
+        "restore": "Obnovit jízdu",
+        "set_tags": "Přiřadit štítky",
+        "save_tag": "Uložit štítek",
+        "name_pause": "Pojmenovat zastávku"
       }
     }
   }

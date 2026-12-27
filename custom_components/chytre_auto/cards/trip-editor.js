@@ -1,0 +1,185 @@
+import { bookAction } from "./feed.js";
+import { escape } from "./views.js";
+
+export function openTripEditor(card, { hidden = false, chapter } = {}) {
+  const feed = card.feed;
+  const dialog = document.createElement("dialog");
+  dialog.className = "trip-editor";
+  dialog.setAttribute("aria-label", hidden ? "Skryté jízdy" : "Upravit knihu jízd");
+  const trip = feed.current?.active ? null : feed.current;
+  const journey = trip?.journey_name ? trip : null;
+  let tags = feed.tags ?? [];
+  const checked = new Set(journey?.parts ?? []);
+  const selectedTags = new Set(trip?.own_tag_ids ?? trip?.tag_ids ?? []);
+  let mode = chapter ? "pause" : hidden ? "hidden" : "edit";
+  let offset = 0, page, busy = false, error = "";
+  let name = journey?.journey_name ?? "";
+  let tagName = "", tagColor = "#38e6c6", tagId = "";
+  const action = (service, data) => bookAction(card.hass, card.entity, service, data);
+  const title = (row) => row.journey_name || card.fmt.period({
+    start: Date.parse(row.trip_start), end: Date.parse(row.trip_end),
+  });
+  const button = (operation, title, extra = "") =>
+    `<button type="button" data-edit="${operation}" ${extra}>${title}</button>`;
+
+  async function load(next = 0) {
+    await run(async () => {
+      page = await action("get_trips", {
+        view: mode === "hidden" ? "hidden" : "parts", limit: 20, offset: next,
+        completed_only: true,
+      });
+      offset = next;
+      tags = page.tags ?? [];
+    });
+  }
+
+  async function run(work) {
+    if (busy) return;
+    busy = true;
+    error = "";
+    dialog.setAttribute("aria-busy", "true");
+    for (const element of dialog.querySelectorAll("button,input,select")) element.disabled = true;
+    try {
+      await work();
+    } catch (problem) {
+      error = problem?.message || "Úpravu knihy jízd se nepodařilo provést.";
+    } finally {
+      busy = false;
+      dialog.removeAttribute("aria-busy");
+      if (dialog.open) render();
+    }
+  }
+
+  async function mutate(operation, fields = {}, refresh = false) {
+    await run(async () => {
+      const result = await action("edit_trips", { operation, ...fields });
+      feed.refreshAfterEdit(operation === "join" || operation === "edit_journey" ? result.id : trip?.trip_id);
+      if (operation === "save_tag") {
+        tags = result.tags;
+        selectedTags.add(result.id);
+        tagId = tagName = "";
+      } else if (refresh) {
+        const view = mode === "hidden" ? "hidden" : "parts";
+        page = await action("get_trips", { view, limit: 20, offset, completed_only: true });
+        if (!page.trips.length && offset) {
+          offset -= 20;
+          page = await action("get_trips", { view, limit: 20, offset, completed_only: true });
+        }
+      } else {
+        dialog.close();
+      }
+    });
+  }
+
+  function tagFields() {
+    return `<section><h3>Štítky</h3>
+      ${trip && tags.length ? `<div class="tag-options">${tags.map((tag) =>
+        `<label><input type="checkbox" data-label="${escape(tag.id)}" ${selectedTags.has(tag.id) ? "checked" : ""}>
+          <span class="tag-dot" style="--tag-color:${escape(tag.color)}"></span>${escape(tag.name)}</label>`,
+      ).join("")}</div>${button("labels", "Uložit štítky jízdy")}` : ""}
+      <div class="tag-form">
+        <label>Štítek<select data-field="tagId"><option value="">Nový štítek</option>
+          ${tags.map((tag) => `<option value="${escape(tag.id)}" ${tagId === tag.id ? "selected" : ""}>${escape(tag.name)}</option>`).join("")}</select></label>
+        <label>Název<input data-field="tagName" maxlength="80" value="${escape(tagName)}"></label>
+        <label>Barva<input data-field="tagColor" type="color" value="${escape(tagColor)}"></label>
+        ${button("save_tag", "Uložit štítek")}
+      </div></section>`;
+  }
+
+  function rows() {
+    if (!page) return `<p>${error ? button("retry", "Zkusit znovu") : "Načítání jízd…"}</p>`;
+    const entries = page.trips.map((row) => {
+      const label = escape(title(row));
+      const distance = Number.isFinite(row.trip_distance)
+        ? row.trip_distance.toLocaleString("cs-CZ", { maximumFractionDigits: 2 }) + " km"
+        : "—";
+      const id = escape(row.trip_id);
+      if (mode === "hidden") return `<div class="edit-row"><span>${label} · ${distance}</span>
+        ${button("restore", "Obnovit", `data-id="${id}"`)}</div>`;
+      const member = row.journey_id;
+      const available = member ? member === journey?.trip_id : !row.hidden;
+      return `<div class="edit-row"><label><input type="checkbox" data-trip="${id}"
+          ${checked.has(row.trip_id) ? "checked" : ""} ${available ? "" : "disabled"}>
+        <span>${label} · ${distance}${row.hidden ? " · skrytá" : member && !available ? " · spojená" : ""}</span></label>
+        ${member === journey?.trip_id && member && !row.hidden ? button("hide", "Skrýt", `data-id="${id}"`) : ""}</div>`;
+    }).join("");
+    return `<div class="edit-list">${entries || "<p>Žádné jízdy k zobrazení.</p>"}</div>
+      ${offset || page.more ? `<div class="edit-actions">
+        ${button("newer", "Novější", offset ? "" : "disabled")}
+        ${button("older", "Starší", page.more ? "" : "disabled")}</div>` : ""}`;
+  }
+
+  function render() {
+    const current = dialog.getRootNode().activeElement;
+    const focus = current?.dataset.edit;
+    const scroll = dialog.querySelector(".edit-list")?.scrollTop ?? 0;
+    dialog.innerHTML = `<header><h2>${mode === "hidden" ? "Skryté jízdy" : mode === "pause" ? "Název zastávky" : "Upravit knihu jízd"}</h2>
+      ${button("close", "Zavřít")}</header>
+      ${error ? `<p class="edit-error" role="alert">${escape(error)}</p>` : ""}
+      ${mode === "pause"
+        ? `<label>Název zastávky<input data-field="name" maxlength="80" value="${escape(name)}" autofocus></label>
+           <div class="edit-actions">${button("name_pause", "Uložit")}</div>`
+        : mode === "hidden" ? rows() : `
+        ${trip ? `<section><h3>${escape(title(trip))}</h3>
+          <div class="edit-actions">${button("hide", "Skrýt jízdu", `data-id="${escape(trip.trip_id)}"`)}
+            ${journey ? button("unjoin", "Rozpojit jízdu") : ""}</div></section>` : ""}
+        <section><h3>${journey ? "Části spojené jízdy" : "Spojit jízdy"}</h3>
+          <label>Název cesty<input data-field="name" maxlength="80" value="${escape(name)}"></label>
+          ${rows()}
+          <div class="edit-actions"><span class="selected-count">Vybráno ${checked.size}</span>
+            ${button("join", journey ? "Uložit spojenou jízdu" : "Spojit vybrané jízdy", checked.size < 2 ? "disabled" : "")}</div>
+        </section>${tagFields()}`}`;
+    const list = dialog.querySelector(".edit-list");
+    if (list) list.scrollTop = scroll;
+    if (focus) dialog.querySelector(`[data-edit="${focus}"]`)?.focus({ preventScroll: true });
+  }
+
+  dialog.addEventListener("input", (event) => {
+    const input = event.target;
+    const { field } = input.dataset;
+    if (field === "name") name = input.value;
+    if (field === "tagName") tagName = input.value;
+    if (field === "tagColor") tagColor = input.value;
+    if (field === "tagId") {
+      tagId = input.value;
+      const tag = tags.find(({ id }) => id === tagId);
+      dialog.querySelector('[data-field="tagName"]').value = tagName = tag?.name ?? "";
+      dialog.querySelector('[data-field="tagColor"]').value = tagColor = tag?.color ?? "#38e6c6";
+    }
+    const selected = input.dataset.trip ? checked : selectedTags;
+    const id = input.dataset.trip ?? input.dataset.label;
+    if (!id) return;
+    if (input.checked) selected.add(id);
+    else selected.delete(id);
+    if (input.dataset.trip) {
+      dialog.querySelector(".selected-count").textContent = "Vybráno " + checked.size;
+      dialog.querySelector('[data-edit="join"]').disabled = checked.size < 2;
+    }
+  });
+
+  dialog.addEventListener("click", (event) => {
+    const { edit, id } = event.target.closest("button")?.dataset ?? {};
+    if (edit === "close") dialog.close();
+    if (edit === "retry") load(offset);
+    if (edit === "older" || edit === "newer") load(offset + (edit === "older" ? 20 : -20));
+    if (edit === "join") mutate(journey ? "edit_journey" : "join", {
+      ...(journey ? { target: journey.trip_id } : {}), name, trips: [...checked],
+    });
+    if (edit === "hide" || edit === "restore") mutate(edit, { target: id }, mode === "hidden" || id !== trip?.trip_id);
+    if (edit === "unjoin") mutate("unjoin", { target: trip.trip_id });
+    if (edit === "save_tag") mutate(edit, { name: tagName, color: tagColor, ...(tagId ? { target: tagId } : {}) });
+    if (edit === "labels") mutate("set_tags", { target: trip.trip_id, tags: [...selectedTags] });
+    if (edit === "name_pause") mutate(edit, { target: trip.trip_id, after: chapter.after, name });
+  });
+
+  if (chapter) name = chapter.name ?? "";
+  const trigger = card.shadowRoot.activeElement;
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    trigger?.focus({ preventScroll: true });
+  }, { once: true });
+  card.shadowRoot.append(dialog);
+  render();
+  dialog.showModal();
+  if (!chapter) load();
+}

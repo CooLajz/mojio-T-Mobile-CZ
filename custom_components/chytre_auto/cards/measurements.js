@@ -229,7 +229,8 @@ export function speedGapAt(samples, time) {
   const index = firstSampleAtOrAfter(samples, time);
   const before = samples[index - 1],
     after = samples[index];
-  if (!before || !after || time >= after.time || after.time - before.time <= MAX_GAP) return null;
+  if (!before || !after || time >= after.time ||
+      (!after.breakBefore && after.time - before.time <= MAX_GAP)) return null;
   return { before, after };
 }
 
@@ -239,7 +240,7 @@ function interpolatedSpeedAt(samples, time) {
     after = samples[index];
   if (!before || !after || time === after.time) return sampleAt(samples, time)?.v;
   const elapsed = after.time - before.time;
-  if (elapsed > MAX_GAP) return undefined;
+  if (after.breakBefore || elapsed > MAX_GAP) return undefined;
   const fraction = (time - before.time) / elapsed;
   return before.v + (after.v - before.v) * fraction;
 }
@@ -427,7 +428,7 @@ export function positionAt(positions, time) {
   const a = positions[lo - 1],
     b = positions[lo];
   if (!a) return null;
-  if (b && b.time - a.time <= MAX_GAP && !(a.accuracy > MAX_OFFSET || b.accuracy > MAX_OFFSET)) {
+  if (b && !b.breakBefore && b.time - a.time <= MAX_GAP && !(a.accuracy > MAX_OFFSET || b.accuracy > MAX_OFFSET)) {
     const fraction = (time - a.time) / (b.time - a.time);
     if (a.path) {
       const along = pathPosition(a.path, fraction);
@@ -438,7 +439,7 @@ export function positionAt(positions, time) {
   if (time !== a.time) return null;
   const previous = positions[lo - 2];
   const reached = previous?.path ? pathPosition(previous.path, 1).heading : course(previous, a);
-  return { point: a.point, heading: reached ?? a.heading };
+  return { point: a.point, heading: a.breakBefore ? a.heading : reached ?? a.heading };
 }
 
 export function measurements(states, trip) {

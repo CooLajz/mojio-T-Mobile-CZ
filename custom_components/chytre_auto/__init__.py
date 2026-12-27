@@ -52,6 +52,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
     heatmap_actions = ("update_heatmap", "reset_heatmap")
     for action in (
         "get_trips",
+        "edit_trips",
         "resync_trips",
         "get_activities",
         *summaries,
@@ -69,6 +70,8 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             )
         if action in summaries:
             fields[vol.Optional("period", default="day")] = vol.In(["day", "month"])
+        if action in (*summaries, "get_trips"):
+            fields[vol.Optional("tag")] = cv.string
         if action == "get_consumption":
             fields[vol.Optional("min_km", default=1.0)] = vol.All(
                 vol.Coerce(float), vol.Range(min=0, max=10000)
@@ -80,11 +83,13 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
                 vol.Optional("trip_id"): cv.string,
                 vol.Optional("include_polyline", default=False): cv.boolean,
                 vol.Optional("since"): cv.string,
+                vol.Optional("include_chapters", default=False): cv.boolean,
             }
         if action == "resync_trips":
             fields = {vol.Required("period"): cv.string}
         if action == "get_trips":
             fields[vol.Optional("known_key")] = cv.string
+            fields[vol.Optional("view", default="visible")] = vol.In(["visible", "hidden", "parts"])
             fields[vol.Optional("period")] = cv.string
             for distance_filter in ("min_km", "consumption_min_km"):
                 fields[vol.Optional(distance_filter)] = vol.All(
@@ -113,6 +118,27 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             }
         if action in heatmap_actions:
             fields = {}
+        if action == "edit_trips":
+            fields = {
+                vol.Required("operation"): vol.In(
+                    [
+                        "join",
+                        "edit_journey",
+                        "unjoin",
+                        "hide",
+                        "restore",
+                        "set_tags",
+                        "save_tag",
+                        "name_pause",
+                    ]
+                ),
+                vol.Optional("target"): cv.string,
+                vol.Optional("trips", default=list): vol.All([cv.string], vol.Length(max=100)),
+                vol.Optional("name"): vol.All(cv.string, vol.Length(max=80)),
+                vol.Optional("color"): cv.string,
+                vol.Optional("tags", default=list): vol.All([cv.string], vol.Length(max=100)),
+                vol.Optional("after"): cv.string,
+            }
         service.async_register_platform_entity_service(
             hass,
             DOMAIN,
@@ -122,7 +148,10 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             schema=fields,
             supports_response=SupportsResponse.NONE
             if action in (*heatmap_actions, "resync_trips")
+            else SupportsResponse.OPTIONAL
+            if action == "edit_trips"
             else SupportsResponse.ONLY,
+            admin_only=action == "edit_trips",
         )
     return True
 

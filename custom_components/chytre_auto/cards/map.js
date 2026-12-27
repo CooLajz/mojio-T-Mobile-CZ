@@ -108,8 +108,13 @@ function replayControls(card) {
   box.innerHTML = `<button class="replay-play" type="button" aria-label="Přehrát jízdu" title="Přehrát jízdu">▶</button>
     <input class="replay-time" type="range" min="0" step="any" aria-label="Čas přehrávání jízdy">
     <output>0:00</output>
-    <select aria-label="Rychlost přehrávání"><option value="1">1×</option><option value="5" selected>5×</option><option value="10">10×</option></select>`;
+    <select aria-label="Rychlost přehrávání"><option value="1">1×</option><option value="5" selected>5×</option><option value="10">10×</option></select>
+    <label class="skip-pauses" hidden><input type="checkbox"> Přeskočit zastávky</label>`;
   const button = box.querySelector("button");
+  box.querySelector(".skip-pauses input").onchange = (event) => {
+    card.feed.skipPauses = event.target.checked;
+    card.feed.updatePlayback();
+  };
   const input = box.querySelector("input");
   const rate = box.querySelector("select");
   button.onclick = () => {
@@ -216,6 +221,17 @@ export class TripMap {
     }
     this.tiles = node.querySelector(".tiles");
     this.svg = node.querySelector(".route");
+    this.svg.onclick = (event) => {
+      const index = event.target.closest("[data-chapter]")?.dataset.chapter;
+      if (index !== undefined) this.card.feed.seekChapter(this.card.feed.chapters[Number(index)]);
+    };
+    this.svg.onkeydown = (event) => {
+      if (!["Enter", " "].includes(event.key)) return;
+      const index = event.target.closest("[data-chapter]")?.dataset.chapter;
+      if (index === undefined) return;
+      event.preventDefault();
+      this.card.feed.seekChapter(this.card.feed.chapters[Number(index)]);
+    };
     this.error = node.querySelector(".tile-error");
     this.observer = new ResizeObserver(() => {
       if (
@@ -242,7 +258,7 @@ export class TripMap {
       };
     }
     node.onpointerdown = (e) => {
-      if (e.target.closest("button,a") || e.button !== 0 || !this.center || this.pointers.size >= 2)
+      if (e.target.closest("button,a,[data-chapter]") || e.button !== 0 || !this.center || this.pointers.size >= 2)
         return;
       node.setPointerCapture(e.pointerId);
       this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
@@ -485,6 +501,9 @@ export class TripMap {
     const { feed, fmt } = this.card;
     this.replay.hidden = this.live || feed.positions.length < 2;
     if (!this.replay.hidden) {
+      const skip = this.replay.querySelector(".skip-pauses");
+      skip.hidden = !feed.chapters?.some((chapter) => chapter.kind === "pause");
+      skip.querySelector("input").checked = !!feed.skipPauses;
       const start = feed.positions[0].time,
         end = feed.positions.at(-1).time;
       const button = this.replay.querySelector("button");
@@ -650,6 +669,29 @@ export class TripMap {
             <g class="course-car">${carIcon("currentColor")}</g>
             <circle class="course-dot" r="7" stroke="#fff" stroke-width="2.5"/></g>`
         : "");
+    if (!this.live && this.card.feed.chapters?.length) {
+      this.card.feed.chapters.forEach((chapter, i) => {
+        if (!chapter.point) return;
+        const [x, y] = this.screen(chapter.point);
+        const pin = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        pin.dataset.chapter = i;
+        pin.setAttribute("class", "chapter-pin");
+        pin.setAttribute("transform", `translate(${x} ${y - 14})`);
+        pin.setAttribute("role", "button");
+        pin.setAttribute("tabindex", "0");
+        const title = chapter.name || (chapter.kind === "idle" ? "Volnoběh" : "Zastávka");
+        const seconds = Math.round(chapter.duration);
+        const span = seconds >= 60 ? Math.round(seconds / 60) + " min" : seconds + " s";
+        const label = title + " · " + this.card.fmt.seconds(chapter.stamp) + " · " + span;
+        pin.setAttribute("aria-label", label);
+        pin.innerHTML = `<title></title><path d="M0 16L-6 7H6Z" fill="#19242b" stroke="#fff"/>
+          <circle r="10" fill="#19242b" stroke="#fff" stroke-width="1.5"/>
+          <path d="${chapter.kind === "idle" ? "M0-5v5l3 2" : "M-2-4v8m4-8v8"}"
+            stroke="${chapter.kind === "idle" ? "#ffc85e" : "#38e6c6"}" stroke-width="2" fill="none"/>`;
+        pin.querySelector("title").textContent = label;
+        this.svg.append(pin);
+      });
+    }
     this.drawMarker(this.selectedSample);
   }
   drawRoute() {
@@ -742,7 +784,7 @@ export class TripMap {
       const from = positions[i - 1],
         to = positions[i];
       const elapsed = to.time - from.time;
-      if (elapsed <= 0 || elapsed > MAX_GAP) continue;
+      if (to.breakBefore || elapsed <= 0 || elapsed > MAX_GAP) continue;
       // Výběr sleduje geometrii přehrávání i na úseku bez zaznamenané rychlosti.
       const path = from.path?.points ?? [from.point, to.point];
       const fractions = from.path?.fractions ?? [0, 1];

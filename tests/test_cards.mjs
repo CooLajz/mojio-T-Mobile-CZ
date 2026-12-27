@@ -1,3 +1,4 @@
+import { journeyDetail } from "../custom_components/chytre_auto/cards/feed.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -2450,4 +2451,29 @@ test("Skrytá heatmapa odmítne opožděný výsledek, beze změny klíče nekre
   await updated;
   assert.equal(renders, 2);
   heat.suspend();
+});
+
+test("spojená jízda neinterpoluje přes krátkou zastávku", () => {
+  const part = (seconds, speed, lat) => {
+    const start = Date.UTC(2026, 11, 25, 16, 0, seconds);
+    const attributes = (i) => ({
+      speed_kmh: speed,
+      speed_time: new Date(start + i * 1000).toISOString(),
+      latitude: lat + i / 10000,
+      longitude: 16.6,
+      position_time: new Date(start + i * 1000).toISOString(),
+    });
+    return {
+      trip_start: new Date(start).toISOString(),
+      trip_end: new Date(start + 3000).toISOString(),
+      readings: [0, 3].map((i) => ({ attributes: attributes(i) })),
+    };
+  };
+  const joined = journeyDetail([part(0, 25, 49.2), part(10, 45, 49.203)]);
+  const stopped = Date.UTC(2026, 11, 25, 16, 0, 6);
+  assert.equal(joined.segments.length, 2);
+  assert.ok(speedGapAt(joined.samples, stopped)?.after.breakBefore);
+  assert.equal(playbackSampleAt(joined.positions, joined.samples, stopped).v, undefined);
+  assert.equal(positionAt(joined.positions, stopped), null);
+  assert.equal(playbackSampleAt(joined.positions, joined.samples, stopped + 5000).v, 45);
 });

@@ -16,6 +16,7 @@ export async function history(hass, entity, trip, live = false, since, current) 
     service_data: {
       trip_start: trip.trip_start ?? new Date(trip.start).toISOString(),
       live,
+      ...(!live ? { include_chapters: true } : {}),
       ...(!live && trip.trip_id ? { trip_id: trip.trip_id } : {}),
       ...(!live && !trip.polyline ? { include_polyline: true } : {}),
       ...(since ? { since: new Date(since).toISOString() } : {}),
@@ -25,6 +26,14 @@ export async function history(hass, entity, trip, live = false, since, current) 
   });
   if (current && !current()) return null;
   const response = data.response?.[entity];
+  return {
+    ...historyPart(response),
+    parts: response.parts?.map((part) => ({ ...part, ...historyPart(part) })),
+    chapters: response.chapters ?? [],
+  };
+}
+
+function historyPart(response) {
   const rows = response?.samples;
   if (!Array.isArray(rows)) throw Error("Chybí odpověď archivu");
   const readings = rows.map(([time, speed, lat, lon, accuracy, fuel, km]) => {

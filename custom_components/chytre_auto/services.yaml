@@ -4,6 +4,18 @@ get_trips:
       integration: chytre_auto
       domain: device_tracker
   fields:
+    tag:
+      selector:
+        text:
+    view:
+      default: visible
+      selector:
+        select:
+          options:
+            - visible
+            - hidden
+            - parts
+          translation_key: book_view
     limit:
       default: 10
       selector:
@@ -80,6 +92,9 @@ get_consumption:
       integration: chytre_auto
       domain: device_tracker
   fields:
+    tag:
+      selector:
+        text:
     period:
       default: day
       selector:
@@ -118,6 +133,9 @@ get_distance:
       integration: chytre_auto
       domain: device_tracker
   fields:
+    tag:
+      selector:
+        text:
     period:
       default: day
       selector:
@@ -169,6 +187,10 @@ get_trip_history:
       default: false
       selector:
         boolean:
+    include_chapters:
+      default: false
+      selector:
+        boolean:
     since:
       selector:
         text:
@@ -202,3 +224,45 @@ reset_heatmap:
     entity:
       integration: chytre_auto
       domain: device_tracker
+
+
+edit_trips:
+  target:
+    entity:
+      integration: chytre_auto
+      domain: device_tracker
+  fields:
+    operation:
+      required: true
+      selector:
+        select:
+          options:
+            - join
+            - edit_journey
+            - unjoin
+            - hide
+            - restore
+            - set_tags
+            - save_tag
+            - name_pause
+          translation_key: book_operation
+    target:
+      selector:
+        text:
+    trips:
+      selector:
+        text:
+          multiple: true
+    name:
+      selector:
+        text:
+    color:
+      selector:
+        text:
+    tags:
+      selector:
+        text:
+          multiple: true
+    after:
+      selector:
+        text:

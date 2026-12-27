@@ -12,6 +12,7 @@ from uuid import uuid4
 from zlib import error as CompressionError
 
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 from .api import InvalidAuth, MojioError
 from .data import KM, measurement, number, obj, timestamp
@@ -86,6 +87,23 @@ class Archive:
             self._revision[car] = uuid4().hex
         return self._revision[car]
 
+    async def edit_book(self, car, *args):
+        try:
+            data, visibility_changed = await self.write(self.store.edit_book, car, *args)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+        except STORAGE_ERRORS as err:
+            raise HomeAssistantError("Úpravu knihy jízd nelze uložit.") from err
+        # Štítky jsou sdílené pro všechna vozidla přihlášeného účtu.
+        if args[0] == "save_tag":
+            self._revision.clear()
+        else:
+            self._revision.pop(car, None)
+            self._details.pop(car, None)
+        if visibility_changed and car not in self._heat_resetting:
+            self.start_heatmap(car, dt_util.now())
+        return data
+
     def mark_details(self, car, trips):
         """Krátkodobá verze detailu pro každou otevřenou jízdu, bez ukládání trasy."""
         details = self._details.setdefault(car, OrderedDict())
@@ -152,8 +170,9 @@ class Archive:
         changed_ids = set()
         changed = await self.write(self.store.save_page, car, rows, cursor, changed_ids)
         if details := self._details.get(car):
-            for key in changed_ids:
-                details.pop(key, None)
+            for key in list(details):
+                if key in changed_ids or (changed_ids and key.startswith("journey:")):
+                    del details[key]
         if changed:
             self._last_change[car] = datetime.now(UTC).isoformat()
             self._revision[car] = uuid4().hex
@@ -294,12 +313,17 @@ class Archive:
                 await self.flush()
                 run = self.hass.async_add_executor_job
                 zone = now.tzinfo
-                rebuild, ids = await run(self.heatmap.plan, car, zone)
-                patches = []
-                for batch in batched(ids, 24, strict=False):
-                    patches.append(await run(self.heatmap.calculate, car, batch, zone))
-                routes = await run(self.heatmap.prepare_routes, car, rebuild, patches)
-                await self.write(self.heatmap.publish, car, zone, rebuild, patches, routes)
+                while True:
+                    revision = await run(self.heatmap.visibility, car)
+                    rebuild, ids = await run(self.heatmap.plan, car, zone)
+                    patches = []
+                    for batch in batched(ids, 24, strict=False):
+                        patches.append(await run(self.heatmap.calculate, car, batch, zone))
+                    routes = await run(self.heatmap.prepare_routes, car, rebuild, patches)
+                    if await self.write(
+                        self.heatmap.publish, car, zone, rebuild, patches, routes, revision
+                    ):
+                        break
         except STORAGE_ERRORS:
             self._heat_errors.add(car)
             _LOGGER.warning("Přepočet heatmapy se nezdařil. Předchozí výsledek zůstal uložený.")

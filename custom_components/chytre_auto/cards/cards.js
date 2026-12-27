@@ -5,6 +5,7 @@ import {
   consumption,
   distance,
   book,
+  chapters,
   formatter,
   sampleSpeed,
   driveClock,
@@ -20,6 +21,7 @@ import { styles } from "./styles.js";
 import { VisibleCard } from "./activity.js";
 import { HeatmapCard } from "./heatmap.js";
 import { liveView, syncDrive, updateLive } from "./live.js";
+import { openTripEditor } from "./trip-editor.js";
 
 const kinds = {
   prehled: [
@@ -31,6 +33,7 @@ const kinds = {
   spotreba: ["Spotřeba", "Denní a měsíční průměry a spotřeba jednotlivých jízd.", consumption],
   kilometry: ["Ujeté kilometry", "Denní a měsíční součty vzdáleností z knihy jízd.", distance],
   jizdy: ["Kniha jízd", "Mapa trasy a výběr dokončené jízdy.", book],
+  kapitoly: ["Kapitoly jízdy", "Volnoběh a zastávky ve vybrané jízdě.", chapters],
   heatmap: ["Heatmapa jízd", "Nejčastější trasy, starty a cíle podle místního archivu."],
   zive: ["Živá jízda", "Poloha zaparkovaného vozu a živá trasa během jízdy.", liveView],
 };
@@ -204,6 +207,10 @@ class AutoCard extends VisibleCard {
     this.content.addEventListener("click", (e) => this.clickControl(e));
     this.content.addEventListener("change", (e) => {
       const key = e.target.dataset.action;
+      if (key === "tag") {
+        (this.feed?.book ?? this.feed)?.setTag(e.target.value || undefined);
+        return;
+      }
       if (key === "minimum" || key === "count") {
         this[key] = Number(e.target.value);
         if (key === "minimum" && this.period !== "trip") this.feed?.load();
@@ -363,10 +370,10 @@ class AutoCard extends VisibleCard {
     this.content.replaceChildren();
   }
   getCardSize() {
-    return { prehled: 4, rychlost: 5, spotreba: 6, kilometry: 6, jizdy: 12, zive: 7 }[this.kind];
+    return { prehled: 4, rychlost: 5, spotreba: 6, kilometry: 6, jizdy: 12, kapitoly: 4, zive: 7 }[this.kind];
   }
   getGridOptions() {
-    const minRows = { prehled: 3, rychlost: 3, spotreba: 6, kilometry: 6, jizdy: 7, zive: 5 };
+    const minRows = { prehled: 3, rychlost: 3, spotreba: 6, kilometry: 6, jizdy: 7, kapitoly: 3, zive: 5 };
     return {
       rows: this.kind === "rychlost" ? 4 : "auto",
       min_rows: minRows[this.kind],
@@ -723,7 +730,23 @@ class AutoCard extends VisibleCard {
   clickControl(e) {
     const button = e.target.closest("button");
     if (!button || button.disabled) return;
-    const { action, index } = button.dataset;
+    const { action, index, tag, chapter, namePause } = button.dataset;
+    if (action === "edit-book" || action === "hidden-trips") {
+      openTripEditor(this, { hidden: action === "hidden-trips" });
+      return;
+    }
+    if (tag) {
+      this.feed.setTag(this.feed.tag === tag ? undefined : tag);
+      return;
+    }
+    if (chapter !== undefined) {
+      this.feed.seekChapter(this.feed.chapters[Number(chapter)]);
+      return;
+    }
+    if (namePause !== undefined) {
+      openTripEditor(this, { chapter: this.feed.chapters[Number(namePause)] });
+      return;
+    }
     if (button.dataset.period) {
       if (this.period !== button.dataset.period) this.changePeriod(button.dataset.period);
       return;
@@ -776,7 +799,7 @@ class AutoCard extends VisibleCard {
         note.textContent =
           this.fmt.period(t) +
           " · " +
-          t.trip_distance.toLocaleString("cs-CZ", { maximumFractionDigits: 1 }) +
+          (t.trip_distance ?? 0).toLocaleString("cs-CZ", { maximumFractionDigits: 1 }) +
           " km";
     }
   }

@@ -75,11 +75,12 @@ class HeatmapTest(TestCase):
         self.heat = HeatmapStore(self.store)
 
     def update(self, car="car", now=NOW):
+        revision = self.heat.visibility(car)
         rebuild, ids = self.heat.plan(car, now.tzinfo)
         batch = self.heat.calculate(car, ids, now.tzinfo)
         batches = [batch] if batch else []
         edges = self.heat.prepare_routes(car, rebuild, batches)
-        self.heat.publish(car, now.tzinfo, rebuild, batches, edges)
+        self.heat.publish(car, now.tzinfo, rebuild, batches, edges, revision)
         return ids
 
     def summary(self, days=30, car="car", now=NOW):
@@ -100,6 +101,22 @@ class HeatmapTest(TestCase):
         left, top, right, bottom = data["bounds"]["routes"]
         bounds = [left - 0.00005, top - 0.00005, right + 0.00005, bottom + 0.00005]
         return self.heat.read("car", NOW, days, data["key"], bounds, zoom, "routes")["lines"]
+
+    def test_hidden_trip_invalidates_snapshot_and_stale_worker_cannot_publish(self):
+        self.store.save_page("car", [record("trip", NOW, [ORIGIN, DESTINATION])])
+        self.update()
+        self.assertTrue(self.summary()["bounds"])
+        old = self.summary()["key"]
+        self.store.edit_book("car", "hide", "trip")
+        self.assertFalse(self.heat.publish("car", NOW.tzinfo, False, [], None, 0))
+        result = self.heat.read("car", NOW, 30, old, None, 12, "routes")
+        self.assertEqual(result["bounds"], {})
+        self.assertTrue(result["pending"])
+        self.update()
+        self.assertEqual(self.summary()["maxima"], {})
+        self.store.edit_book("car", "restore", "trip")
+        self.update()
+        self.assertEqual(self.summary()["maxima"]["routes"], 1)
 
     def test_one_hit_per_trip_layer_and_day(self):
         self.assertEqual(decode_polyline(encode([ORIGIN, DESTINATION])), [ORIGIN, DESTINATION])
@@ -233,6 +250,11 @@ class HeatmapTest(TestCase):
         self.store.save_page("car", [record("trip", NOW, [ORIGIN, DESTINATION])])
         self.update()
         with closing(sqlite3.connect(self.store.path)) as db, db:
+            for kind, name in db.execute(
+                "SELECT type,name FROM sqlite_master WHERE name LIKE 'book_%' AND type IN ('view','table') ORDER BY type DESC"
+            ).fetchall():
+                db.execute(f"DROP {kind} {name}")
+            db.execute("ALTER TABLE heat_state DROP COLUMN visibility")
             x, y = endpoint_center(5_000_000, 1_400_000)
             db.execute("INSERT INTO heat_cells VALUES (?,?,0,?,?,1)", ("car", "2026-12-31", y, x))
             db.execute("DROP TABLE heat_edges")
@@ -424,6 +446,11 @@ class HeatmapTest(TestCase):
     def test_previous_schema_keeps_routes_and_can_index_them(self):
         self.store.save_page("car", [record("trip", NOW, [ORIGIN, DESTINATION])])
         with closing(sqlite3.connect(self.store.path)) as db, db:
+            for kind, name in db.execute(
+                "SELECT type,name FROM sqlite_master WHERE name LIKE 'book_%' AND type IN ('view','table') ORDER BY type DESC"
+            ).fetchall():
+                db.execute(f"DROP {kind} {name}")
+            db.execute("ALTER TABLE heat_state DROP COLUMN visibility")
             for name in ("insert", "update", "delete"):
                 db.execute(f"DROP TRIGGER heat_trip_{name}")
             for name in ("dirty", "trips", "cells", "state", "edges"):
