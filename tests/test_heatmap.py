@@ -74,11 +74,11 @@ class HeatmapTest(TestCase):
         self.heat = HeatmapStore(self.store)
 
     def update(self, car="car", now=NOW):
-        earliest, cutoff, rebuild, ids = self.heat.plan(car, now)
-        batch = self.heat.calculate(car, ids, cutoff, now.tzinfo)
+        rebuild, ids = self.heat.plan(car, now.tzinfo)
+        batch = self.heat.calculate(car, ids, now.tzinfo)
         batches = [batch] if batch else []
-        edges = self.heat.prepare_routes(car, earliest, rebuild, batches)
-        self.heat.publish(car, earliest, now.tzinfo, rebuild, batches, edges)
+        edges = self.heat.prepare_routes(car, rebuild, batches)
+        self.heat.publish(car, now.tzinfo, rebuild, batches, edges)
         return ids
 
     def summary(self, days=30, car="car", now=NOW):
@@ -108,7 +108,7 @@ class HeatmapTest(TestCase):
         records = [
             record("loop", NOW, [ORIGIN, DESTINATION, ORIGIN], destination=ORIGIN),
             record("same", day_365, [ORIGIN, DESTINATION]),
-            record("too-old", day_366, [ORIGIN, DESTINATION]),
+            record("older", day_366, [ORIGIN, DESTINATION]),
         ]
         self.store.save_page("car", records)
         self.store.save_page("other", [record("loop", NOW, [ORIGIN, DESTINATION])])
@@ -116,6 +116,13 @@ class HeatmapTest(TestCase):
         self.update()
         self.assertEqual(self.summary(1)["maxima"], {"routes": 1, "starts": 1, "ends": 1})
         self.assertEqual(self.summary(365)["maxima"], {"routes": 2, "starts": 2, "ends": 1})
+        self.assertEqual(self.summary(366)["maxima"], {"routes": 3, "starts": 3, "ends": 2})
+        full = self.summary(None)
+        self.assertEqual(full["first"], day_366.date().isoformat())
+        self.assertEqual(full["maxima"], self.summary(366)["maxima"])
+        self.assertEqual({hits for hits, _ in self.lines(None)}, {3})
+        self.assertEqual(self.summary(10**14)["first"], "0001-01-01")
+        self.assertEqual(self.summary(10**14)["maxima"], full["maxima"])
         self.assertEqual(self.summary(365, "other")["maxima"], {})
         self.assertTrue(self.lines(365))
         self.assertEqual({hits for hits, _ in self.lines(365)}, {2})
@@ -125,6 +132,26 @@ class HeatmapTest(TestCase):
         self.assertEqual(
             reopened.read("car", NOW, 365, None, None, 12, "routes")["maxima"]["routes"], 2
         )
+
+    def test_legacy_yearly_index_rebuilt_for_entire_archive(self):
+        older = NOW - timedelta(days=800)
+        self.store.save_page("car", [record("recent", NOW, [ORIGIN, DESTINATION])])
+        self.update()
+        self.store.save_page("car", [record("older", older, [ORIGIN, DESTINATION])])
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            db.execute("UPDATE heat_state SET grid=6 WHERE car='car'")
+            db.execute("DELETE FROM heat_dirty WHERE car='car' AND id='older'")
+        self.assertTrue(self.summary(None)["pending"])
+        self.assertEqual(self.summary(None)["maxima"]["routes"], 1)
+        self.assertEqual(set(self.update()), {"older", "recent"})
+        self.assertFalse(self.summary(None)["pending"])
+        self.assertEqual(self.summary(None)["first"], older.date().isoformat())
+        self.assertEqual(self.summary(None)["maxima"]["routes"], 2)
+
+        later = NOW + timedelta(days=500)
+        self.assertEqual(self.update(now=later), [])
+        self.assertEqual(self.summary(365, now=later)["maxima"], {})
+        self.assertEqual(self.summary(None, now=later)["maxima"]["routes"], 2)
 
     def test_changed_deleted_and_late_positions_replace_only_affected_trips(self):
         recent = record("new", NOW, [ORIGIN, DESTINATION])
@@ -156,11 +183,11 @@ class HeatmapTest(TestCase):
     def test_publication_preserves_queue_changes_during_worker(self):
         trip = record("trip", NOW, [ORIGIN, DESTINATION])
         self.store.save_page("car", [trip])
-        earliest, cutoff, rebuild, ids = self.heat.plan("car", NOW)
-        batch = self.heat.calculate("car", ids, cutoff, NOW.tzinfo)
+        rebuild, ids = self.heat.plan("car", NOW.tzinfo)
+        batch = self.heat.calculate("car", ids, NOW.tzinfo)
         self.store.save_page("car", [{**trip, "Deleted": True}])
-        routes = self.heat.prepare_routes("car", earliest, rebuild, [batch])
-        self.heat.publish("car", earliest, NOW.tzinfo, rebuild, [batch], routes)
+        routes = self.heat.prepare_routes("car", rebuild, [batch])
+        self.heat.publish("car", NOW.tzinfo, rebuild, [batch], routes)
         snapshot = self.summary()
         self.assertTrue(snapshot["pending"])
         self.assertEqual(snapshot["maxima"]["routes"], 1)

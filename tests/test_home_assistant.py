@@ -524,7 +524,13 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             "StartLocation": {"Lat": 49, "Lng": 15},
             "EndLocation": {"Lat": 49.002, "Lng": 15},
         }
-        await archive.write(archive.store.save_page, "car", [record])
+        older = {
+            **record,
+            "Id": "older",
+            "StartTimestamp": "2024-01-15T10:00:00Z",
+            "EndTimestamp": "2024-01-15T10:00:20Z",
+        }
+        await archive.write(archive.store.save_page, "car", [record, older])
         await archive.write(
             archive.store.save_samples,
             "car",
@@ -552,6 +558,19 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             )[tracker]
             self.assertEqual(summary["maxima"], {"routes": 1, "starts": 1, "ends": 1})
             self.assertFalse(summary["running"])
+            for days in (None, 900):
+                history = (
+                    await hass.services.async_call(
+                        DOMAIN,
+                        "get_heatmap",
+                        {**data, "days": days},
+                        blocking=True,
+                        return_response=True,
+                    )
+                )[tracker]
+                self.assertEqual(history["maxima"], {"routes": 1, "starts": 2, "ends": 2})
+                if days is None:
+                    self.assertEqual(history["first"], "2024-01-15")
             left, top, right, bottom = summary["bounds"]["routes"]
             bounds = [left - 0.00005, top - 0.00005, right + 0.00005, bottom + 0.00005]
             result = (
@@ -582,7 +601,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             )
             self.assertEqual(
                 len((await archive.read(archive.store.trips, "car", 10, 0, False, True))["trips"]),
-                1,
+                2,
             )
         MojioClient.trips.assert_not_awaited()
 

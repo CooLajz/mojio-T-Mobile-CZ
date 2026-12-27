@@ -304,7 +304,7 @@ export class HeatmapCard extends HTMLElement {
     return document.createElement("chytre-auto-editor");
   }
   static getStubConfig(hass) {
-    return { entity: vehicles(hass)[0]?.entity_id ?? "", days: 30 };
+    return { entity: vehicles(hass)[0]?.entity_id ?? "", limit_days: true, days: 30 };
   }
   constructor() {
     super();
@@ -328,9 +328,9 @@ export class HeatmapCard extends HTMLElement {
   setConfig(config) {
     if (config.entity && !/^device_tracker\.[a-z0-9_]+$/.test(config.entity))
       throw new Error("Zvolte entitu polohy vozidla.");
-    const days = config.days ?? 30;
-    if (!Number.isInteger(days) || days < 1 || days > 365)
-      throw new Error("Zadejte počet dní od 1 do 365.");
+    const days = config.limit_days === false ? null : (config.days ?? 30);
+    if (days !== null && (!Number.isSafeInteger(days) || days < 1))
+      throw new Error("Zadejte kladný celý počet dní.");
     if (this.entity === config.entity && this.days === days) return;
     if (this.entity !== config.entity) this.reset();
     else this.feed = undefined;
@@ -404,7 +404,7 @@ export class HeatmapCard extends HTMLElement {
   }
   async refresh() {
     clearTimeout(this.timer);
-    if (!this.isConnected || !this.hass || !this.days) return;
+    if (!this.isConnected || !this.hass || this.days === undefined) return;
     const tracker = this.hass.states[this.entity];
     if (!tracker || tracker.state === "unavailable") {
       this.request = null;
@@ -420,8 +420,9 @@ export class HeatmapCard extends HTMLElement {
       const data = await this.read(this.feed?.key ? { known_key: this.feed.key } : {});
       if (this.request !== request) return;
       this.feed = { ...this.feed, ...data };
-      this.range.innerHTML =
-        vehicleName(this.hass, this.entity, {}) + " · " + periodLabel(data.first, data.last);
+      let period = periodLabel(data.first, data.last);
+      if (this.days === null) period = data.updated ? "Celá historie · " + period : "Celá historie";
+      this.range.innerHTML = vehicleName(this.hass, this.entity, {}) + " · " + period;
       this.draw();
       const wait = data.running ? 3000 : data.updated ? 30000 : 7000;
       this.timer = setTimeout(() => this.refresh(), wait);

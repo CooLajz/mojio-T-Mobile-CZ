@@ -29,7 +29,7 @@ Karty se instalují přímo s integrací. Po aktualizaci restartujte Home Assist
 | **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
 | **Spotřeba** | Denní a měsíční váženou spotřebu, počet jízd, vzdálenost a spotřebované litry. Můžete přepnout i na jednotlivé jízdy. |
 | **Ujeté kilometry** | Denní a měsíční součty vzdáleností dokončených jízd z místního archivu. Výběrem sloupce vyfiltrujete období v Knize jízd. |
-| **Heatmapa jízd** | Nejčastěji projížděná místa a samostatné vrstvy startů a cílů. Nastavit lze 1 až 365 dní včetně dneška. |
+| **Heatmapa jízd** | Nejčastěji projížděná místa a samostatné vrstvy startů a cílů. Zobrazí zadaný počet posledních dní nebo celý místní archiv. |
 
 Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
 
@@ -81,13 +81,15 @@ limit: 12
 
 ### Heatmapa jízd
 
-Přidejte kartu **Chytré auto – Heatmapa jízd**, vyberte entitu **Poloha** svého vozu a nastavte počet dní včetně dneška (výchozí hodnota 30). Na mapě přepínáte mezi vrstvami **Trasy**, **Starty** a **Cíle**. Mapu můžete otevřít přes celé okno, posouvat a přibližovat.
+Přidejte kartu **Chytré auto – Heatmapa jízd**, vyberte entitu **Poloha** svého vozu a zvolte období. Se zapnutým přepínačem **Omezit na poslední dny** zadejte počet dní včetně dneška (výchozí hodnota 30). Vypnutím přepínače zobrazíte celý místní archiv. Na mapě přepínáte mezi vrstvami **Trasy**, **Starty** a **Cíle**. Mapu můžete otevřít přes celé okno, posouvat a přibližovat.
 
 ```yaml
 type: custom:chytre-auto-heatmap
 entity: device_tracker.muj_vuz_poloha
-days: 365
+limit_days: false
 ```
+
+Pro zobrazení posledních dvou let zadejte například `limit_days: true` a `days: 730`.
 
 První přepočet spusťte v **Nástrojích pro vývojáře → Akce** přes **Chytré auto – Přepočítat heatmapu jízd** a vyberte polohu vozidla. Stejnou akci lze přidat do noční automatizace. Pro více vozů vyberte jejich entity polohy.
 
@@ -97,13 +99,13 @@ target:
   entity_id: device_tracker.muj_vuz_poloha
 ```
 
-- Akce spustí výpočet na pozadí. První běh projde uložené jízdy po dávkách. Další běh znovu načte jen nové, změněné nebo smazané záznamy. Při změnách se z připravené geometrie obnoví společné spojnice. Denní součty zůstávají v SQLite a při přepočtu je k dispozici předchozí hotová mapa.
+- Akce spustí výpočet na pozadí. První běh projde celý místní archiv jízd po dávkách. Další běh znovu načte jen nové, změněné nebo smazané záznamy. Při změnách se z připravené geometrie obnoví společné spojnice. Denní součty zůstávají v SQLite a při přepočtu je k dispozici předchozí hotová mapa.
 - Počítají se dokončené jízdy podle dne odjezdu v časovém pásmu Home Assistantu. Přepočet srovnává jednotlivé jízdy po pořadě se souvislými, dříve pozorovanými úseky. Sleduje směr, návaznost a délku zaznamenaných kroků. Po sestavení sítě porovná jízdy ještě jednou s celým výsledkem. Společný úsek může zahrnout průjezdy oběma směry. Stejná jízda se na jedné spojnici započítá jednou. Krátké trojúhelníky uvnitř společného koridoru se srovnají na doloženou spojnici. Sloučené průjezdy se i potom počítají po jednotlivých jízdách. Při oddálení se průběh zjednoduší podle měřítka.
 - Blízké starty a cíle mají vlastní vrstvy. Body vzdálené do 150 m od nejčastějšího místa ve skupině se zobrazí jako jeden bod se součtem odjezdů nebo příjezdů. Rozostřená plocha má poloměr 150 m v měřítku mapy.
 - Pro trasy se používá uložená linie Mojio nebo souvislé úseky z místních GPS záznamů. Při podezřelém skoku se trasa rozdělí na samostatné části. Dostupné starty a cíle se započítají i u jízdy bez trasy. Mapa uvádí čas posledního přepočtu a stav nedokončeného importu.
 - Přepočet ani načtení heatmapy neposílá dotazy do Mojio. Pro mapový podklad se používají stejné dlaždice Home Assistantu jako v Knize jízd.
 
-Akce **Resetovat heatmapu jízd** smaže vypočtenou mapu vybraného vozidla. Nový výpočet spustíte původní akcí **Přepočítat heatmapu jízd**. Archiv jízd zůstane k dispozici. Po aktualizaci na verzi 0.2.24 obnoví nejbližší přepočet spojnice ze stávajícího archivu.
+Akce **Resetovat heatmapu jízd** smaže vypočtenou mapu vybraného vozidla. Nový výpočet spustíte původní akcí **Přepočítat heatmapu jízd**. Archiv jízd zůstane k dispozici. Po aktualizaci na verzi 0.2.25 doplní nejbližší přepočet do heatmapy i dříve uložené jízdy starší než rok.
 
 ```yaml
 action: chytre_auto.reset_heatmap

@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime
 from itertools import groupby, pairwise, product
 from math import asinh, atan, cos, cosh, floor, hypot, pi, radians, sin, sinh, tan
 from zlib import compress, decompress
@@ -17,9 +17,8 @@ from .heat_routes import (
 )
 
 ENDPOINT_RADIUS_METERS = 150
-GRID_VERSION = 6
+GRID_VERSION = 7
 LINES_GRID_VERSION = 3
-MAX_DAYS = 365
 LAYER_NAMES = ("routes", "starts", "ends")
 _EARTH_RADIUS = EARTH_METERS / (2 * pi)
 _NEIGHBORS = tuple(product((-1, 0, 1), repeat=3))
@@ -230,23 +229,20 @@ class HeatmapStore:
     def __init__(self, store):
         self.store = store
 
-    def plan(self, car, now):
-        earliest = now.date() - timedelta(days=MAX_DAYS - 1)
-        cutoff = datetime.combine(earliest, datetime.min.time(), now.tzinfo).timestamp()
+    def plan(self, car, zone):
         with self.store.connect() as db:
             state = db.execute("SELECT zone,grid FROM heat_state WHERE car=?", (car,)).fetchone()
-            rebuild = state != (str(now.tzinfo), GRID_VERSION)
+            rebuild = state != (str(zone), GRID_VERSION)
             if rebuild:
                 rows = db.execute(
-                    """SELECT id FROM trips WHERE car=? AND start>=?
-                    UNION SELECT id FROM heat_dirty WHERE car=?""",
-                    (car, cutoff, car),
+                    "SELECT id FROM trips WHERE car=? UNION SELECT id FROM heat_dirty WHERE car=?",
+                    (car, car),
                 ).fetchall()
             else:
                 rows = db.execute("SELECT id FROM heat_dirty WHERE car=?", (car,)).fetchall()
-        return earliest.isoformat(), cutoff, rebuild, [row[0] for row in rows]
+        return rebuild, [row[0] for row in rows]
 
-    def calculate(self, car, ids, cutoff, zone):
+    def calculate(self, car, ids, zone):
         batch, removed = [], []
         with self.store.connect() as db:
             db.execute("BEGIN")
@@ -259,7 +255,7 @@ class HeatmapStore:
                 row = db.execute(
                     "SELECT start,end,info FROM trips WHERE car=? AND id=?", args
                 ).fetchone()
-                if not row or row[0] < cutoff:
+                if not row:
                     removed.append((trip_id, revision, None, None))
                     continue
                 start, end, info = row
@@ -291,24 +287,18 @@ class HeatmapStore:
             for trip_id, revision, day, segments, first, last in batch
         ]
 
-    def prepare_routes(self, car, earliest, rebuild, batches):
+    def prepare_routes(self, car, rebuild, batches):
         """Použije uloženou geometrii beze změny zdrojového archivu jízd."""
+        if not rebuild and not batches:
+            return None
         cached = {}
         changed = rebuild
         if not rebuild:
             with self.store.connect() as db:
-                changed = bool(
-                    db.execute(
-                        "SELECT 1 FROM heat_trips WHERE car=? AND day<? LIMIT 1", (car, earliest)
-                    ).fetchone()
-                )
-                if not batches and not changed:
-                    return None
                 cached = {
                     trip_id: (day, payload)
                     for trip_id, day, payload in db.execute(
-                        "SELECT id,day,cells FROM heat_trips WHERE car=? AND day>=?",
-                        (car, earliest),
+                        "SELECT id,day,cells FROM heat_trips WHERE car=?", (car,)
                     )
                 }
         for batch in batches:
@@ -323,15 +313,13 @@ class HeatmapStore:
                     changed = True
         return compile_edges(list(cached.values())) if changed else None
 
-    def publish(self, car, earliest, zone, rebuild, batches, routes):
+    def publish(self, car, zone, rebuild, batches, routes):
         """Čtenář vidí celý předchozí snímek až do dokončení transakce."""
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            for table in ("heat_trips", "heat_cells"):
-                if rebuild:
+            if rebuild:
+                for table in ("heat_trips", "heat_cells"):
                     db.execute(f"DELETE FROM {table} WHERE car=?", (car,))
-                else:
-                    db.execute(f"DELETE FROM {table} WHERE car=? AND day<?", (car, earliest))
             for batch in batches:
                 changes = Counter()
                 for trip_id, revision, day, cells in batch:
@@ -395,12 +383,20 @@ class HeatmapStore:
                 db.execute(f"DELETE FROM {table} WHERE car=?", (car,))
 
     def read(self, car, now, days, known_key, viewport, zoom, layer):
-        last = now.date()
-        first = (last - timedelta(days=days - 1)).isoformat()
-        last = last.isoformat()
-        dates = car, first, last
+        today = now.date()
+        last = today.isoformat()
         with self.store.connect() as db:
             db.execute("BEGIN")
+            if days is None:
+                first = (
+                    db.execute(
+                        "SELECT min(day) FROM heat_trips WHERE car=? AND day<=?", (car, last)
+                    ).fetchone()[0]
+                    or last
+                )
+            else:
+                first = date.fromordinal(max(1, today.toordinal() - days + 1)).isoformat()
+            dates = car, first, last
             state = db.execute(
                 "SELECT zone,updated,grid FROM heat_state WHERE car=?", (car,)
             ).fetchone()

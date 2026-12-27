@@ -175,16 +175,13 @@ class Archive:
             async with self._heat_slot:
                 await self.flush()
                 run = self.hass.async_add_executor_job
-                earliest, cutoff, rebuild, ids = await run(self.heatmap.plan, car, now)
+                zone = now.tzinfo
+                rebuild, ids = await run(self.heatmap.plan, car, zone)
                 patches = []
                 for batch in batched(ids, 24, strict=False):
-                    patches.append(
-                        await run(self.heatmap.calculate, car, batch, cutoff, now.tzinfo)
-                    )
-                routes = await run(self.heatmap.prepare_routes, car, earliest, rebuild, patches)
-                await self.write(
-                    self.heatmap.publish, car, earliest, now.tzinfo, rebuild, patches, routes
-                )
+                    patches.append(await run(self.heatmap.calculate, car, batch, zone))
+                routes = await run(self.heatmap.prepare_routes, car, rebuild, patches)
+                await self.write(self.heatmap.publish, car, zone, rebuild, patches, routes)
         except STORAGE_ERRORS:
             self._heat_errors.add(car)
             _LOGGER.warning("Přepočet heatmapy se nezdařil. Předchozí výsledek zůstal uložený.")

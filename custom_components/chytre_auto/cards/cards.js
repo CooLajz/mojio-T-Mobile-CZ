@@ -49,6 +49,7 @@ class Editor extends HTMLElement {
           entity: "Poloha vozidla",
           name: "Název vozidla",
           limit: isSummaryCard(this.kind) ? "Počet sloupců" : "Počet jízd",
+          limit_days: "Omezit na poslední dny",
           days: "Počet dní včetně dneška",
           period: "Výchozí zobrazení",
           min_km: "Jízdy delší než (km)",
@@ -74,6 +75,7 @@ class Editor extends HTMLElement {
     }
     const kind = this.config.type.split("-").at(-1);
     const scaleMode = this.config.speed_scale ?? "fixed";
+    const limitDays = kind === "heatmap" && this.config.limit_days !== false;
     const schema = [
       {
         name: "entity",
@@ -84,11 +86,14 @@ class Editor extends HTMLElement {
       },
     ];
     if (["prehled", "zive"].includes(kind)) schema.push({ name: "name", selector: { text: {} } });
-    if (kind === "heatmap")
-      schema.push({
-        name: "days",
-        selector: { number: { min: 1, max: 365, step: 1, mode: "box" } },
-      });
+    if (kind === "heatmap") {
+      schema.push({ name: "limit_days", selector: { boolean: {} } });
+      if (limitDays)
+        schema.push({
+          name: "days",
+          selector: { number: { min: 1, step: 1, mode: "box" } },
+        });
+    }
     if (kind === "jizdy" || isSummaryCard(kind))
       schema.push({
         name: "limit",
@@ -131,9 +136,10 @@ class Editor extends HTMLElement {
         selector: { number: { min: 0, max: 10000, step: 0.1, mode: "box" } },
       });
     this.form.hass = this._hass;
-    if (this.kind !== kind || this.scaleMode !== scaleMode) {
+    if (this.kind !== kind || this.scaleMode !== scaleMode || this.limitDays !== limitDays) {
       this.kind = kind;
       this.scaleMode = scaleMode;
+      this.limitDays = limitDays;
       this.form.schema = schema;
     }
     this.form.data =
@@ -145,7 +151,7 @@ class Editor extends HTMLElement {
             ...this.config,
           }
         : kind === "heatmap"
-          ? { days: 30, ...this.config }
+          ? { limit_days: true, days: 30, ...this.config }
           : this.config;
   }
 }

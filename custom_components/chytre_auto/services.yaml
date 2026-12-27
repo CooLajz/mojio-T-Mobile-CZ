@@ -164,7 +164,7 @@ get_heatmap:
       selector:
         number:
           min: 1
-          max: 365
+          step: 1
           mode: box
 
 update_heatmap:

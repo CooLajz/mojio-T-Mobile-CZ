@@ -19,7 +19,7 @@ from homeassistant.setup import async_when_setup
 
 from .api import MojioClient, restrict_socket_redirects
 from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
-from .heatmap import LAYER_NAMES, MAX_DAYS
+from .heatmap import LAYER_NAMES
 from .state import state_store
 from .trip_store import TripStore
 
@@ -88,8 +88,8 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             fields[vol.Optional("include_polyline", default=False)] = cv.boolean
         if action == "get_heatmap":
             fields = {
-                vol.Optional("days", default=30): vol.All(
-                    vol.Coerce(int), vol.Range(min=1, max=MAX_DAYS)
+                vol.Optional("days", default=30): vol.Any(
+                    None, vol.All(vol.Coerce(int), vol.Range(min=1))
                 ),
                 vol.Optional("known_key", default=None): vol.Any(None, cv.string),
                 vol.Optional("viewport", default=None): vol.Any(
