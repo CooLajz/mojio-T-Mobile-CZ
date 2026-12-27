@@ -381,6 +381,20 @@
         }
       }
     },
+    "get_heatmap": {
+      "name": "Načíst heatmapu jízd",
+      "description": "Načte vypočtený přehled z místního archivu.",
+      "fields": {
+        "days": {
+          "name": "Počet dní",
+          "description": "Zobrazí zvolené období včetně dneška."
+        }
+      }
+    },
+    "update_heatmap": {
+      "name": "Přepočítat heatmapu jízd",
+      "description": "Spustí výpočet na pozadí z uložených jízd vybraného vozidla."
+    },
     "get_trip_history": {
       "name": "Načíst průběh jízdy",
       "description": "Vrátí místní záznamy rychlosti a polohy pro vybranou jízdu.",

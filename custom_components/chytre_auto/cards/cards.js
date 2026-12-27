@@ -12,6 +12,7 @@ import {
 import { DEFAULT_SPEED_MAX, sampleAt, sampleColor } from "./measurements.js";
 import { styles } from "./styles.js";
 import { TripMap } from "./map.js";
+import { HeatmapCard } from "./heatmap.js";
 import { liveView, syncDrive, updateLive } from "./live.js";
 
 const kinds = {
@@ -24,6 +25,7 @@ const kinds = {
   spotreba: ["Spotřeba", "Denní a měsíční průměry a spotřeba jednotlivých jízd.", consumption],
   kilometry: ["Ujeté kilometry", "Denní a měsíční součty vzdáleností z knihy jízd.", distance],
   jizdy: ["Kniha jízd", "Mapa trasy a výběr dokončené jízdy.", book],
+  heatmap: ["Heatmapa jízd", "Nejčastější trasy, starty a cíle podle místního archivu."],
   zive: ["Živá jízda", "Poloha zaparkovaného vozu a živá trasa během jízdy.", liveView],
 };
 
@@ -47,6 +49,7 @@ class Editor extends HTMLElement {
           entity: "Poloha vozidla",
           name: "Název vozidla",
           limit: isSummaryCard(this.kind) ? "Počet sloupců" : "Počet jízd",
+          days: "Počet dní včetně dneška",
           period: "Výchozí zobrazení",
           min_km: "Jízdy delší než (km)",
           speed_scale: "Stupnice rychlosti",
@@ -81,6 +84,11 @@ class Editor extends HTMLElement {
       },
     ];
     if (["prehled", "zive"].includes(kind)) schema.push({ name: "name", selector: { text: {} } });
+    if (kind === "heatmap")
+      schema.push({
+        name: "days",
+        selector: { number: { min: 1, max: 365, step: 1, mode: "box" } },
+      });
     if (kind === "jizdy" || isSummaryCard(kind))
       schema.push({
         name: "limit",
@@ -136,7 +144,9 @@ class Editor extends HTMLElement {
             speed_scale_max: DEFAULT_SPEED_MAX,
             ...this.config,
           }
-        : this.config;
+        : kind === "heatmap"
+          ? { days: 30, ...this.config }
+          : this.config;
   }
 }
 
@@ -586,9 +596,11 @@ for (const [kind, [name, description]] of Object.entries(kinds)) {
   if (customElements.get(type)) continue;
   customElements.define(
     type,
-    class extends AutoCard {
-      static kind = kind;
-    },
+    kind === "heatmap"
+      ? HeatmapCard
+      : class extends AutoCard {
+          static kind = kind;
+        },
   );
   window.customCards.push({
     type,

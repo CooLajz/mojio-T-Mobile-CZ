@@ -381,6 +381,20 @@
         }
       }
     },
+    "get_heatmap": {
+      "name": "Get trip heatmap",
+      "description": "Read the computed map from the local archive.",
+      "fields": {
+        "days": {
+          "name": "Number of days",
+          "description": "Include the selected number of days through today."
+        }
+      }
+    },
+    "update_heatmap": {
+      "name": "Update trip heatmap",
+      "description": "Start a background calculation from the selected vehicle's archived trips."
+    },
     "get_trip_history": {
       "name": "Get trip samples",
       "description": "Return locally saved speed and location samples for a trip.",

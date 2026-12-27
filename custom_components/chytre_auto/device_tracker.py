@@ -1,5 +1,7 @@
 """Poloha vozidla a čtení historie na vyžádání."""
 
+from math import isfinite
+
 from homeassistant.components.device_tracker import (
     TrackerEntity,
     TrackerEntityDescription,
@@ -85,6 +87,24 @@ class CarTracker(CarEntity, TrackerEntity):
     async def async_get_distance(self, limit, offset, period):
         return await self._read(
             self.coordinator.archive.store.distance, dt_util.now(), period, limit, offset
+        )
+
+    async def async_update_heatmap(self):
+        if not self.available:
+            raise HomeAssistantError("Vozidlo není dostupné.")
+        self.coordinator.archive.start_heatmap(self.car_id, dt_util.now())
+
+    async def async_get_heatmap(self, days, known_key, viewport, zoom, layer):
+        if viewport is not None and (
+            not all(isfinite(value) for value in viewport)
+            or viewport[0] >= viewport[2]
+            or viewport[1] >= viewport[3]
+        ):
+            raise HomeAssistantError("Rozsah heatmapy není platný.")
+        if not self.available:
+            raise HomeAssistantError("Vozidlo není dostupné.")
+        return await self.coordinator.archive.read_heatmap(
+            self.car_id, dt_util.now(), days, known_key, viewport, zoom, layer
         )
 
     async def async_get_trip_history(self, trip_start, live=False):

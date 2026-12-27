@@ -3,16 +3,19 @@
 import asyncio
 import logging
 import sqlite3
+from itertools import batched
 from time import monotonic
+from zlib import error as CompressionError
 
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 
 from .api import MojioError
 from .data import KM, measurement, number, obj, timestamp
+from .heatmap import HeatmapStore
 from .trip_store import ACTIVITIES, PAGE, ArchiveError, TripStore
 
 _LOGGER = logging.getLogger(__name__)
-STORAGE_ERRORS = (sqlite3.Error, OSError, ArchiveError, ValueError)
+STORAGE_ERRORS = (sqlite3.Error, OSError, ArchiveError, ValueError, CompressionError)
 
 
 def counters(vehicle):
@@ -48,6 +51,10 @@ class Archive:
         self.entry = entry
         self.client = client
         self.store = TripStore.for_entry(hass, entry)
+        self.heatmap = HeatmapStore(self.store)
+        self._heat_tasks = {}
+        self._heat_errors = set()
+        self._heat_slot = asyncio.Lock()
         self._active = {}
         self._checked = set()
         self._retry = {}
@@ -120,6 +127,44 @@ class Archive:
             _LOGGER.warning("Import historie se přerušil. Další pokus proběhne za pět minut.")
             self._retry[car] = monotonic() + 300
 
+    def start_heatmap(self, car, now):
+        if self._closed or self.hass.is_stopping:
+            raise HomeAssistantError("Archiv jízd se vypíná.")
+        if self.heatmap_running(car):
+            return
+        self._heat_errors.discard(car)
+        self._heat_tasks[car] = self.entry.async_create_background_task(
+            self.hass, self._update_heatmap(car, now), "Přepočet heatmapy jízd"
+        )
+
+    def heatmap_running(self, car):
+        task = self._heat_tasks.get(car)
+        return bool(task and not task.done())
+
+    async def read_heatmap(self, car, *args):
+        data = await self.read(self.heatmap.read, car, *args)
+        return {
+            **data,
+            "running": self.heatmap_running(car),
+            "failed": car in self._heat_errors,
+        }
+
+    async def _update_heatmap(self, car, now):
+        try:
+            async with self._heat_slot:
+                await self.flush()
+                run = self.hass.async_add_executor_job
+                earliest, cutoff, rebuild, ids = await run(self.heatmap.plan, car, now)
+                patches = []
+                for batch in batched(ids, 24, strict=False):
+                    patches.append(
+                        await run(self.heatmap.calculate, car, batch, cutoff, now.tzinfo)
+                    )
+                await self.write(self.heatmap.publish, car, earliest, now.tzinfo, rebuild, patches)
+        except STORAGE_ERRORS:
+            self._heat_errors.add(car)
+            _LOGGER.warning("Přepočet heatmapy se nezdařil. Předchozí výsledek zůstal uložený.")
+
     def capture(self, car, data):
         if self._closed:
             return
@@ -149,7 +194,8 @@ class Archive:
         self._closed = True
         if self._timer:
             self._timer.cancel()
-        for task in self._active.values():
+        tasks = [*self._active.values(), *self._heat_tasks.values()]
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*self._active.values(), return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         await self.flush()

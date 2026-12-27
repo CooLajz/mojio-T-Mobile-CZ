@@ -521,16 +521,36 @@ export function distance(card) {
   return card.feed.current ? heading + periodView(card) : heading;
 }
 
-export function legend(colored, maximum = DEFAULT_SPEED_MAX) {
+export function speedLegendTicks(maximum, width, font = 12) {
+  const minimum = speedMinimum(maximum);
+  const position = (v) => speedRatio(v, maximum) * width;
+  const halfLabel = (v) => (number(v).length * font * 0.65) / 2;
+  const gap = 6;
+  const spacing = 2 * halfLabel(maximum) + gap;
+  const step = Math.max(10, Math.ceil(((maximum - minimum) * spacing) / width / 10) * 10);
+  const ticks = [minimum];
+  for (let value = step; value < maximum; value += step) {
+    const prev = ticks.at(-1);
+    if (
+      position(value) - position(prev) >= halfLabel(value) + halfLabel(prev) + gap &&
+      width - position(value) >= halfLabel(value) + halfLabel(maximum) + gap
+    )
+      ticks.push(value);
+  }
+  if (Math.round(minimum) !== Math.round(maximum)) ticks.push(maximum);
+  return ticks;
+}
+
+export function legend(colored, maximum = DEFAULT_SPEED_MAX, width = 300, font = 12) {
   if (!colored)
     return '<div class="legend"><span><i class="dot" style="--color:#a4b4c8"></i>Trasa bez časově spárované rychlosti</span></div>';
   const stops = scaledSpeedStops(maximum);
   const position = (v) => speedRatio(v, maximum) * 100;
   const gradient = stops.map(([v, c]) => c + " " + position(v) + "%").join(",");
-  const ticks = maximum <= 7 ? [stops[0], stops.at(-1)] : stops;
+  const ticks = speedLegendTicks(maximum, width, font);
   return `<div class="legend spectrum" aria-label="Rychlost v km/h do ${number(maximum)}">
     <div><i style="background:linear-gradient(to right,${gradient})"></i>
-      <div>${ticks.map(([v]) => `<span style="left:${position(v)}%">${number(v)}</span>`).join("")}</div>
+      <div>${ticks.map((v) => `<span style="left:${position(v)}%">${number(v)}</span>`).join("")}</div>
     </div><span>km/h</span></div>`;
 }
 function bookFilter(feed) {

@@ -17,8 +17,9 @@ from .data import (
     trip_distance,
     trip_litres,
 )
+from .heatmap import create_heatmap_schema, queue_gps_changes
 
-SCHEMA = 2
+SCHEMA = 3
 # Jízdy jsou po vozidlech, proud událostí je společný pro celý účet.
 ACTIVITIES = ""
 PAGE = 100
@@ -98,6 +99,7 @@ class TripStore:
                 ) WITHOUT ROWID;
 
             """)
+            create_heatmap_schema(db)
             db.execute("INSERT INTO owner VALUES (?)", (self.account,))
             db.execute(f"PRAGMA user_version={SCHEMA}")
 
@@ -106,14 +108,17 @@ class TripStore:
         # mode=rw nedovolí opožděné úloze znovu založit právě smazaný soubor.
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)) as db, db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in ((1, SCHEMA) if upgrade else (SCHEMA,)) or db.execute(
+            if version not in ((1, 2, SCHEMA) if upgrade else (SCHEMA,)) or db.execute(
                 "SELECT account FROM owner"
             ).fetchall() != [(self.account,)]:
                 raise ArchiveError("Neznámá verze archivu jízd nebo nesprávný účet.")
-            if version == 1:
+            if version < SCHEMA:
                 db.execute("BEGIN IMMEDIATE")
-                if db.execute("PRAGMA user_version").fetchone() == (1,):
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 1:
                     db.execute("ALTER TABLE samples ADD COLUMN heading REAL")
+                if version in (1, 2):
+                    create_heatmap_schema(db)
                     db.execute(f"PRAGMA user_version={SCHEMA}")
             yield db
 
@@ -347,6 +352,8 @@ class TripStore:
         return self._period_summary(car, now, period, limit, offset, summarize)
 
     def save_samples(self, car, samples):
+        samples = tuple(samples)
+        fixes = [row[0] for row in samples if row[2] is not None and row[3] is not None]
         with self.connect() as db:
             db.executemany(
                 """INSERT INTO samples(car,time,speed,lat,lon,accuracy,fuel,km,heading)
@@ -357,6 +364,8 @@ class TripStore:
                     km=coalesce(excluded.km,km),heading=coalesce(excluded.heading,heading)""",
                 ((car, *row) for row in samples),
             )
+            if fixes:
+                queue_gps_changes(db, car, min(fixes), max(fixes))
 
     def history(self, car, start, live=False):
         begin = start.timestamp()

@@ -29,6 +29,7 @@ Karty se instalují přímo s integrací. Po aktualizaci restartujte Home Assist
 | **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
 | **Spotřeba** | Denní a měsíční váženou spotřebu, počet jízd, vzdálenost a spotřebované litry. Můžete přepnout i na jednotlivé jízdy. |
 | **Ujeté kilometry** | Denní a měsíční součty vzdáleností dokončených jízd z místního archivu. Výběrem sloupce vyfiltrujete období v Knize jízd. |
+| **Heatmapa jízd** | Nejčastěji projížděná místa a samostatné vrstvy startů a cílů. Nastavit lze 1 až 365 dní včetně dneška. |
 
 Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
 
@@ -78,6 +79,29 @@ period: month
 limit: 12
 ```
 
+### Heatmapa jízd
+
+Přidejte kartu **Chytré auto – Heatmapa jízd**, vyberte entitu **Poloha** svého vozu a nastavte počet dní včetně dneška (výchozí hodnota 30). Na mapě přepínáte mezi vrstvami **Trasy**, **Starty** a **Cíle**. Mapu můžete otevřít přes celé okno, posouvat a přibližovat.
+
+```yaml
+type: custom:chytre-auto-heatmap
+entity: device_tracker.muj_vuz_poloha
+days: 365
+```
+
+První přepočet spusťte v **Nástrojích pro vývojáře → Akce** přes **Chytré auto – Přepočítat heatmapu jízd** a vyberte polohu vozidla. Stejnou akci lze přidat do noční automatizace. Pro více vozů vyberte jejich entity polohy.
+
+```yaml
+action: chytre_auto.update_heatmap
+target:
+  entity_id: device_tracker.muj_vuz_poloha
+```
+
+- Akce spustí výpočet na pozadí. První běh projde uložené jízdy po dávkách. Další běh aktualizuje jen nové, změněné nebo smazané záznamy. Denní součty zůstávají v SQLite a při přepočtu je k dispozici předchozí hotová mapa.
+- Počítají se dokončené jízdy podle dne odjezdu v časovém pásmu Home Assistantu. Každá jízda přidá do jednoho políčka o straně přibližně 20 m nejvýš jeden průjezd. Při oddálení se z blízkých políček vykreslí to s nejvyšším počtem, takže měřítko legendy zůstává stejné.
+- Pro trasy se používá uložená linie Mojio nebo souvislé úseky z místních GPS záznamů. Dostupné starty a cíle se započítají i u jízdy bez trasy. Mapa uvádí čas posledního přepočtu a stav nedokončeného importu.
+- Přepočet ani načtení heatmapy neposílá dotazy do Mojio. Pro mapový podklad se používají stejné dlaždice Home Assistantu jako v Knize jízd.
+
 ### Místní archiv v Home Assistantu
 
 Od verze 0.2.3 se při prvním připojení automaticky vytvoří samostatná databáze SQLite pro každý účet v souboru `.storage/chytre_auto.<ID položky>.sqlite3` v konfiguraci Home Assistantu. Integrace nejprve uloží nejnovější dokončené jízdy a události. Zbytek dostupné historie Mojio stáhne po stránkách na pozadí. Při přerušení pokračuje z poslední uložené stránky. Po dobu importu jsou souhrny předběžné.
@@ -90,7 +114,7 @@ Kniha jízd, denní i měsíční souhrny, starší trasy, naměřené rychlosti
 
 Na stejné nástěnce zvolte pro karty **Kniha jízd** a **Rychlost** stejnou entitu polohy. Přesuňte ukazatel nad graf nebo se grafu dotkněte. Na trase se zvýrazní odpovídající místo s rychlostí a časem. Když ukážete na barevnou část trasy nebo na ni klepnete, zvýrazní se stejný okamžik v grafu. Šipkami vlevo a vpravo můžete procházet graf po sekundách. Klávesou **Esc** výběr bodu zrušíte.
 
-V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou stupnici podle jízdy**. Karta **Rychlost** pro stejnou entitu polohy převezme stejné barvy. Na mapě je rozsah uvedený v legendě s popisky v celých km/h.
+V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou stupnici podle jízdy**. Karta **Rychlost** pro stejnou entitu polohy převezme stejné barvy. Značky v legendě jsou po násobcích 10 km/h a jejich počet odpovídá dostupné šířce. Krajní hodnota ukazuje maximum stupnice zaokrouhlené na celé km/h.
 
 - U pevné stupnice nastavte maximum v km/h. Výchozí hodnota je **180 km/h**. Každé vozidlo může mít v Knize jízd jinou hodnotu. Rychlost na maximu a vyšší má stejnou červenou barvu a v grafu se zobrazí skutečná naměřená hodnota.
 - Dynamická stupnice používá maximum ze vzorků vybrané jízdy. U probíhající jízdy se může s novým maximem přepočítat. Graf používá také rychlosti bez přiřazené polohy, takže některé hodnoty lze zobrazit pouze v grafu.

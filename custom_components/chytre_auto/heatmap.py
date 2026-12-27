@@ -1,0 +1,347 @@
+"""Místní součty průjezdů ve čtvercích o straně přibližně 20 m."""
+
+import json
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from itertools import pairwise
+from math import asinh, ceil, cos, hypot, pi, radians, tan
+from zlib import compress, decompress
+
+CELL_METERS = 20
+MAX_DAYS = 365
+LAYER_NAMES = ("routes", "starts", "ends")
+_CIRCUMFERENCE = 40_030_228.9
+_ROWS = _CIRCUMFERENCE / (2 * CELL_METERS)
+_MARK_DIRTY = "ON CONFLICT(car,id) DO UPDATE SET revision=revision+1"
+
+
+def create_heatmap_schema(db):
+    """Přidá pouze odvozená data a frontu změn do stávající transakce."""
+    for statement in (
+        """CREATE TABLE heat_dirty (
+            car TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,
+            PRIMARY KEY (car,id)
+        ) WITHOUT ROWID""",
+        """CREATE TABLE heat_trips (
+            car TEXT NOT NULL, id TEXT NOT NULL, day TEXT NOT NULL, cells BLOB NOT NULL,
+            PRIMARY KEY (car,id)
+        ) WITHOUT ROWID""",
+        """CREATE INDEX heat_trip_day ON heat_trips(car,day)""",
+        """CREATE TABLE heat_cells (
+            car TEXT NOT NULL, day TEXT NOT NULL, kind INTEGER NOT NULL,
+            y REAL NOT NULL, x REAL NOT NULL, hits INTEGER NOT NULL,
+            PRIMARY KEY (car,day,kind,y,x)
+        ) WITHOUT ROWID""",
+        """CREATE TABLE heat_state (
+            car TEXT PRIMARY KEY, zone TEXT NOT NULL, updated TEXT NOT NULL
+        ) WITHOUT ROWID""",
+    ):
+        db.execute(statement)
+    for operation, record in (("INSERT", "new"), ("UPDATE", "new"), ("DELETE", "old")):
+        db.execute(
+            f"""CREATE TRIGGER heat_trip_{operation.lower()} AFTER {operation} ON trips
+            BEGIN
+                INSERT INTO heat_dirty VALUES ({record}.car,{record}.id,1) {_MARK_DIRTY};
+            END"""
+        )
+
+
+def queue_gps_changes(db, car, earliest, latest):
+    db.execute(
+        f"""INSERT INTO heat_dirty
+        SELECT car,id,1 FROM trips WHERE car=? AND start<=? AND end>=?
+        {_MARK_DIRTY}""",
+        (car, latest, earliest),
+    )
+
+
+def point(lat, lon):
+    if (
+        isinstance(lat, (int, float))
+        and isinstance(lon, (int, float))
+        and abs(lat) <= 85.05112
+        and abs(lon) <= 180
+        and (lat or lon)
+    ):
+        return lat, lon
+    return None
+
+
+def decode_polyline(encoded):
+    """Dekóduje stejný formát s pěti desetinnými místy jako Kniha jízd."""
+    if not isinstance(encoded, str) or len(encoded) > 1_000_000:
+        return []
+    chars = iter(encoded)
+
+    def delta(char):
+        value = 0
+        for shift in range(0, 30, 5):
+            part = ord(char) - 63
+            if not 0 <= part <= 63:
+                raise ValueError
+            value |= (part & 31) << shift
+            if part < 32:
+                return ~(value >> 1) if value & 1 else value >> 1
+            if shift < 25:
+                char = next(chars)
+        raise ValueError
+
+    lat = lon = 0
+    route = []
+    try:
+        for first in chars:
+            lat += delta(first)
+            lon += delta(next(chars))
+            p = point(lat / 100_000, lon / 100_000)
+            if p is None:
+                return []
+            route.append(p)
+    except (StopIteration, ValueError):
+        return []
+    return route
+
+
+@lru_cache(maxsize=16384)
+def columns(row):
+    # Počet sloupců sleduje obvod konkrétní rovnoběžky. Šířka políčka tak
+    # zůstává kolem 20 m i mimo Česko, kde se měřítko Mercatoru liší.
+    lat = (row + 0.5) * 180 / _ROWS - 90
+    return round(_CIRCUMFERENCE * cos(radians(lat)) / CELL_METERS)
+
+
+def grid_cell(lat, lon):
+    row = int((lat + 90) * _ROWS / 180)
+    width = columns(row)
+    col = int(((lon + 180) % 360) * width / 360)
+    return row, col
+
+
+def center(row, col):
+    lat = (row + 0.5) * 180 / _ROWS - 90
+    x = (col + 0.5) / columns(row)
+    y = (1 - asinh(tan(radians(lat))) / pi) / 2
+    return x, min(1.0, max(0.0, y))
+
+
+def segments_from_gps(rows):
+    segments = []
+    previous = None
+    for stamp, lat, lon, accuracy in rows:
+        fix = point(lat, lon)
+        if fix is None or (accuracy is not None and accuracy > 50):
+            continue
+        if previous is None or stamp - previous > 45:
+            segments.append([])
+        segments[-1].append(fix)
+        previous = stamp
+    return [segment for segment in segments if len(segment) > 1]
+
+
+def trip_cells(segments, start, end):
+    cells = set()
+    for segment in segments:
+        for (lat, lon), (next_lat, next_lon) in pairwise(segment):
+            dlat = next_lat - lat
+            dlon = (next_lon - lon + 180) % 360 - 180
+            length = hypot(dlat, dlon * cos(radians((lat + next_lat) / 2)))
+            steps = max(1, ceil(length * _CIRCUMFERENCE / 360 / (CELL_METERS / 3)))
+            for index in range(steps):
+                fraction = index / steps
+                cells.add((0, *grid_cell(lat + fraction * dlat, lon + fraction * dlon)))
+        cells.add((0, *grid_cell(*segment[-1])))
+    for kind, fix in enumerate((start, end), 1):
+        if fix:
+            cells.add((kind, *grid_cell(*fix)))
+    return sorted(cells)
+
+
+def endpoint(record, key):
+    value = record.get(key) or {}
+    return point(value.get("latitude"), value.get("longitude"))
+
+
+class HeatmapStore:
+    """Výpočet geometrie probíhá mimo zápisovou transakci archivu."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def plan(self, car, now):
+        earliest = now.date() - timedelta(days=MAX_DAYS - 1)
+        cutoff = datetime.combine(earliest, datetime.min.time(), now.tzinfo).timestamp()
+        with self.store.connect() as db:
+            state = db.execute("SELECT zone FROM heat_state WHERE car=?", (car,)).fetchone()
+            rebuild = state is None or state[0] != str(now.tzinfo)
+            if rebuild:
+                rows = db.execute(
+                    """SELECT id FROM trips WHERE car=? AND start>=?
+                    UNION SELECT id FROM heat_dirty WHERE car=?""",
+                    (car, cutoff, car),
+                ).fetchall()
+            else:
+                rows = db.execute("SELECT id FROM heat_dirty WHERE car=?", (car,)).fetchall()
+        return earliest.isoformat(), cutoff, rebuild, [row[0] for row in rows]
+
+    def calculate(self, car, ids, cutoff, zone):
+        batch, removed = [], []
+        with self.store.connect() as db:
+            db.execute("BEGIN")
+            for trip_id in ids:
+                args = (car, trip_id)
+                revision = db.execute(
+                    "SELECT revision FROM heat_dirty WHERE car=? AND id=?", args
+                ).fetchone()
+                revision = revision[0] if revision else None
+                row = db.execute(
+                    "SELECT start,end,info FROM trips WHERE car=? AND id=?", args
+                ).fetchone()
+                if not row or row[0] < cutoff:
+                    removed.append((trip_id, revision, None, None))
+                    continue
+                start, end, info = row
+                info = json.loads(info)
+                route = decode_polyline(info.get("polyline"))
+                if len(route) > 1:
+                    segments = [route]
+                else:
+                    segments = segments_from_gps(
+                        db.execute(
+                            """SELECT time,lat,lon,accuracy FROM samples
+                            WHERE car=? AND time BETWEEN ? AND ? AND lat IS NOT NULL
+                            ORDER BY time""",
+                            (car, start, end),
+                        )
+                    )
+                day = datetime.fromtimestamp(start, zone).date().isoformat()
+                first = endpoint(info, "start") or (segments[0][0] if segments else None)
+                last = endpoint(info, "end") or (segments[-1][-1] if segments else None)
+                batch.append((trip_id, revision, day, segments, first, last))
+        return removed + [
+            (
+                trip_id,
+                revision,
+                day,
+                compress(
+                    json.dumps(trip_cells(segments, first, last), separators=(",", ":")).encode()
+                ),
+            )
+            for trip_id, revision, day, segments, first, last in batch
+        ]
+
+    def publish(self, car, earliest, zone, rebuild, batches):
+        """Čtenář vidí celý předchozí snímek až do dokončení transakce."""
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for table in ("heat_trips", "heat_cells"):
+                if rebuild:
+                    db.execute(f"DELETE FROM {table} WHERE car=?", (car,))
+                else:
+                    db.execute(f"DELETE FROM {table} WHERE car=? AND day<?", (car, earliest))
+            for batch in batches:
+                changes = Counter()
+                for trip_id, revision, day, cells in batch:
+                    args = (car, trip_id)
+                    old = db.execute(
+                        "SELECT day,cells FROM heat_trips WHERE car=? AND id=?", args
+                    ).fetchone()
+                    if old != (day, cells):
+                        if old:
+                            changes.subtract(
+                                (old[0], *cell) for cell in json.loads(decompress(old[1]))
+                            )
+                        if day is not None:
+                            changes.update((day, *cell) for cell in json.loads(decompress(cells)))
+                            db.execute(
+                                """INSERT INTO heat_trips VALUES (?,?,?,?)
+                                ON CONFLICT(car,id) DO UPDATE SET day=excluded.day,cells=excluded.cells""",
+                                (*args, day, cells),
+                            )
+                        elif old:
+                            db.execute("DELETE FROM heat_trips WHERE car=? AND id=?", args)
+                    if revision is not None:
+                        # Novější zápis změny ponecháme na další spuštění.
+                        db.execute(
+                            "DELETE FROM heat_dirty WHERE car=? AND id=? AND revision=?",
+                            (*args, revision),
+                        )
+                db.executemany(
+                    """INSERT INTO heat_cells VALUES (?,?,?,?,?,?)
+                    ON CONFLICT(car,day,kind,y,x) DO UPDATE SET hits=hits+excluded.hits""",
+                    (
+                        (car, day, kind, y, x, hits)
+                        for (day, kind, row, col), hits in changes.items()
+                        if hits
+                        for x, y in (center(row, col),)
+                    ),
+                )
+            db.execute("DELETE FROM heat_cells WHERE car=? AND hits=0", (car,))
+            updated = datetime.now(UTC).isoformat()
+            db.execute(
+                """INSERT INTO heat_state VALUES (?,?,?)
+                ON CONFLICT(car) DO UPDATE SET zone=excluded.zone,updated=excluded.updated""",
+                (car, str(zone), updated),
+            )
+
+    def read(self, car, now, days, known_key, viewport, zoom, layer):
+        last = now.date()
+        first = (last - timedelta(days=days - 1)).isoformat()
+        last = last.isoformat()
+        with self.store.connect() as db:
+            db.execute("BEGIN")
+            state = db.execute("SELECT zone,updated FROM heat_state WHERE car=?", (car,)).fetchone()
+            updated = state[1] if state else None
+            key = f"{updated or ''}/{first}/{last}/{now.tzinfo}"
+            result = {
+                "key": key,
+                "updated": updated,
+                "first": first,
+                "last": last,
+                "incomplete": not self.store._status(db, car)["complete"],
+                "pending": bool(state and state[0] != str(now.tzinfo))
+                or bool(
+                    db.execute("SELECT 1 FROM heat_dirty WHERE car=? LIMIT 1", (car,)).fetchone()
+                ),
+            }
+            if viewport is not None:
+                result["points"] = (
+                    self._viewport(db, (car, first, last), viewport, zoom, layer)
+                    if updated and known_key == key
+                    else []
+                )
+            elif known_key == key:
+                result["unchanged"] = True
+            else:
+                bounds, maxima = {}, {}
+                if updated:
+                    for kind, west, north, east, south, peak in db.execute(
+                        """SELECT kind,min(x),min(y),max(x),max(y),max(hits)
+                        FROM (
+                            SELECT kind,y,x,sum(hits) AS hits
+                            FROM heat_cells WHERE car=? AND day BETWEEN ? AND ?
+                            GROUP BY kind,y,x
+                        ) GROUP BY kind""",
+                        (car, first, last),
+                    ):
+                        bounds[LAYER_NAMES[kind]] = [west, north, east, south]
+                        maxima[LAYER_NAMES[kind]] = peak
+                result.update(bounds=bounds, maxima=maxima)
+            return result
+
+    @staticmethod
+    def _viewport(db, dates, viewport, zoom, layer):
+        left, top, right, bottom = viewport
+        bins = min(2 ** (zoom + 6), 144 / max(right - left, bottom - top))
+        strongest = {}
+        for x, y, hits in db.execute(
+            """SELECT x,y,sum(hits) FROM heat_cells
+            WHERE car=? AND day BETWEEN ? AND ? AND kind=?
+              AND y BETWEEN ? AND ? AND x BETWEEN ? AND ?
+            GROUP BY y,x""",
+            (*dates, LAYER_NAMES.index(layer), top, bottom, left, right),
+        ):
+            bucket = (int(x * bins), int(y * bins))
+            current = strongest.get(bucket)
+            if current is None or hits > current[2]:
+                strongest[bucket] = (round(x, 9), round(y, 9), hits)
+        return list(strongest.values())

@@ -511,6 +511,67 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         await hass.config_entries.async_remove(self.entry.entry_id)
         self.assertFalse(await hass.async_add_executor_job(path.exists))
 
+    async def test_heatmap_action_reads_archive_without_mojio(self):
+        hass = self.hass
+        tracker = self._id("location", "device_tracker")
+        archive = self.entry.runtime_data.archive
+        now = datetime(2026, 1, 1, 12, tzinfo=UTC)
+        record = {
+            "Id": "last",
+            "Completed": True,
+            "StartTimestamp": "2026-01-01T10:00:00Z",
+            "EndTimestamp": "2026-01-01T10:00:20Z",
+            "StartLocation": {"Lat": 49, "Lng": 15},
+            "EndLocation": {"Lat": 49.002, "Lng": 15},
+        }
+        await archive.write(archive.store.save_page, "car", [record])
+        await archive.write(
+            archive.store.save_samples,
+            "car",
+            [
+                (record_time.timestamp(), None, latitude, 15, 3, None, None, None)
+                for record_time, latitude in (
+                    (datetime(2026, 1, 1, 10, 0, 1, tzinfo=UTC), 49),
+                    (datetime(2026, 1, 1, 10, 0, 19, tzinfo=UTC), 49.002),
+                )
+            ],
+        )
+        MojioClient.trips.reset_mock()
+        MojioClient.trips.side_effect = MojioError
+        data = {"entity_id": tracker}
+        with patch("custom_components.chytre_auto.device_tracker.dt_util.now", return_value=now):
+            await hass.services.async_call(DOMAIN, "update_heatmap", data, blocking=True)
+            task = archive._heat_tasks["car"]
+            await hass.services.async_call(DOMAIN, "update_heatmap", data, blocking=True)
+            self.assertIs(archive._heat_tasks["car"], task)
+            await asyncio.wait_for(asyncio.shield(task), 10)
+            summary = (
+                await hass.services.async_call(
+                    DOMAIN, "get_heatmap", data, blocking=True, return_response=True
+                )
+            )[tracker]
+            self.assertEqual(summary["maxima"], {"routes": 1, "starts": 1, "ends": 1})
+            self.assertFalse(summary["running"])
+            left, top, right, bottom = summary["bounds"]["routes"]
+            bounds = [left - 0.00005, top - 0.00005, right + 0.00005, bottom + 0.00005]
+            result = (
+                await hass.services.async_call(
+                    DOMAIN,
+                    "get_heatmap",
+                    {
+                        **data,
+                        "days": 30,
+                        "known_key": summary["key"],
+                        "viewport": bounds,
+                        "zoom": 18,
+                    },
+                    blocking=True,
+                    return_response=True,
+                )
+            )[tracker]
+            self.assertGreater(len(result["points"]), 5)
+        MojioClient.trips.assert_not_awaited()
+
     async def test_background_backfill_and_repeated_local_read(self):
         # Nově přidaný vůz má více než jednu stránku. Při otevření nástěnky
         # po dokončení importu se žádný požadavek na cestu neopakuje.

@@ -136,6 +136,14 @@ function sectionLabel(sections, limit, hasData) {
 }
 
 export class TripMap {
+  get heatmap() {
+    return false;
+  }
+
+  get dialogLabel() {
+    return this.card.kind === "zive" ? "Živá mapa vozidla" : "Trasa vybrané jízdy";
+  }
+
   constructor(node, card, expanded = false) {
     this.node = node;
     this.card = card;
@@ -144,7 +152,7 @@ export class TripMap {
       <div class="zoom">
         <button data-zoom="1" aria-label="Přiblížit">+</button>
         <button data-zoom="-1" aria-label="Oddálit">−</button>
-        <button data-zoom="0" aria-label="Zobrazit celou trasu">
+        <button data-zoom="0" aria-label="${this.heatmap ? "Zobrazit celou oblast" : "Zobrazit celou trasu"}">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
         </button>
       </div>
@@ -153,14 +161,27 @@ export class TripMap {
     this.expanded = expanded;
     this.pointers = new Map();
     this.canvas = node.querySelector(".track");
-    this.key = speedControls(card);
-    this.followControl = document.createElement("label");
-    this.followControl.className = "map-follow";
-    this.followControl.hidden = true;
-    this.followControl.innerHTML = '<input type="checkbox"> Sledovat auto';
-    this.followInput = this.followControl.querySelector("input");
-    this.followInput.onchange = () => card.map.setFollow(this.followInput.checked);
-    this.key.prepend(this.followControl);
+    if (this.heatmap) {
+      this.key = document.createElement("div");
+      this.key.className = "map-key heat-key";
+    } else {
+      this.key = speedControls(card);
+      this.followControl = document.createElement("label");
+      this.followControl.className = "map-follow";
+      this.followControl.hidden = true;
+      this.followControl.innerHTML = '<input type="checkbox"> Sledovat auto';
+      this.followInput = this.followControl.querySelector("input");
+      this.followInput.onchange = () => card.map.setFollow(this.followInput.checked);
+      this.key.prepend(this.followControl);
+      this.keyObserver = new ResizeObserver(([entry]) => {
+        const width = entry.contentRect.width;
+        if (width > 0 && width !== this.keyWidth) {
+          this.keyWidth = width;
+          if (this.card.feed) this.updateLimit();
+        }
+      });
+      this.keyObserver.observe(this.key);
+    }
     if (card.kind === "jizdy") {
       this.replay = replayControls(card);
       this.key.prepend(this.replay);
@@ -179,7 +200,7 @@ export class TripMap {
     button.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
     button.onclick = expanded ? () => node.closest("dialog").close() : () => this.openDialog();
     node.prepend(button);
-    if (expanded) {
+    if (expanded && !this.heatmap) {
       this.caption = document.createElement("div");
       this.caption.className = "trip-caption";
       node.append(this.caption);
@@ -282,17 +303,15 @@ export class TripMap {
     if (this.dialog) return;
     const dialog = document.createElement("dialog");
     dialog.className = "map-dialog";
-    dialog.setAttribute(
-      "aria-label",
-      this.card.kind === "zive" ? "Živá mapa vozidla" : "Trasa vybrané jízdy",
-    );
+    dialog.setAttribute("aria-label", this.dialogLabel);
+    if (this.heatmap) dialog.classList.add("heat-dialog");
     const map = document.createElement("div");
     map.className = "map";
     dialog.append(map);
     // Mimo přepisovaný obsah karty, aby aktualizace seznamu jízd nezavřela dialog.
     this.card.shadowRoot.append(dialog);
     this.dialog = dialog;
-    this.large = new TripMap(map, this.card, true);
+    this.large = new this.constructor(map, this.card, true);
     dialog.append(this.large.key);
     dialog.onclose = () => this.closeDialog();
     dialog.onkeydown = (event) => {
@@ -475,11 +494,16 @@ export class TripMap {
     this.key.querySelector(".speed-clear").disabled = !active;
     for (const button of this.key.querySelectorAll("[data-speed]"))
       button.setAttribute("aria-pressed", Number(button.dataset.speed) === limit);
-    this.key.querySelector(".speed-info").innerHTML = active
+    const info = this.key.querySelector(".speed-info");
+    const width = Math.max(32, (this.keyWidth || this.node.clientWidth || 342) - 46);
+    const font = info.querySelector(".spectrum")
+      ? parseFloat(getComputedStyle(info.querySelector(".spectrum")).fontSize) || 12
+      : 12;
+    info.innerHTML = active
       ? sectionLabel(this.sections, limit, hasData)
       : this.card.kind === "zive" && !this.expanded
         ? ""
-        : legend(feed.lines.length, this.colorMaximum);
+        : legend(feed.lines.length, this.colorMaximum, width, font);
   }
   fit() {
     if (!this.route?.length || !this.node.clientWidth) return;
@@ -513,8 +537,8 @@ export class TripMap {
     const [x, y] = project(point);
     return [x * this.scale - this.left, y * this.scale - this.top];
   }
-  draw() {
-    if (!this.center || !this.node.clientWidth) return;
+  drawBackground() {
+    if (!this.center || !this.node.clientWidth) return false;
     this.scale = 256 * 2 ** this.z;
     const point = this.followPoint();
     if (point) {
@@ -524,6 +548,10 @@ export class TripMap {
     this.left = this.center[0] * this.scale - this.node.clientWidth / 2;
     this.top = this.center[1] * this.scale - this.node.clientHeight / 2;
     this.updateTiles();
+    return true;
+  }
+  draw() {
+    if (!this.drawBackground()) return;
     this.canvas.hidden = !!this.card.feed.positionOnly;
     if (this.card.feed.positionOnly) {
       const [x, y] = this.screen(this.route[0]);
@@ -791,6 +819,7 @@ export class TripMap {
     this.closeDialog();
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
+    this.keyObserver?.disconnect();
     for (const key of this.images.keys()) this.drop(key);
   }
 }

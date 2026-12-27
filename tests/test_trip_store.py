@@ -265,6 +265,10 @@ class TripStoreTest(TestCase):
         self.store.save_samples(car, [(stamp, 23, 50, 14, 2, None, None, None)])
         with sqlite3.connect(path) as db:
             db.execute("ALTER TABLE samples DROP COLUMN heading")
+            for name in ("insert", "update", "delete"):
+                db.execute(f"DROP TRIGGER heat_trip_{name}")
+            for name in ("dirty", "trips", "cells", "state"):
+                db.execute(f"DROP TABLE heat_{name}")
             db.execute("PRAGMA user_version=1")
         with self.assertRaises(ArchiveError):
             TripStore(path, "other").prepare()

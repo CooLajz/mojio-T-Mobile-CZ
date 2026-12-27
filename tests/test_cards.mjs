@@ -27,6 +27,7 @@ import {
   fuelSummary,
   sampleSpeed,
   legend,
+  speedLegendTicks,
   graph,
   periodStats,
   distance,
@@ -604,6 +605,13 @@ test("Dynamická barva skončí na naměřeném maximu a pevná nad ním zůstan
   assert.match(legend(true, 86.75), />87<\/span>/);
   assert.match(legend(true, 135.97), /do 136"/);
   assert.doesNotMatch(legend(true, 135.97), /135,97/);
+  const wide = speedLegendTicks(135.97, 900);
+  const narrow = speedLegendTicks(135.97, 210);
+  assert.deepEqual(wide.slice(0, 4), [1, 10, 20, 30]);
+  assert.ok(narrow.length < wide.length);
+  assert.ok(narrow.slice(1, -1).every((tick) => tick % 10 === 0));
+  assert.equal(narrow.at(-1), 135.97);
+  assert.doesNotMatch(legend(true, 135.97, 900), />23</);
   assert.equal(measuredPeak([{ v: 8 }, { v: 86.75 }, { v: 26 }, { v: NaN }]), 86.75);
 });
 

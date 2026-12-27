@@ -515,8 +515,35 @@ footer b {
 .map:active {
   cursor: grabbing;
 }
-.zive .map {
+.zive .map,
+.heatmap .map {
   height: clamp(250px, 65cqw, 500px);
+}
+.heatmap .heat-layers {
+  margin-bottom: 12px;
+}
+.heatmap .heat-layers[hidden] {
+  display: none;
+}
+.heat-legend {
+  font-size: var(--small);
+  color: var(--muted);
+}
+.heat-ramp {
+  height: 7px;
+  border-radius: 12px;
+}
+.heat-labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 5px;
+}
+.heat-dialog .heat-layers {
+  margin-bottom: 10px;
+}
+.heatmap .heat-status {
+  min-height: 1em;
+  margin-top: 0.6em;
 }
 .tiles,
 .track,

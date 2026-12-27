@@ -19,6 +19,7 @@ from homeassistant.setup import async_when_setup
 
 from .api import MojioClient, restrict_socket_redirects
 from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
+from .heatmap import LAYER_NAMES, MAX_DAYS
 from .state import state_store
 from .trip_store import TripStore
 
@@ -48,7 +49,14 @@ async def _async_register_cards(hass: HomeAssistant, _component: str) -> None:
 async def async_setup(hass: HomeAssistant, config) -> bool:
     async_when_setup(hass, "frontend", _async_register_cards)
     summaries = ("get_consumption", "get_distance")
-    for action in ("get_trips", "get_activities", *summaries, "get_trip_history"):
+    for action in (
+        "get_trips",
+        "get_activities",
+        *summaries,
+        "get_trip_history",
+        "get_heatmap",
+        "update_heatmap",
+    ):
         fields = {
             vol.Optional("limit", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=50))
         }
@@ -77,6 +85,26 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             fields[vol.Optional("completed_only", default=False)] = cv.boolean
             fields[vol.Optional("include_route", default=False)] = cv.boolean
             fields[vol.Optional("include_polyline", default=False)] = cv.boolean
+        if action == "get_heatmap":
+            fields = {
+                vol.Optional("days", default=30): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=MAX_DAYS)
+                ),
+                vol.Optional("known_key", default=None): vol.Any(None, cv.string),
+                vol.Optional("viewport", default=None): vol.Any(
+                    None,
+                    vol.All(
+                        [vol.All(vol.Coerce(float), vol.Range(min=0, max=1))],
+                        vol.Length(min=4, max=4),
+                    ),
+                ),
+                vol.Optional("zoom", default=12): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=19)
+                ),
+                vol.Optional("layer", default="routes"): vol.In(LAYER_NAMES),
+            }
+        if action == "update_heatmap":
+            fields = {}
         service.async_register_platform_entity_service(
             hass,
             DOMAIN,
@@ -84,7 +112,9 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             entity_domain=Platform.DEVICE_TRACKER,
             func="async_" + action,
             schema=fields,
-            supports_response=SupportsResponse.ONLY,
+            supports_response=SupportsResponse.NONE
+            if action == "update_heatmap"
+            else SupportsResponse.ONLY,
         )
     return True
 
