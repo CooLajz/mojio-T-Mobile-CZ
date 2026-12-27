@@ -221,9 +221,13 @@ class AutoCard extends VisibleCard {
     });
   }
   changePeriod(period) {
-    this.release();
+    const previous = this.feed;
     this.period = period;
+    // Zachová sdílený filtr i bez další otevřené karty pro toto vozidlo.
+    this.feed = subscribe(this, this.entity);
+    previous?.detach(this);
     this.refresh(true);
+    this.content.querySelector(`[data-period="${period}"]`)?.focus({ preventScroll: true });
   }
   setConfig(config) {
     if (config.entity && !/^device_tracker\.[a-z0-9_]+$/.test(config.entity))
@@ -495,7 +499,8 @@ class AutoCard extends VisibleCard {
       !feed.current &&
       !(this.kind === "jizdy" && (feed.filter || feed.liveEntry))
     )
-      body = '<div class="empty loading">Načítání jízd…</div>';
+      body = (isSummaryCard(this.kind) ? html(this) : "") +
+        '<div class="empty loading">Načítání jízd…</div>';
     else {
       body =
         feed.current || isSummaryCard(this.kind) || this.kind === "jizdy"
@@ -529,10 +534,12 @@ class AutoCard extends VisibleCard {
     const focused = active?.dataset;
     if (previousChart) this.resize.unobserve(previousChart);
     this.updateContent(body);
-    if (["clear-period", "live-trip", "back", "next"].includes(focused?.action))
+    if (["clear-period", "live-trip", "back", "next", "tag", "trip-date"].includes(focused?.action))
       this.content
         .querySelector(`[data-action="${focused.action}"]`)
         ?.focus({ preventScroll: true });
+    if (focused?.period)
+      this.content.querySelector(`[data-period="${focused.period}"]`)?.focus({ preventScroll: true });
     if (focused?.index !== undefined)
       this.content.querySelector(`[data-index="${focused.index}"]`)?.focus({ preventScroll: true });
     const slot = this.content.querySelector(".map-slot");
@@ -728,10 +735,41 @@ class AutoCard extends VisibleCard {
     const t = Math.max(first, Math.min(last, s.time));
     g.ownerSVGElement.setAttribute("aria-valuenow", Math.round((t - first) / 1000));
   }
+  openTripDate(trigger) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "trip-editor trip-date-dialog";
+    dialog.setAttribute("aria-label", "Přejít na datum");
+    dialog.innerHTML = `<form>
+      <header><h2>Přejít na datum</h2></header>
+      <label>Datum jízdy <input type="date" required autofocus></label>
+      <div class="edit-actions">
+        <button type="button" data-cancel>Zrušit</button><button type="submit">Přejít</button>
+      </div>
+    </form>`;
+    const form = dialog.querySelector("form");
+    const input = form.querySelector("input");
+    input.value = this.fmt.calendarDate(this.feed.current?.start ?? Date.now());
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      this.feed?.setFilter(null, input.value);
+      dialog.close();
+    };
+    form.querySelector("[data-cancel]").onclick = () => dialog.close();
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      trigger.focus({ preventScroll: true });
+    }, { once: true });
+    this.shadowRoot.append(dialog);
+    dialog.showModal();
+  }
   clickControl(e) {
     const button = e.target.closest("button");
     if (!button || button.disabled) return;
     const { action, index, tag, chapter, namePause } = button.dataset;
+    if (action === "trip-date") {
+      this.openTripDate(button);
+      return;
+    }
     if (action === "edit-book") {
       openTripEditor(this);
       return;

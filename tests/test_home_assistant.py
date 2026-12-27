@@ -549,6 +549,9 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(focused["offset"], 1)
         self.assertEqual(focused["trips"][0]["trip_id"], "leg-0")
+        by_date = await call("get_trips", completed_only=True, limit=1, focus_date="2026-12-24")
+        self.assertGreaterEqual(by_date["offset"], 0)
+        self.assertTrue(by_date["trips"])
         tag = await call("edit_trips", operation="save_tag", name="Rodina", color="#38e6c6")
         changes = await call(
             "edit_trips", operation="apply_tags", trips=["leg-0", "leg-1"], tags=[tag["id"]]

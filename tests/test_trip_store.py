@@ -335,6 +335,28 @@ class TripStoreTest(TestCase):
         store.edit_book("a", "hide", "1")
         self.assertEqual([trip["trip_id"] for trip in filtered_parts(10)["trips"]], ["2", "3"])
 
+    def test_trip_date_jump_starts_at_a_matching_trip_in_local_archive(self):
+        store = self.store
+        records = [
+            row(n, km=0.1 if n == 4 else 10, start=NOW - timedelta(days=n)) for n in range(1, 8)
+        ]
+        store.save_page("a", records)
+        tag, _ = store.edit_book("a", "save_tag", name="Výlet", color="#aabbcc")
+        store.edit_book("a", "apply_tags", trips=["2", "3", "4", "5", "7"], tags=[tag["id"]])
+        store.edit_book("a", "hide", "3")
+
+        def jump(day):
+            _, before = period_bounds(day, NOW.tzinfo)
+            return store.trips("a", 2, 0, False, False, min_km=1, tag=tag["id"], before=before)
+
+        page = jump("2026-03-27")
+        self.assertEqual(page["offset"], 1)
+        self.assertEqual([trip["trip_id"] for trip in page["trips"]], ["5", "7"])
+        self.assertEqual(jump("2026-03-25")["trips"][0]["trip_id"], "5")
+        oldest = jump("2026-03-01")
+        self.assertEqual(oldest["offset"], 2)
+        self.assertEqual([trip["trip_id"] for trip in oldest["trips"]], ["7"])
+
     def test_parts_page_opens_at_selected_trip(self):
         self.store.save_page("a", [row(n) for n in range(1, 38)])
         self.store.save_page("b", [row(30)])

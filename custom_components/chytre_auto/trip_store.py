@@ -426,6 +426,7 @@ class TripStore:
         view="visible",
         tag=None,
         focus_trip=None,
+        before=None,
     ):
         source = "book_entries"
         where = "e.car=?"
@@ -465,18 +466,30 @@ class TripStore:
                 if bounds is not None
                 else None
             )
-            if focus_trip is not None:
+            anchor = None
+            if before is not None:
                 anchor = db.execute(
-                    f"SELECT start FROM {source} e WHERE {where} AND id=?", (*args, focus_trip)
+                    f"""SELECT start,id FROM {source} e WHERE {where} AND start<?
+                    ORDER BY start DESC,id LIMIT 1""",
+                    (*args, before),
                 ).fetchone()
-                if anchor:
-                    (start,) = anchor
-                    (rank,) = db.execute(
-                        f"""SELECT count(*) FROM {source} e WHERE {where}
-                        AND (start>? OR (start=? AND id<?))""",
-                        (*args, start, start, focus_trip),
+                if anchor is None:
+                    anchor = db.execute(
+                        f"SELECT start,id FROM {source} e WHERE {where} ORDER BY start,id DESC LIMIT 1",
+                        args,
                     ).fetchone()
-                    offset = (rank // limit) * limit
+            elif focus_trip is not None:
+                anchor = db.execute(
+                    f"SELECT start,id FROM {source} e WHERE {where} AND id=?", (*args, focus_trip)
+                ).fetchone()
+            if anchor:
+                start, trip_id = anchor
+                (rank,) = db.execute(
+                    f"""SELECT count(*) FROM {source} e WHERE {where}
+                    AND (start>? OR (start=? AND id<?))""",
+                    (*args, start, start, trip_id),
+                ).fetchone()
+                offset = rank if before is not None else (rank // limit) * limit
             rows = db.execute(
                 f"SELECT id,info,joined FROM {source} e WHERE {where} ORDER BY start DESC,id LIMIT ? OFFSET ?",
                 (*args, limit + 1, offset),
@@ -513,7 +526,7 @@ class TripStore:
             tags = trip_book.labels(db)
             return {
                 "trips": result,
-                **({"offset": offset} if focus_trip is not None else {}),
+                **({"offset": offset} if focus_trip is not None or before is not None else {}),
                 **({"tags": tags} if tags else {}),
                 "more": len(rows) > limit,
                 **({"total": total} if total is not None else {}),

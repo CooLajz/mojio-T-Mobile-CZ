@@ -63,6 +63,9 @@ export function formatter(hass) {
   });
   const date = dateFormat(zone, { day: "numeric", month: "numeric" });
   const full = dateFormat(zone, { day: "numeric", month: "numeric", year: "numeric" });
+  const calendar = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
+  });
   const label = (d) => {
     const value = full.format(d),
       today = new Date();
@@ -80,6 +83,7 @@ export function formatter(hass) {
     time: time.format,
     seconds: seconds.format,
     date: date.format,
+    calendarDate: calendar.format,
     label,
     period: (trip, separator = " ") => period(trip, separator, false),
     periodWithYear: (trip) => period(trip, " ", true),
@@ -460,16 +464,16 @@ function consumptionTotals(rows, title) {
 function periodSwitch(options, period, label) {
   const buttons = options
     .map(
-      ([key, title]) =>
-        `<button data-period="${key}" aria-pressed="${period === key}">${title}</button>`,
+      ([key, letter, title]) =>
+        `<button type="button" data-period="${key}" aria-pressed="${period === key}" aria-label="${title}" title="${title}">${letter}</button>`,
     )
     .join("");
   return `<div class="period-switch" role="group" aria-label="${label}">${buttons}</div>`;
 }
 
 const periodTabs = [
-  ["day", "Dny"],
-  ["month", "Měsíce"],
+  ["day", "D", "Dny"],
+  ["month", "M", "Měsíce"],
 ];
 
 function periodView(card) {
@@ -507,23 +511,32 @@ function periodView(card) {
     ${archiveNotice(data)}`;
 }
 
-function tagPicker(feed, compact = false) {
+function tagPicker(feed) {
   const tags = feed.book ? feed.current?.tags ?? feed.book.tags : feed.tags;
   const selected = (feed.book ?? feed).tag;
   if (!tags?.length) return "";
   return `<label class="picker tag-picker" ${selected ? 'data-filtered="true"' : ""}>
-    ${compact ? `<span class="tag-filter-icon" aria-hidden="true">${icon("filter")}</span>` : ""}
+    <span class="tag-filter-icon" aria-hidden="true">${icon("filter")}</span>
     <select data-action="tag" aria-label="Filtrovat jízdy podle štítku">
     <option value="">Všechny štítky</option>
     ${tags.map((tag) => `<option value="${escape(tag.id)}" ${tag.id === selected ? "selected" : ""}>${escape(tag.name)}</option>`).join("")}
     </select>${icon("down")}</label>`;
 }
 
+function summaryHeading(title, unit, controls) {
+  return `<header class="summary-header"><div><h2>${title}</h2><span>${unit}</span></div>
+    <div class="header-tools">${controls}</div></header>`;
+}
+
 export function consumption(card) {
   const { feed, fmt, minimum, period, count } = card;
-  const heading = `<header><div><h2>Spotřeba</h2><span>l/100 km</span></div>${picker("minimum", "Minimální délka jízdy", [0, 1, 5, 10, 20, 50], minimum, (v) => (v ? "Nad " + number(v, Number.isInteger(v) ? 0 : 1) + " km" : "Všechny"))}</header>
-    ${periodSwitch([...periodTabs, ["trip", "Jízdy"]], period, "Zobrazení spotřeby")}${tagPicker(feed)}`;
+  const heading = summaryHeading("Spotřeba", "l/100 km",
+    periodSwitch([...periodTabs, ["trip", "J", "Jízdy"]], period, "Zobrazení spotřeby") +
+    tagPicker(feed) +
+    picker("minimum", "Minimální délka jízdy", [0, 1, 5, 10, 20, 50], minimum,
+      (v) => v ? "Nad " + number(v, Number.isInteger(v) ? 0 : 1) + " km" : "Všechny"));
   if (period !== "trip") return feed.current ? heading + periodView(card) : heading;
+  if (feed.pending && !feed.current) return heading;
   const rows = economy(feed.trips, minimum, count);
   if (!rows.length)
     return heading + '<div class="empty">Žádná jízda s údajem o spotřebě nevyhovuje filtru.</div>';
@@ -550,8 +563,8 @@ export function consumption(card) {
 }
 
 export function distance(card) {
-  const heading = `<header><div><h2>Ujeté kilometry</h2><span>km</span></div></header>
-    ${periodSwitch(periodTabs, card.period, "Zobrazení ujetých kilometrů")}${tagPicker(card.feed)}`;
+  const heading = summaryHeading("Ujeté kilometry", "km",
+    periodSwitch(periodTabs, card.period, "Zobrazení ujetých kilometrů") + tagPicker(card.feed));
   return card.feed.current ? heading + periodView(card) : heading;
 }
 
@@ -656,11 +669,12 @@ function rowTags(trip, feed) {
 
 export function book(card) {
   const { feed, fmt, count } = card;
-  const heading = `<header class="book-header"><h2>Kniha jízd</h2><div class="book-tools">
+  const heading = `<header class="book-header"><h2>Kniha jízd</h2><div class="header-tools">
     ${card.hass?.user?.is_admin
       ? `<button type="button" data-action="edit-book" aria-label="Upravit" title="Upravit">${icon("edit")}<span>Upravit</span></button>`
       : ""}
-    ${tagPicker(feed, true)}
+    ${tagPicker(feed)}
+    <button class="trip-date" type="button" data-action="trip-date" aria-label="Přejít na datum" title="Přejít na datum">${icon("calendar")}</button>
     ${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}
     </div></header>`;
   const filter = bookFilter(feed);

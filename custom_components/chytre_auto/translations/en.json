@@ -340,6 +340,10 @@
         "focus_trip": {
           "name": "Selected trip",
           "description": "Enter the trip ID to return the page containing it."
+        },
+        "focus_date": {
+          "name": "Trip date",
+          "description": "Choose the day to start the trip list from in Home Assistant's time zone."
         }
       }
     },

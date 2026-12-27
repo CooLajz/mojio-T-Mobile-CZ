@@ -10,6 +10,9 @@ get_trips:
     focus_trip:
       selector:
         text:
+    focus_date:
+      selector:
+        date:
     view:
       default: visible
       selector:

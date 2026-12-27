@@ -536,6 +536,7 @@ class Feed {
     this.error = false;
     this.offset = 0;
     this.requestedOffset = null;
+    this.requestedDate = null;
     this.shownFilter = null;
     this.shownMinimum = 0;
     this.pageChanging = false;
@@ -559,21 +560,23 @@ class Feed {
     this.reloadFirstPage();
     for (const summary of this.summaries) summary.load(0);
   }
-  setFilter(next) {
+  setFilter(next, focusDate = null) {
     const previous = this.filter;
-    if (previous === next) return;
+    if (previous === next && !focusDate) return;
     this.filter = next;
     for (const summary of this.summaries) {
       if (summary === previous?.source || summary === next?.source) renderCard(summary.card);
     }
-    this.reloadFirstPage();
+    this.reloadFirstPage(focusDate);
   }
-  reloadFirstPage() {
+  reloadFirstPage(focusDate = null) {
     clearTimeout(this.timer);
     this.listId++;
     this.busy = false;
     this.cancelSelection();
     this.requestedOffset = 0;
+    this.requestedDate = focusDate;
+    if (focusDate) this.preferredTrip = null;
     this.resumeTrip = null;
     this.dirty = true;
     if (this.active) this.load(0);
@@ -676,9 +679,9 @@ class Feed {
     this.busy = true;
     const id = ++this.listId;
     const size = this.pageSize;
-    const { filter, minimum, tag } = this;
+    const { filter, minimum, tag, requestedDate } = this;
     const pageChanging =
-      filter !== this.shownFilter || tag !== this.shownTag ||
+      !!requestedDate || filter !== this.shownFilter || tag !== this.shownTag ||
       offset !== this.offset || minimum !== this.shownMinimum;
     this.pageChanging = pageChanging;
     this.requestedOffset = offset;
@@ -695,6 +698,7 @@ class Feed {
       !this.liveItem?.finishing
     )
       params.known_key = this.pageKey;
+    if (requestedDate) params.focus_date = requestedDate;
     if (minimum) params.min_km = minimum;
     if (tag) params.tag = tag;
     if (filter) params.period = filter.period === "month" ? filter.key.slice(0, 7) : filter.key;
@@ -714,6 +718,7 @@ class Feed {
         this.setTag(undefined);
         return;
       }
+      if (requestedDate && Number.isInteger(page.offset)) offset = page.offset;
       complete = page.complete;
       const status = {
         complete,
@@ -725,10 +730,11 @@ class Feed {
         error: false,
         pending: false,
         requestedOffset: null,
+        requestedDate: null,
       };
       const statusChanged = Object.keys(status).some(
         (k) =>
-          k !== "requestedOffset" &&
+          k !== "requestedOffset" && k !== "requestedDate" &&
           (k !== "last_sync" || status.sync_error || status.import_error) &&
           this[k] !== status[k],
       );

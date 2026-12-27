@@ -36,7 +36,7 @@ V nástěnce typu **Sekce** nastavíte velikost karty na záložce **Rozložení
 
 Když kartu posunete mimo obrazovku, skryjete její sekci nebo přepnete do jiné záložky prohlížeče, karta přestane vykreslovat a pozastaví vlastní časovače. Sdílená data se obnovují, dokud je potřebuje některá viditelná karta. Při návratu ke stále otevřené nástěnce zůstane zachovaný výběr, filtr i přiblížení mapy. Přehrávání pozastavené po skrytí mapy i grafu můžete znovu spustit tlačítkem **Přehrát jízdu**. Integrace dál přijímá a ukládá měření nezávisle na otevřených kartách.
 
-Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
+Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Kalendář v hlavičce otevře stránku u zvoleného data. Pokud v daný den chybí odpovídající jízda, otevře poslední dřívější jízdu nebo nejstarší dostupnou jízdu. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
 
 ### Úpravy knihy jízd
 
@@ -62,7 +62,7 @@ min_km: 0.1
 
 ### Spotřeba podle dnů a měsíců
 
-Karta **Spotřeba** nabízí přepínač **Dny / Měsíce / Jízdy**. Ve výchozím nastavení zobrazí sedm kalendářních dnů včetně dneška a jízdy delší než 1 km. V editoru můžete zvolit výchozí pohled, počet sloupců a hranici délky. Přepínač přímo v kartě slouží k dočasné změně pohledu. Šipkami zobrazíte starší nebo novější období.
+V hlavičce karty **Spotřeba** můžete přepínat mezi dny (**D**), měsíci (**M**) a jednotlivými jízdami (**J**). Ve výchozím nastavení zobrazí sedm kalendářních dnů včetně dneška a jízdy delší než 1 km. V editoru můžete zvolit výchozí pohled, počet sloupců a hranici délky. Přepínač přímo v kartě slouží k dočasné změně pohledu. Šipkami zobrazíte starší nebo novější období.
 
 **Výběr v grafu filtruje Knihu jízd.** Umístěte obě karty na stejnou nástěnku a vyberte v nich stejnou entitu **Poloha**. Klepněte na sloupec dne nebo měsíce. Kniha zobrazí dokončené jízdy s odjezdem v daném období podle časového pásma Home Assistantu a nastaveného délkového filtru. Šipkami můžete procházet další stránky výběru.
 
@@ -87,7 +87,7 @@ Hodnoty `period` jsou `day`, `month` a `trip`. Pokud chcete zobrazit denní i m�
 
 Karta **Ujeté kilometry** sčítá vzdálenosti dokončených jízd podle data odjezdu v časovém pásmu Home Assistantu. Zahrnuje i krátké cesty a cesty bez údajů o spotřebě. Počet jízd s chybějící vzdáleností uvádí pod grafem.
 
-Přepínačem **Dny / Měsíce** změníte zobrazení a šipkami přejdete na starší nebo novější období. Klepnutím na sloupec se v **Knize jízd** stejného vozu zobrazí dokončené jízdy z vybraného dne nebo měsíce. Ve výchozím nastavení karta zobrazí sedm dní.
+Přepínačem **D / M** v hlavičce změníte zobrazení a šipkami přejdete na starší nebo novější období. Klepnutím na sloupec se v **Knize jízd** stejného vozu zobrazí dokončené jízdy z vybraného dne nebo měsíce. Ve výchozím nastavení karta zobrazí sedm dní.
 
 ```yaml
 type: custom:chytre-auto-kilometry

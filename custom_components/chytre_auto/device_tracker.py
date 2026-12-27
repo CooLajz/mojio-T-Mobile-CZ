@@ -192,19 +192,30 @@ class CarTracker(CarEntity, TrackerEntity):
         view="visible",
         tag=None,
         focus_trip=None,
+        focus_date=None,
     ):
+        zone = dt_util.now().tzinfo
         try:
-            bounds = period_bounds(period, dt_util.now().tzinfo) if period is not None else None
+            bounds = period_bounds(period, zone) if period is not None else None
         except ValueError, OverflowError:
             raise HomeAssistantError(
                 "Zadejte den ve formátu RRRR-MM-DD nebo měsíc ve formátu RRRR-MM."
             ) from None
+        before = None
+        if focus_date is not None:
+            try:
+                if len(focus_date) != 10:
+                    raise ValueError
+                _, before = period_bounds(focus_date, zone)
+            except ValueError, OverflowError:
+                raise HomeAssistantError("Zadejte datum jízdy ve formátu RRRR-MM-DD.") from None
         car = self.coordinator.data.get(self.car_id)
         current = car.vehicle.get("CurrentTrip") if car else None
         local = (
             completed_only
             or view != "visible"
             or focus_trip is not None
+            or before is not None
             or tag is not None
             or bounds is not None
             or consumption_min_km is not None
@@ -239,6 +250,7 @@ class CarTracker(CarEntity, TrackerEntity):
                 view,
                 tag,
                 focus_trip,
+                before,
             )
             revision = archive.revision(self.car_id)
             key = f"{revision}/{query}"

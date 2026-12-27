@@ -340,6 +340,10 @@
         "focus_trip": {
           "name": "Vybraná jízda",
           "description": "Zadejte identifikátor jízdy, jejíž stránku chcete zobrazit."
+        },
+        "focus_date": {
+          "name": "Datum jízdy",
+          "description": "Zadejte den, od kterého se má zobrazit seznam jízd. Použije se časové pásmo Home Assistantu."
         }
       }
     },
