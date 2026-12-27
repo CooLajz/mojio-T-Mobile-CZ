@@ -389,7 +389,7 @@ class Feed {
   notify() {
     for (const c of this.cards) c.render();
   }
-  seek(time) {
+  seek(time, keepVisible = false) {
     if (!this.positions.length) return;
     this.playhead = time;
     const location = positionAt(this.positions, time);
@@ -401,7 +401,7 @@ class Feed {
       heading: location?.heading,
       interpolated: true,
     };
-    this.highlight(this.playbackSample);
+    this.highlight(this.playbackSample, keepVisible);
     this.updatePlayback();
   }
   play(rate) {

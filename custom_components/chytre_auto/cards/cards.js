@@ -479,34 +479,70 @@ class AutoCard extends HTMLElement {
   bindChart(svg) {
     const { feed, chart } = this;
     const pick = (e) => {
-      if (feed.playing) return;
       const rect = svg.getBoundingClientRect();
       const f = (((e.clientX - rect.left) * chart.w) / rect.width - chart.l) / (chart.r - chart.l);
       const t =
         feed.current.start + Math.max(0, Math.min(1, f)) * (feed.current.end - feed.current.start);
-      const nearest = sampleAt(feed.samples, t);
-      if (nearest !== feed.hover) feed.highlight(nearest, true);
+      return sampleAt(feed.samples, t);
     };
-    svg.onpointermove = pick;
-    svg.onpointerdown = (e) => {
+    const select = (sample) => {
+      if (!sample) return;
       this.pinned = true;
-      pick(e);
+      const { positions, current } = feed;
+      if (
+        !current.active &&
+        positions.length >= 2 &&
+        sample.time >= positions[0].time &&
+        sample.time <= positions.at(-1).time
+      ) {
+        feed.pause();
+        feed.seek(sample.time, true);
+      } else {
+        feed.highlight(sample, true);
+      }
     };
+    let press = null;
     this.pinned = false;
+    svg.onpointermove = (e) => {
+      if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5)
+        press = null;
+      if (feed.playing) return;
+      const sample = pick(e) ?? feed.playbackSample;
+      if (sample !== feed.hover) feed.highlight(sample, true);
+    };
+    svg.onpointerdown = (e) => {
+      if (e.isPrimary && e.button === 0) press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    };
+    svg.onpointerup = (e) => {
+      if (press?.id !== e.pointerId) return;
+      const click = Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 5;
+      press = null;
+      if (click) select(pick(e));
+    };
+    svg.onpointercancel = () => {
+      press = null;
+    };
     svg.onpointerleave = (e) => {
-      if (!this.pinned && !feed.playing && feed.playhead == null && e.pointerType === "mouse")
-        feed.highlight(null);
+      press = null;
+      if (e.pointerType === "mouse" && !feed.playing && (!this.pinned || feed.playbackSample))
+        feed.highlight(feed.playbackSample);
     };
     svg.onkeydown = (e) => {
       if (e.key === "Escape") {
         this.pinned = false;
-        feed.highlight(null);
+        feed.highlight(feed.playbackSample);
+        return;
+      }
+      const selected = feed.hover && sampleAt(feed.samples, feed.hover.time);
+      if (e.key === "Enter") {
+        e.preventDefault();
+        select(selected);
         return;
       }
       const d = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity }[e.key];
       if (!d) return;
       e.preventDefault();
-      const i = feed.samples.indexOf(feed.hover);
+      const i = feed.samples.indexOf(selected);
       feed.highlight(feed.samples[Math.max(0, Math.min(feed.samples.length - 1, i + d))], true);
     };
   }

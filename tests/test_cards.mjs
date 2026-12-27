@@ -1482,13 +1482,14 @@ test("Bez změřeného směru použije pohyb mezi body a ignoruje jitter v klidu
 
 test("Přehrávání posouvá GPS i bez vzorku rychlosti a jiná jízda zruší přehrávání", () => {
   const id = "device_tracker.poloha";
-  let tracked;
+  let tracked, follow;
   const card = {
     kind: "jizdy",
     hass: {},
     render() {},
-    highlight(s) {
+    highlight(s, keepVisible) {
       tracked = s;
+      follow = keepVisible;
     },
   };
   const feed = subscribe(card, id);
@@ -1497,7 +1498,8 @@ test("Přehrávání posouvá GPS i bez vzorku rychlosti a jiná jízda zruší 
       { time: start, point: [50, 14], heading: 350 },
       { time: start + 1000, point: [50, 14.01], heading: 10 },
     ];
-    feed.seek(start + 500);
+    feed.seek(start + 500, true);
+    assert.equal(follow, true);
     assert.equal(tracked.heading, 90);
     assert.ok(Math.abs(tracked.mapPoint[1] - 14.005) < 1e-10);
     assert.equal(tracked.v, undefined);

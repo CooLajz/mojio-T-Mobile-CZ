@@ -123,7 +123,7 @@ Kniha jízd, denní i měsíční souhrny, starší trasy, naměřené rychlosti
 
 ### Rychlost na mapě a v grafu
 
-Na stejné nástěnce zvolte pro karty **Kniha jízd** a **Rychlost** stejnou entitu polohy. Přesuňte ukazatel nad graf nebo se grafu dotkněte. Na trase se zvýrazní odpovídající místo s rychlostí a časem. Když ukážete na barevnou část trasy nebo na ni klepnete, zvýrazní se stejný okamžik v grafu. Šipkami vlevo a vpravo můžete procházet graf po sekundách. Klávesou **Esc** výběr bodu zrušíte.
+Na stejné nástěnce zvolte pro karty **Kniha jízd** a **Rychlost** stejnou entitu polohy. Přesuňte ukazatel nad graf a na trase se zvýrazní odpovídající místo s rychlostí a časem. Kliknutím nebo klepnutím na bod grafu nastavíte u dokončené jízdy posuvník přehrávání na vybraný čas. Pokud přehrávání běží, pozastaví se. Když ukážete na barevnou část trasy nebo na ni klepnete, zvýrazní se stejný okamžik v grafu. Šipkami vlevo a vpravo můžete procházet graf po sekundách. Klávesou **Enter** nastavíte bod pro přehrávání a klávesou **Esc** ukončíte náhled.
 
 V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou stupnici podle jízdy**. Karta **Rychlost** pro stejnou entitu polohy převezme stejné barvy. Značky v legendě jsou po násobcích 10 km/h a jejich počet odpovídá dostupné šířce. Krajní hodnota ukazuje maximum stupnice zaokrouhlené na celé km/h. Při přehrávání nebo výběru bodu na trase ukazuje barevná tečka rychlost autíčka na stupnici ve vložené mapě i přes celé okno.
 
