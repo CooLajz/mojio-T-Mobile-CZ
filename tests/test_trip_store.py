@@ -230,6 +230,17 @@ class TripStoreTest(TestCase):
             with self.assertRaises(ValueError):
                 period_bounds(bad, NOW.tzinfo)
 
+    def test_parts_page_opens_at_selected_trip(self):
+        self.store.save_page("a", [row(n) for n in range(1, 38)])
+        self.store.save_page("b", [row(30)])
+        page = self.store.trips("a", 20, 0, False, False, view="parts", focus_trip="30")
+        self.assertEqual(page["offset"], 20)
+        self.assertEqual(page["trips"][0]["trip_id"], "21")
+        self.assertEqual(page["trips"][9]["trip_id"], "30")
+        self.assertFalse(page["more"])
+        missing = self.store.trips("b", 20, 0, False, False, view="parts", focus_trip="25")
+        self.assertEqual(missing["offset"], 0)
+
     def test_filter_before_pagination_and_match_average(self):
         stamp = NOW.replace(month=2, day=15)
         trips = [row(i, start=stamp - timedelta(minutes=i)) for i in range(63)]

@@ -2477,3 +2477,15 @@ test("spojená jízda neinterpoluje přes krátkou zastávku", () => {
   assert.equal(positionAt(joined.positions, stopped), null);
   assert.equal(playbackSampleAt(joined.positions, joined.samples, stopped + 5000).v, 45);
 });
+
+test("Úpravy jízd zobrazí plná data i přes přelom roku v časovém pásmu HA", () => {
+  const fmt = formatter({ config: { time_zone: "Europe/Prague" } });
+  assert.equal(fmt.periodWithYear({
+    start: Date.parse("2025-12-31T22:52:00Z"),
+    end: Date.parse("2025-12-31T23:12:00Z"),
+  }), "31. 12. 2025 23:52 – 1. 1. 2026 00:12");
+  assert.equal(fmt.periodWithYear({
+    start: Date.parse("2025-12-31T23:08:00Z"),
+    end: Date.parse("2025-12-31T23:12:00Z"),
+  }), "1. 1. 2026 00:08 – 00:12");
+});

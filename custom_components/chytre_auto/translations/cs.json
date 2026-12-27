@@ -336,6 +336,10 @@
         "view": {
           "name": "Pohled do archivu",
           "description": "Vyberte knihu jízd, skryté jízdy nebo původní záznamy."
+        },
+        "focus_trip": {
+          "name": "Vybraná jízda",
+          "description": "Zadejte identifikátor jízdy, jejíž stránku chcete zobrazit."
         }
       }
     },

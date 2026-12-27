@@ -1,4 +1,4 @@
-import { icon, legend, sampleSpeed, speed } from "./views.js";
+import { chapterJump, chapterTitle, icon, legend, sampleSpeed, speed } from "./views.js";
 import {
   MAX_GAP,
   playbackSampleAt,
@@ -217,7 +217,14 @@ export class TripMap {
     if (expanded && !this.heatmap) {
       this.caption = document.createElement("div");
       this.caption.className = "trip-caption";
-      node.append(this.caption);
+      if (card.kind === "jizdy") {
+        this.tripHeading = document.createElement("div");
+        this.tripHeading.className = "map-trip-heading";
+        this.tripHeading.append(this.caption);
+        node.parentElement.append(this.tripHeading);
+      } else {
+        node.append(this.caption);
+      }
     }
     this.tiles = node.querySelector(".tiles");
     this.svg = node.querySelector(".route");
@@ -352,7 +359,7 @@ export class TripMap {
     dialog.append(this.large.key);
     dialog.onclose = () => this.closeDialog();
     dialog.onkeydown = (event) => {
-      if (event.target.closest(".map-key")) return;
+      if (event.target.closest(".map-key, .map-chapters")) return;
       const shift = {
         ArrowLeft: [80, 0],
         ArrowRight: [-80, 0],
@@ -413,6 +420,7 @@ export class TripMap {
       feed.lines,
       feed.samples,
       feed.positions,
+      feed.chapters,
       feed.heading,
       feed.livePoint,
       feed.positionOnly,
@@ -459,12 +467,44 @@ export class TripMap {
           : this.card.fmt.period(this.trip);
       }
     }
+    if (this.expanded && this.card.kind === "jizdy") this.updateChapters(feed.chapters);
     this.updateLimit();
     this.updatePlayback(false);
     this.updateFollowControl();
     const keepView = this.center && sameLiveDrive && (this.card.followVehicle || this.manualView);
     if (changed && !keepView) this.fit();
     else this.draw();
+  }
+  updateChapters(chapters) {
+    if (this.live || !chapters?.length) {
+      this.chapterPanel?.remove();
+      this.chapterPanel = null;
+      this.shownChapters = null;
+      return;
+    }
+    const { fmt } = this.card;
+    if (this.shownChapters === chapters && this.chapterFormatter === fmt) return;
+    if (!this.chapterPanel) {
+      const panel = document.createElement("details");
+      panel.className = "map-chapters";
+      panel.open = true;
+      panel.innerHTML = `<summary>${icon("clock")}<span>Kapitoly jízdy</span><span class="chapter-count"></span>${icon("down")}</summary>
+        <div class="chapter-list"></div>`;
+      panel.onclick = (event) => {
+        const button = event.target.closest("button[data-chapter]");
+        if (!button) return;
+        const chapter = this.card.feed.chapters[Number(button.dataset.chapter)];
+        if (chapter) this.card.feed.seekChapter(chapter);
+      };
+      this.tripHeading.append(panel);
+      this.chapterPanel = panel;
+    }
+    this.shownChapters = chapters;
+    this.chapterFormatter = fmt;
+    this.chapterPanel.querySelector(".chapter-count").textContent = chapters.length;
+    this.chapterPanel.querySelector(".chapter-list").innerHTML = chapters.map(
+      (chapter, index) => `<div class="chapter-row">${chapterJump(chapter, index, fmt)}</div>`,
+    ).join("");
   }
   updateFollowControl() {
     const { feed, kind, followVehicle } = this.card;
@@ -679,7 +719,7 @@ export class TripMap {
         pin.setAttribute("transform", `translate(${x} ${y - 14})`);
         pin.setAttribute("role", "button");
         pin.setAttribute("tabindex", "0");
-        const title = chapter.name || (chapter.kind === "idle" ? "Volnoběh" : "Zastávka");
+        const title = chapterTitle(chapter);
         const seconds = Math.round(chapter.duration);
         const span = seconds >= 60 ? Math.round(seconds / 60) + " min" : seconds + " s";
         const label = title + " · " + this.card.fmt.seconds(chapter.stamp) + " · " + span;

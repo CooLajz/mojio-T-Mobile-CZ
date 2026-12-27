@@ -544,6 +544,11 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             return response[tracker]
 
         original = await call("get_trips", completed_only=True, period="2026-12-25")
+        focused = await call(
+            "get_trips", view="parts", period="2026-12-25", limit=1, focus_trip="leg-0"
+        )
+        self.assertEqual(focused["offset"], 1)
+        self.assertEqual(focused["trips"][0]["trip_id"], "leg-0")
         joined = await call("edit_trips", operation="join", trips=["leg-0", "leg-1"], name="Výlet")
         page = await call(
             "get_trips", completed_only=True, period="2026-12-25", known_key=original["key"]

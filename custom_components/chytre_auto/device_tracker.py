@@ -183,6 +183,7 @@ class CarTracker(CarEntity, TrackerEntity):
         known_key=None,
         view="visible",
         tag=None,
+        focus_trip=None,
     ):
         try:
             bounds = period_bounds(period, dt_util.now().tzinfo) if period is not None else None
@@ -195,6 +196,7 @@ class CarTracker(CarEntity, TrackerEntity):
         local = (
             completed_only
             or view != "visible"
+            or focus_trip is not None
             or tag is not None
             or bounds is not None
             or consumption_min_km is not None
@@ -228,6 +230,7 @@ class CarTracker(CarEntity, TrackerEntity):
                 min_km,
                 view,
                 tag,
+                focus_trip,
             )
             revision = archive.revision(self.car_id)
             key = f"{revision}/{query}"

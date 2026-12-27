@@ -7,6 +7,9 @@ get_trips:
     tag:
       selector:
         text:
+    focus_trip:
+      selector:
+        text:
     view:
       default: visible
       selector:

@@ -1,13 +1,17 @@
 import { OVER_LIMIT_COLOR } from "./measurements.js";
 
 export const styles = `
-.book-tools, .trip-tags, .edit-actions, .tag-options {
+.trip-tags, .edit-actions, .tag-options {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
   align-items: center;
 }
-.book-tools { padding: 0 var(--pad) 10px; }
+.book-tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
 .book-tools button, .trip-tag, .chapter-row button, .trip-editor button {
   font: inherit;
   color: var(--ink);
@@ -16,6 +20,42 @@ export const styles = `
   border-radius: 8px;
   padding: 6px 10px;
   cursor: pointer;
+}
+.book-tools button {
+  gap: 5px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.book-tools button span {
+  color: inherit;
+}
+.book-tools .tag-picker {
+  align-self: center;
+}
+.book-tools .tag-picker select {
+  max-width: 135px;
+  text-overflow: ellipsis;
+}
+@container (max-width: 500px) {
+  .book-tools button {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+  }
+  .book-tools button span {
+    display: none;
+  }
+  .book-tools .tag-picker select {
+    max-width: 104px;
+  }
+}
+@container (max-width: 350px) {
+  .book-tools {
+    gap: 4px;
+  }
+  .book-tools .tag-picker select {
+    max-width: 75px;
+  }
 }
 .trip-editor button:disabled { opacity: .44; cursor: default; }
 .tag-dot {
@@ -44,6 +84,7 @@ export const styles = `
 }
 .chapter-row small { display: block; color: var(--muted); }
 .chapter-icon { color: var(--mint); }
+.chapter-idle { color: #ffc85e; }
 .chapter-pin { pointer-events: auto; cursor: pointer; }
 .skip-pauses { grid-column: 1 / -1; color: var(--muted); font-size: var(--small); }
 .skip-pauses[hidden] { display: none; }
@@ -78,6 +119,19 @@ export const styles = `
 }
 .trip-editor input[type="color"] { width: 44px; padding: 2px; }
 .edit-list { max-height: 28vh; overflow: auto; margin: 8px 0; }
+.edit-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.edit-footer .edit-selection {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+}
+.trip-editor nav button {
+  width: auto;
+}
 .edit-row {
   display: flex;
   align-items: center;
@@ -1006,6 +1060,103 @@ footer b {
   font-size: clamp(14px, 2.4vw, 17px);
   font-weight: 600;
   max-width: calc(100% - 88px);
+}
+.map-trip-heading {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  right: calc(68px + env(safe-area-inset-right, 0px));
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  pointer-events: none;
+}
+.map-trip-heading .trip-caption {
+  position: static;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.map-chapters {
+  pointer-events: auto;
+  width: min(295px, 100%);
+  box-sizing: border-box;
+  color-scheme: dark;
+  color: #f5f8fa;
+  background: #121c24f5;
+  border: 1px solid #53606b;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px #0005;
+  --ink: #f5f8fa;
+  --muted: #bec9d0;
+  --panel: #121c24;
+  --line: #56636d;
+}
+.map-chapters summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 11px;
+}
+.map-chapters summary::-webkit-details-marker {
+  display: none;
+}
+.map-chapters summary > .icon:first-child {
+  color: var(--mint);
+}
+.map-chapters[open] summary > .icon:last-child {
+  transform: rotate(180deg);
+}
+.map-chapters .chapter-count {
+  padding: 2px 6px;
+  border-radius: 7px;
+  color: var(--muted);
+  background: #ffffff12;
+  font-size: 11px;
+}
+.map-chapters .chapter-list {
+  max-height: min(36dvh, 24rem);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+}
+.map-chapters:not([open]) .chapter-list {
+  display: none;
+}
+.map-chapters .chapter-row button {
+  min-height: 42px;
+  font-size: 13px;
+}
+.map-chapters .chapter-row button:hover,
+.map-chapters summary:hover {
+  background: #ffffff14;
+}
+.map-chapters .chapter-row strong {
+  overflow-wrap: anywhere;
+}
+.map-chapters :is(summary, button):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+@media (max-width: 520px) {
+  .map-chapters {
+    width: min(255px, 100%);
+  }
+  .map-chapters .chapter-list {
+    max-height: 24dvh;
+  }
+}
+@media (max-height: 390px) {
+  .map-chapters .chapter-list {
+    max-height: max(52px, min(30dvh, calc(100dvh - 245px)));
+  }
 }
 .map-dialog .map-key {
   pointer-events: auto;

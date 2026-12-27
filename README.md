@@ -25,7 +25,7 @@ Karty se instalují přímo s integrací. Po aktualizaci restartujte Home Assist
 | --- | --- |
 | **Živá jízda** | Při parkování uvidíte polohu vozu bez trasy a časů. Během jízdy se zobrazí start A, aktuální poloha, rychlost, čas posledního zaměření GPS a průběžná spotřeba. Mapa upraví měřítko podle celé dosavadní trasy. |
 | **Přehled auta** | Stav jízdy, zónu, rychlost, uplynulý čas a ujeté kilometry během jízdy, napětí baterie a zapalování. U zaparkovaného vozu uvidíte, od kdy stojí. Klepnutím na zónu otevřete podrobnosti polohy. |
-| **Kapitoly jízdy** | Zaznamenaný volnoběh a zastávky ve vybrané jízdě. Výběrem kapitoly přesunete přehrávání i značku na mapě. |
+| **Kapitoly jízdy** | Zaznamenaný volnoběh a zastávky ve vybrané jízdě. Výběrem kapitoly přesunete přehrávání i značku na mapě. V mapě přes celé okno je seznam dostupný pod časem jízdy. |
 | **Kniha jízd** | Posledních 10 dokončených jízd s mapou, délkou, dobou, průměrnou spotřebou a množstvím paliva v litrech. Počet jízd můžete upravit. Vyberte řádek pro zobrazení trasy. Tlačítkem vpravo nahoře otevřete mapu přes celé okno. |
 | **Rychlost** | Průběh poslední dokončené nebo vybrané jízdy, čas odjezdu a příjezdu, průměr a maximum. Posouvejte prst nebo ukazatel po grafu, případně použijte šipky na klávesnici. Pokud je k dispozici odpovídající poloha, zvýrazní se i na mapě. |
 | **Spotřeba** | Denní a měsíční váženou spotřebu, počet jízd, vzdálenost a spotřebované litry. Můžete přepnout i na jednotlivé jízdy. |

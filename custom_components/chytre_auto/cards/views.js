@@ -70,18 +70,19 @@ export function formatter(hass) {
     today.setDate(today.getDate() - 1);
     return value === full.format(today) ? "Včera" : date.format(d);
   };
+  const period = (trip, separator, includeYear) => {
+    const start = full.format(trip.start);
+    const end = full.format(trip.end);
+    const endDate = start === end ? "" : (includeYear ? end : date.format(trip.end)) + " ";
+    return `${includeYear ? start : label(trip.start)}${separator}${time.format(trip.start)} – ${endDate}${time.format(trip.end)}`;
+  };
   return {
     time: time.format,
     seconds: seconds.format,
     date: date.format,
     label,
-    period: (t, separator = " ") =>
-      label(t.start) +
-      separator +
-      time.format(t.start) +
-      " – " +
-      (full.format(t.start) === full.format(t.end) ? "" : date.format(t.end) + " ") +
-      time.format(t.end),
+    period: (trip, separator = " ") => period(trip, separator, false),
+    periodWithYear: (trip) => period(trip, " ", true),
   };
 }
 
@@ -96,6 +97,8 @@ const icons = {
   back: '<path d="m15 5-7 7 7 7"/>',
   next: '<path d="m9 5 7 7-7 7"/>',
   down: '<path d="m5 9 7 7 7-7"/>',
+  edit: '<path d="m15 6 3 3M5 19l4-1L20 7l-4-4L5 14z"/>',
+  hidden: '<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9 5.4A10 10 0 0 1 12 5c5.5 0 9 7 9 7a17 17 0 0 1-3 3.8M6.5 6.5A18 18 0 0 0 3 12s3.5 7 9 7a10 10 0 0 0 4.5-1.3"/>',
 };
 export const icon = (key) =>
   `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[key]}</svg>`;
@@ -611,15 +614,20 @@ export function chapterTitle(chapter) {
   return chapter.name || (chapter.kind === "idle" ? "Volnoběh" : "Zastávka");
 }
 
+export function chapterJump(chapter, index, fmt) {
+  return `<button type="button" data-chapter="${index}">
+    <span class="chapter-icon${chapter.kind === "idle" ? " chapter-idle" : ""}">${icon(chapter.kind === "idle" ? "clock" : "pin")}</span>
+    <span><strong>${escape(chapterTitle(chapter))}</strong><small>${fmt.label(chapter.stamp)} · ${fmt.seconds(chapter.stamp)}</small></span>
+    <b>${timeSpan(chapter.duration)}</b></button>`;
+}
+
 export function chapters(card) {
   const { feed, fmt } = card;
   const heading = `<header><div><h2>Kapitoly jízdy</h2>
     ${feed.current ? `<span>${escape(feed.current.journey_name || fmt.period(feed.current))}</span>` : ""}</div></header>`;
   if (!feed.chapters.length) return heading + '<div class="empty">Pro vybranou jízdu nejsou uložené kapitoly.</div>';
   return heading + `<div class="chapter-list">${feed.chapters.map((chapter, i) =>
-    `<div class="chapter-row"><button data-chapter="${i}"><span class="chapter-icon">${icon(chapter.kind === "idle" ? "clock" : "pin")}</span>
-      <span><strong>${escape(chapterTitle(chapter))}</strong><small>${fmt.label(chapter.stamp)} · ${fmt.seconds(chapter.stamp)}</small></span>
-      <b>${timeSpan(chapter.duration)}</b></button>
+    `<div class="chapter-row">${chapterJump(chapter, i, fmt)}
       ${chapter.kind === "pause" && card.hass.user?.is_admin ? `<button data-name-pause="${i}" aria-label="Pojmenovat zastávku">Upravit</button>` : ""}</div>`,
   ).join("")}</div>`;
 }
@@ -640,11 +648,14 @@ function selectedDetails(feed) {
 
 export function book(card) {
   const { feed, fmt, count } = card;
-  const heading = `<header><h2>Kniha jízd</h2>${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}</header>`;
-  const filter = bookFilter(feed) + (card.hass?.user?.is_admin || feed.tags?.length
-    ? `<div class="book-tools">${tagPicker(feed)}
-      ${card.hass?.user?.is_admin ? '<button data-action="edit-book">Upravit</button><button data-action="hidden-trips">Skryté jízdy</button>' : ""}</div>`
-    : "");
+  const tool = (action, symbol, label) =>
+    `<button type="button" data-action="${action}" aria-label="${label}" title="${label}">${icon(symbol)}<span>${label}</span></button>`;
+  const heading = `<header><h2>Kniha jízd</h2><div class="book-tools">
+    ${tagPicker(feed)}
+    ${card.hass?.user?.is_admin ? tool("edit-book", "edit", "Upravit") + tool("hidden-trips", "hidden", "Skryté jízdy") : ""}
+    ${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}
+    </div></header>`;
+  const filter = bookFilter(feed);
   const minimum = feed.shownMinimum;
   const live = feed.liveEntry;
   const liveRow = live

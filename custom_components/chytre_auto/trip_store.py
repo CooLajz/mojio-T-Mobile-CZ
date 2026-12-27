@@ -425,6 +425,7 @@ class TripStore:
         min_km=None,
         view="visible",
         tag=None,
+        focus_trip=None,
     ):
         source = "book_entries"
         where = "e.car=?"
@@ -461,6 +462,18 @@ class TripStore:
                 if bounds is not None
                 else None
             )
+            if focus_trip is not None:
+                anchor = db.execute(
+                    f"SELECT start FROM {source} e WHERE {where} AND id=?", (*args, focus_trip)
+                ).fetchone()
+                if anchor:
+                    (start,) = anchor
+                    (rank,) = db.execute(
+                        f"""SELECT count(*) FROM {source} e WHERE {where}
+                        AND (start>? OR (start=? AND id<?))""",
+                        (*args, start, start, focus_trip),
+                    ).fetchone()
+                    offset = (rank // limit) * limit
             rows = db.execute(
                 f"SELECT id,info,joined FROM {source} e WHERE {where} ORDER BY start DESC,id LIMIT ? OFFSET ?",
                 (*args, limit + 1, offset),
@@ -497,6 +510,7 @@ class TripStore:
             tags = trip_book.labels(db)
             return {
                 "trips": result,
+                **({"offset": offset} if focus_trip is not None else {}),
                 **({"tags": tags} if tags else {}),
                 "more": len(rows) > limit,
                 **({"total": total} if total is not None else {}),

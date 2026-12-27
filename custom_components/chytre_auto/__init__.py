@@ -89,6 +89,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             fields = {vol.Required("period"): cv.string}
         if action == "get_trips":
             fields[vol.Optional("known_key")] = cv.string
+            fields[vol.Optional("focus_trip")] = cv.string
             fields[vol.Optional("view", default="visible")] = vol.In(["visible", "hidden", "parts"])
             fields[vol.Optional("period")] = cv.string
             for distance_filter in ("min_km", "consumption_min_km"):

@@ -336,6 +336,10 @@
         "view": {
           "name": "Archive view",
           "description": "Select the trip log, hidden trips, or original records."
+        },
+        "focus_trip": {
+          "name": "Selected trip",
+          "description": "Enter the trip ID to return the page containing it."
         }
       }
     },
