@@ -3,20 +3,22 @@
 import json
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from itertools import product
-from math import asinh, atan, cos, cosh, floor, pi, radians, sin, sinh, tan
+from itertools import groupby, pairwise, product
+from math import asinh, atan, cos, cosh, floor, hypot, pi, radians, sin, sinh, tan
 from zlib import compress, decompress
 
 from .heat_routes import (
     EARTH_METERS,
     WORLD_UNITS,
     compile_edges,
+    ground_delta,
     route_lines,
     sample_routes,
 )
 
 ENDPOINT_RADIUS_METERS = 150
-GRID_VERSION = 3
+GRID_VERSION = 4
+LINES_GRID_VERSION = 3
 MAX_DAYS = 365
 LAYER_NAMES = ("routes", "starts", "ends")
 _EARTH_RADIUS = EARTH_METERS / (2 * pi)
@@ -132,6 +134,38 @@ def endpoint_radius(y):
     return (ENDPOINT_RADIUS_METERS / EARTH_METERS) * cosh(pi * (1 - 2 * y))
 
 
+def segments_from_polyline(route, trip_km):
+    """Oddělí skok výrazně delší než sousední zaznamenané úseky."""
+    route = [fix for fix, _ in groupby(route)]
+    vectors = [ground_delta(a, b) for a, b in pairwise(route)]
+    lengths = [hypot(*leg) for leg in vectors]
+    missing = set()
+    for i, size in enumerate(lengths):
+        if trip_km is not None and trip_km > 0 and size > trip_km * 1250 + 80:
+            missing.add(i)
+            continue
+        if not 0 < i < len(lengths) - 1 or size < 350:
+            continue
+        before, after = lengths[i - 1], lengths[i + 1]
+        if max(before, after) * 5 > size or min(before, after) < 1:
+            continue
+        x, y = vectors[i]
+        ax, ay = vectors[i - 1]
+        bx, by = vectors[i + 1]
+        if x * ax + y * ay < 0.6 * size * before and x * bx + y * by < 0.6 * size * after:
+            missing.add(i)
+
+    sections = []
+    start = 0
+    for i in sorted(missing):
+        if i >= start + 1:
+            sections.append(route[start : i + 1])
+        start = i + 1
+    if len(route) > start + 1:
+        sections.append(route[start:])
+    return sections
+
+
 def segments_from_gps(rows):
     segments = []
     previous = None
@@ -139,10 +173,15 @@ def segments_from_gps(rows):
         fix = point(lat, lon)
         if fix is None or (accuracy is not None and accuracy > 50):
             continue
-        if previous is None or stamp - previous > 45:
+        if previous is None:
             segments.append([])
+        else:
+            elapsed = stamp - previous[0]
+            distance = hypot(*ground_delta(previous[1], fix))
+            if elapsed > 45 or distance > min(450, 65 * elapsed + 45):
+                segments.append([])
         segments[-1].append(fix)
-        previous = stamp
+        previous = stamp, fix
     return [segment for segment in segments if len(segment) > 1]
 
 
@@ -226,9 +265,8 @@ class HeatmapStore:
                 start, end, info = row
                 info = json.loads(info)
                 route = decode_polyline(info.get("polyline"))
-                if len(route) > 1:
-                    segments = [route]
-                else:
+                segments = segments_from_polyline(route, info.get("trip_distance"))
+                if not segments:
                     segments = segments_from_gps(
                         db.execute(
                             """SELECT time,lat,lon,accuracy FROM samples
@@ -367,7 +405,7 @@ class HeatmapStore:
                 "SELECT zone,updated,grid FROM heat_state WHERE car=?", (car,)
             ).fetchone()
             updated = state[1] if state else None
-            lines = bool(state and state[2] == GRID_VERSION)
+            lines = bool(state and state[2] >= LINES_GRID_VERSION)
             key = f"{updated or ''}/{first}/{last}/{now.tzinfo}"
             result = {
                 "key": key,

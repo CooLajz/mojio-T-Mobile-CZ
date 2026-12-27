@@ -27,6 +27,8 @@ SAMPLE_METERS = 10
 ANCHOR_RADIUS = 27
 CROSS_TRACK_METERS = 20
 BEARINGS = 12
+MAX_CONNECTOR_METERS = 110
+CONNECTOR_OFFSET_METERS = CROSS_TRACK_METERS
 _ROWS = EARTH_METERS / (2 * FIX_METERS)
 _NEIGHBORS = tuple(product((-1, 0, 1), repeat=3))
 
@@ -35,6 +37,15 @@ _NEIGHBORS = tuple(product((-1, 0, 1), repeat=3))
 def _band(row):
     lat = (row + 0.5) * 180 / _ROWS - 90
     return radians(lat), round(EARTH_METERS * cos(radians(lat)) / FIX_METERS)
+
+
+def ground_delta(a, b):
+    """Vrátí východní a severní složku krátkého úseku v metrech."""
+    lat, lon = a
+    next_lat, next_lon = b
+    meters = EARTH_METERS / 360
+    east = ((next_lon - lon + 180) % 360 - 180) * cos(radians((lat + next_lat) / 2))
+    return east * meters, (next_lat - lat) * meters
 
 
 def sample_routes(segments):
@@ -46,11 +57,11 @@ def sample_routes(segments):
         for (lat, lon), (next_lat, next_lon) in pairwise(segment):
             dlat = next_lat - lat
             dlon = (next_lon - lon + 180) % 360 - 180
-            east = dlon * cos(radians((lat + next_lat) / 2))
-            length = hypot(dlat, east) * EARTH_METERS / 360
+            east, north = ground_delta((lat, lon), (next_lat, next_lon))
+            length = hypot(east, north)
             if length < 0.1:
                 continue
-            bearing = round(degrees(atan2(east, dlat)) / (180 / BEARINGS)) % BEARINGS
+            bearing = round(degrees(atan2(east, north)) / (180 / BEARINGS)) % BEARINGS
             steps = max(1, ceil(length / SAMPLE_METERS))
             for index in range(steps + 1):
                 fraction = index / steps
@@ -121,14 +132,107 @@ def _paths(payload):
     return json.loads(decompress(payload))[1]
 
 
-def _trip_edges(paths, matches):
-    edges = set()
-    for path in paths:
-        for a, b in pairwise(matches[tuple(fix)] for fix in path):
-            if a != b and abs(a[0] - b[0]) < WORLD_UNITS / 2:
-                first, last = sorted((a, b))
-                edges.add((*first, *last))
-    return edges
+def _edge(a, b):
+    first, last = sorted((a, b))
+    return (*first, *last)
+
+
+def _paths_for_trip(payload, matches):
+    for fixes in _paths(payload):
+        path = []
+        for fix in fixes:
+            point = matches[tuple(fix)]
+            if not path or point != path[-1]:
+                path.append(point)
+        if len(path) > 1:
+            yield path
+
+
+def _trip_edges(payload, matches):
+    return {
+        _edge(a, b)
+        for path in _paths_for_trip(payload, matches)
+        for a, b in pairwise(path)
+        if abs(a[0] - b[0]) < WORLD_UNITS / 2
+    }
+
+
+def _same_corridor(start, middle, end):
+    """Krátká odchylka musí vést stále stejným směrem blízko spojnice."""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    units = hypot(dx, dy)
+    if not units:
+        return False
+    latitude_scale = cosh(pi * (1 - (start[1] + end[1]) / WORLD_UNITS))
+    meters = EARTH_METERS / (WORLD_UNITS * latitude_scale)
+    if units * meters > MAX_CONNECTOR_METERS:
+        return False
+    previous = 0.0
+    for x, y in middle:
+        px, py = x - start[0], y - start[1]
+        progress = (px * dx + py * dy) / units
+        offset = abs(px * dy - py * dx) / units * meters
+        if progress < previous or progress > units or offset > CONNECTOR_OFFSET_METERS:
+            return False
+        previous = progress
+    return True
+
+
+def _stronger_connection(a, b, weight, votes, neighbors):
+    """Vrátí nejlépe doloženou krátkou variantu mezi stejnými konci."""
+    if a == b:
+        return weight, ()
+    direct = _edge(a, b)
+    best = ()
+    if votes[direct] > weight:
+        weight, best = votes[direct], (direct,)
+    for middle in sorted(neighbors.get(a, set()) & neighbors.get(b, set())):
+        first, second = _edge(a, middle), _edge(middle, b)
+        count = min(votes[first], votes[second])
+        if count > weight and _same_corridor(a, (middle,), b):
+            weight, best = count, (first, second)
+    return weight, best
+
+
+def _connections(votes):
+    """Najde krátké zkratky, které lze převést na doložené sousední spojnice."""
+    neighbors = defaultdict(set)
+    for ax, ay, bx, by in votes:
+        a, b = (ax, ay), (bx, by)
+        neighbors[a].add(b)
+        neighbors[b].add(a)
+
+    replacements = {}
+    for edge, count in votes.items():
+        _, better = _stronger_connection(edge[:2], edge[2:], count, votes, neighbors)
+        if better:
+            replacements[edge] = better
+    return neighbors, replacements
+
+
+def _aligned_edges(path, votes, neighbors, replacements):
+    """Počítá jízdu po silnější souběžné stopě, pokud má stejné konce."""
+    index = 0
+    while index + 1 < len(path):
+        start, end = path[index], path[index + 1]
+        edge = _edge(start, end)
+        next_index = index + 1
+        strongest = weight = votes[edge]
+        chosen = replacements.get(edge, (edge,))
+        if any(votes[_edge(start, p)] > weight for p in neighbors.get(start, ())):
+            for j in range(index + 2, min(len(path), index + 7)):
+                target = path[j]
+                strongest = max(strongest, votes[_edge(path[j - 1], target)])
+                count, better = _stronger_connection(
+                    start, target, max(strongest, weight), votes, neighbors
+                )
+                if better and _same_corridor(start, path[index + 1 : j], target):
+                    chosen, next_index, weight = better, j, count
+
+        for selected in chosen:
+            if abs(selected[0] - selected[2]) < WORLD_UNITS / 2:
+                yield selected
+        index = next_index
 
 
 def compile_edges(trips):
@@ -137,11 +241,21 @@ def compile_edges(trips):
     for _, payload in trips:
         votes.update({tuple(fix) for path in _paths(payload) for fix in path})
     matches = _dominant_points(votes)
+    edge_votes = Counter()
+    for _, payload in trips:
+        edge_votes.update(_trip_edges(payload, matches))
+    neighbors, replacements = _connections(edge_votes)
     days = []
     for day, rows in groupby(sorted(trips, key=lambda row: row[0]), key=lambda row: row[0]):
         edges = Counter()
         for _, payload in rows:
-            edges.update(_trip_edges(_paths(payload), matches))
+            edges.update(
+                {
+                    edge
+                    for path in _paths_for_trip(payload, matches)
+                    for edge in _aligned_edges(path, edge_votes, neighbors, replacements)
+                }
+            )
         if edges:
             days.append(
                 (

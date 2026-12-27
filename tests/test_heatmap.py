@@ -1,6 +1,7 @@
 """Přepočet místní heatmapy, intervaly a zachování publikovaného snímku."""
 
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -8,10 +9,18 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from zoneinfo import ZoneInfo
 
+from custom_components.chytre_auto.heat_routes import (
+    WORLD_UNITS,
+    _aligned_edges,
+    _connections,
+    _edge,
+)
 from custom_components.chytre_auto.heatmap import (
     HeatmapStore,
     decode_polyline,
     endpoint_center,
+    segments_from_gps,
+    segments_from_polyline,
 )
 from custom_components.chytre_auto.trip_store import TripStore
 
@@ -255,6 +264,66 @@ class HeatmapTest(TestCase):
         self.update()
         self.assertEqual(self.summary()["maxima"]["routes"], 1)
         self.assertEqual(len(self.lines(zoom=10)), 2)
+
+    def test_short_triangle_counts_on_stronger_line_without_erasing_a_real_turn(self):
+        scale = WORLD_UNITS / 40_030_228.9
+        a, b, c = ((round(m * scale), 50_000_000) for m in (0, 30, 60))
+        near = b[0], b[1] + round(12 * scale)
+        far = b[0], b[1] + round(38 * scale)
+        ab, bc, ac = _edge(a, b), _edge(b, c), _edge(a, c)
+        votes = Counter(
+            {
+                ab: 5,
+                bc: 5,
+                ac: 1,
+                _edge(a, near): 1,
+                _edge(near, c): 1,
+                _edge(a, far): 1,
+                _edge(far, c): 1,
+            }
+        )
+        neighbors, replacements = _connections(votes)
+
+        def align(path):
+            return set(_aligned_edges(path, votes, neighbors, replacements))
+
+        self.assertEqual(align([a, c]), {ab, bc})
+        self.assertEqual(align([a, near, c]), {ab, bc})
+        self.assertEqual(align([c, near, a]), {ab, bc})
+        self.assertEqual(align([a, far, c]), {_edge(a, far), _edge(far, c)})
+
+    def test_sparse_diagonal_with_abrupt_turns_is_not_interpolated(self):
+        first = [(50, 14), (50, 14.0006)]
+        second = [(50.005, 14.0006), (50.005, 14.0013)]
+        self.assertEqual(segments_from_polyline(first + second, None), [first, second])
+        straight = [(50, 14), (50.0003, 14), (50.005, 14), (50.0053, 14)]
+        self.assertEqual(segments_from_polyline(straight, None), [straight])
+        self.assertEqual(segments_from_polyline([(50, 14), (55, 14)], 1), [])
+        self.store.save_page("car", [record("gap", NOW, first + second)])
+        self.update()
+        lines = self.lines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(
+            all(max(points[1::2]) - min(points[1::2]) < 0.000001 for _, points in lines)
+        )
+
+    def test_close_timestamps_do_not_join_a_large_gps_jump(self):
+        first = [(50, 14), (50, 14.0003)]
+        second = [(50.005, 14.0003), (50.005, 14.0007)]
+        rows = [(i * 3, *fix, 2) for i, fix in enumerate(first + second)]
+        self.assertEqual(segments_from_gps(rows), [first, second])
+
+    def test_current_lines_stay_visible_until_artifact_fix_is_indexed(self):
+        self.store.save_page("car", [record("trip", NOW, [ORIGIN, DESTINATION])])
+        self.update()
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            db.execute("UPDATE heat_state SET grid=3")
+        old = self.summary()
+        self.assertTrue(old["route_lines"])
+        self.assertTrue(old["pending"])
+        self.assertTrue(self.lines())
+        self.assertEqual(self.update(), ["trip"])
+        self.assertFalse(self.summary()["pending"])
 
     def test_previous_schema_keeps_routes_and_can_index_them(self):
         self.store.save_page("car", [record("trip", NOW, [ORIGIN, DESTINATION])])
