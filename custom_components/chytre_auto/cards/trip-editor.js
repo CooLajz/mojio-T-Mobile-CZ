@@ -11,8 +11,10 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
   let tags = feed.tags ?? [];
   const focusTrip = journey?.parts?.[0] ?? trip?.trip_id;
   const checked = new Set(journey?.parts ?? (focusTrip ? [focusTrip] : []));
-  const selectedTags = new Set(trip?.own_tag_ids ?? trip?.tag_ids ?? []);
-  let mode = chapter ? "pause" : hidden ? "hidden" : "edit";
+  const taggedTrips = new Map(trip ? [[trip.trip_id, trip.own_tag_ids ?? trip.tag_ids ?? []]] : []);
+  const tagChanges = new Map();
+  let tagScope = journey ? "journey" : "parts";
+  const mode = chapter ? "pause" : hidden ? "hidden" : "edit";
   let offset = 0, page, busy = false, error = "";
   let name = journey?.journey_name ?? "";
   let tagName = "", tagColor = "#38e6c6", tagId = "";
@@ -66,7 +68,7 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
       feed.refreshAfterEdit(operation === "join" || operation === "edit_journey" ? result.id : trip?.trip_id);
       if (operation === "save_tag") {
         tags = result.tags;
-        selectedTags.add(result.id);
+        if (!fields.target) tagChanges.set(result.id, true);
         tagId = tagName = "";
       } else if (refresh) {
         const view = mode === "hidden" ? "hidden" : "parts";
@@ -81,12 +83,36 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
     });
   }
 
+  function tagTargets() {
+    return tagScope === "journey" ? [journey.trip_id] : [...checked];
+  }
+
+  function syncTagControls() {
+    const targets = tagTargets();
+    for (const input of dialog.querySelectorAll("input[data-label]")) {
+      const tag = input.dataset.label;
+      const assigned = targets.filter((id) => taggedTrips.get(id)?.includes(tag)).length;
+      input.checked = tagChanges.get(tag) ?? (assigned > 0 && assigned === targets.length);
+      input.indeterminate = !tagChanges.has(tag) && assigned > 0 && assigned < targets.length;
+      input.disabled = !targets.length;
+    }
+    const save = dialog.querySelector('[data-edit="labels"]');
+    if (!save) return;
+    save.disabled = !targets.length || !tagChanges.size;
+    save.textContent = tagScope === "journey" ? "Uložit štítky spojené jízdy" :
+      targets.length > 1 ? "Uložit štítky vybraným jízdám" : "Uložit štítky jízdy";
+  }
+
   function tagFields() {
     return `<section><h3>Štítky</h3>
-      ${trip && tags.length ? `<div class="tag-options">${tags.map((tag) =>
-        `<label><input type="checkbox" data-label="${escape(tag.id)}" ${selectedTags.has(tag.id) ? "checked" : ""}>
+      ${journey && tags.length ? `<label>Přiřadit štítky<select data-field="tagScope">
+        <option value="journey" ${tagScope === "journey" ? "selected" : ""}>Spojené jízdě</option>
+        <option value="parts" ${tagScope === "parts" ? "selected" : ""}>Vybraným částem</option>
+      </select></label>` : ""}
+      ${tags.length ? `<div class="tag-options">${tags.map((tag) =>
+        `<label><input type="checkbox" data-label="${escape(tag.id)}">
           <span class="tag-dot" style="--tag-color:${escape(tag.color)}"></span>${escape(tag.name)}</label>`,
-      ).join("")}</div>${button("labels", "Uložit štítky jízdy")}` : ""}
+      ).join("")}</div>${button("labels", "Uložit štítky", "disabled")}` : ""}
       <div class="tag-form">
         <label>Štítek<select data-field="tagId"><option value="">Nový štítek</option>
           ${tags.map((tag) => `<option value="${escape(tag.id)}" ${tagId === tag.id ? "selected" : ""}>${escape(tag.name)}</option>`).join("")}</select></label>
@@ -106,6 +132,7 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
       const id = escape(row.trip_id);
       if (mode === "hidden") return `<div class="edit-row"><span>${label} · ${distance}</span>
         ${button("restore", "Obnovit", `data-id="${id}"`)}</div>`;
+      taggedTrips.set(row.trip_id, row.tag_ids ?? []);
       const member = row.journey_id;
       const available = member ? member === journey?.trip_id : !row.hidden;
       return `<div class="edit-row"><label><input type="checkbox" data-trip="${id}"
@@ -146,6 +173,7 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
         </section>${tagFields()}`}`;
     const list = dialog.querySelector(".edit-list");
     if (list) list.scrollTop = scroll;
+    if (mode === "edit") syncTagControls();
     if (focus) dialog.querySelector(`[data-edit="${focus}"]`)?.focus({ preventScroll: true });
   }
 
@@ -161,14 +189,21 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
       dialog.querySelector('[data-field="tagName"]').value = tagName = tag?.name ?? "";
       dialog.querySelector('[data-field="tagColor"]').value = tagColor = tag?.color ?? "#38e6c6";
     }
-    const selected = input.dataset.trip ? checked : selectedTags;
-    const id = input.dataset.trip ?? input.dataset.label;
-    if (!id) return;
-    if (input.checked) selected.add(id);
-    else selected.delete(id);
+    if (field === "tagScope") {
+      tagScope = input.value;
+      tagChanges.clear();
+      syncTagControls();
+    }
+    if (input.dataset.label) {
+      tagChanges.set(input.dataset.label, input.checked);
+      syncTagControls();
+    }
     if (input.dataset.trip) {
+      if (input.checked) checked.add(input.dataset.trip);
+      else checked.delete(input.dataset.trip);
       dialog.querySelector(".selected-count").textContent = "Vybráno " + checked.size;
       dialog.querySelector('[data-edit="join"]').disabled = checked.size < 2;
+      syncTagControls();
     }
   });
 
@@ -183,7 +218,11 @@ export function openTripEditor(card, { hidden = false, chapter } = {}) {
     if (edit === "hide" || edit === "restore") mutate(edit, { target: id }, mode === "hidden" || id !== trip?.trip_id);
     if (edit === "unjoin") mutate("unjoin", { target: trip.trip_id });
     if (edit === "save_tag") mutate(edit, { name: tagName, color: tagColor, ...(tagId ? { target: tagId } : {}) });
-    if (edit === "labels") mutate("set_tags", { target: trip.trip_id, tags: [...selectedTags] });
+    if (edit === "labels") mutate("apply_tags", {
+      trips: tagTargets(),
+      tags: [...tagChanges.keys()].filter((tag) => tagChanges.get(tag)),
+      remove_tags: [...tagChanges.keys()].filter((tag) => !tagChanges.get(tag)),
+    });
     if (edit === "name_pause") mutate(edit, { target: trip.trip_id, after: chapter.after, name });
   });
 

@@ -546,7 +546,8 @@ class AutoCard extends VisibleCard {
     const entries = this.content.querySelector(".entries");
     if (entries) {
       entries.scrollTop = scroll;
-      const row = entries.querySelector('[aria-pressed="true"]');
+      const selected = entries.querySelector('.row[aria-pressed="true"]');
+      const row = selected?.closest(".trip-record") ?? selected;
       if (row) {
         const top = row.getBoundingClientRect().top - entries.getBoundingClientRect().top;
         if (top < 0 || top + row.offsetHeight > entries.clientHeight + 1) entries.scrollTop += top;

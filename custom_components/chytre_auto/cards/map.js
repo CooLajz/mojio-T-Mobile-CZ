@@ -109,8 +109,12 @@ function replayControls(card) {
     <input class="replay-time" type="range" min="0" step="any" aria-label="Čas přehrávání jízdy">
     <output>0:00</output>
     <select aria-label="Rychlost přehrávání"><option value="1">1×</option><option value="5" selected>5×</option><option value="10">10×</option></select>
-    <label class="skip-pauses" hidden><input type="checkbox"> Přeskočit zastávky</label>`;
-  const button = box.querySelector("button");
+    <button class="replay-follow" type="button" aria-label="Sledovat auto" title="Sledovat auto" aria-pressed="false">${icon("car")}</button>
+    <label class="skip-pauses" hidden title="Přeskočit zastávky">
+      <input type="checkbox" aria-label="Přeskočit zastávky"><span>Přeskočit zastávky</span>${icon("skip")}
+    </label>`;
+  const button = box.querySelector(".replay-play");
+  box.querySelector(".replay-follow").onclick = () => card.map.setFollow(!card.followVehicle);
   box.querySelector(".skip-pauses input").onchange = (event) => {
     card.feed.skipPauses = event.target.checked;
     card.feed.updatePlayback();
@@ -507,9 +511,10 @@ export class TripMap {
     ).join("");
   }
   updateFollowControl() {
-    const { feed, kind, followVehicle } = this.card;
-    this.followControl.hidden = this.live ? false : kind === "zive" || feed.positions.length < 2;
-    this.followInput.checked = !!followVehicle;
+    const following = !!this.card.followVehicle;
+    this.followControl.hidden = !this.live;
+    this.followInput.checked = following;
+    this.replay?.querySelector(".replay-follow").setAttribute("aria-pressed", following);
   }
   setFollow(enabled) {
     if (!!this.card.followVehicle === enabled) return;

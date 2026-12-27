@@ -246,6 +246,7 @@ edit_trips:
             - hide
             - restore
             - set_tags
+            - apply_tags
             - save_tag
             - name_pause
           translation_key: book_operation
@@ -263,6 +264,10 @@ edit_trips:
       selector:
         text:
     tags:
+      selector:
+        text:
+          multiple: true
+    remove_tags:
       selector:
         text:
           multiple: true

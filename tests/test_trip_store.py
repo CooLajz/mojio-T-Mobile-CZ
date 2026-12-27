@@ -230,6 +230,35 @@ class TripStoreTest(TestCase):
             with self.assertRaises(ValueError):
                 period_bounds(bad, NOW.tzinfo)
 
+    def test_bulk_labels_preserve_unrelated_labels_and_reject_other_vehicle(self):
+        self.store.save_page("a", [row(1), row(2)])
+        self.store.save_page("b", [row(3)])
+        label, _ = self.store.edit_book("a", "save_tag", name="Dovolená", color="#aabbcc")
+        other, _ = self.store.edit_book("a", "save_tag", name="Práce", color="#ddbbcc")
+        first, second = label["id"], other["id"]
+        self.store.edit_book("a", "set_tags", "1", tags=[second])
+        with self.assertRaises(ValueError):
+            self.store.edit_book("a", "apply_tags", trips=["1", "3"], tags=[first])
+        records = self.store.trips("a", 10, 0, False, False)["trips"]
+        self.assertEqual(records[0]["tag_ids"], [second])
+        self.assertNotIn("tag_ids", records[1])
+
+        result, visibility = self.store.edit_book(
+            "a",
+            "apply_tags",
+            trips=["1", "2"],
+            tags=[first],
+        )
+        self.assertEqual(result["count"], 2)
+        self.assertFalse(visibility)
+        records = self.store.trips("a", 10, 0, False, False)["trips"]
+        self.assertEqual(set(records[0]["tag_ids"]), {first, second})
+        self.assertEqual(records[1]["tag_ids"], [first])
+        self.store.edit_book("a", "apply_tags", trips=["1", "2"], remove_tags=[first])
+        records = self.store.trips("a", 10, 0, False, False)["trips"]
+        self.assertEqual(records[0]["tag_ids"], [second])
+        self.assertNotIn("tag_ids", records[1])
+
     def test_parts_page_opens_at_selected_trip(self):
         self.store.save_page("a", [row(n) for n in range(1, 38)])
         self.store.save_page("b", [row(30)])

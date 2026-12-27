@@ -477,7 +477,7 @@
         },
         "trips": {
           "name": "Části spojené jízdy",
-          "description": "Zadejte identifikátory dokončených jízd stejného vozidla."
+          "description": "Zadejte identifikátory jízd stejného vozidla pro spojení nebo přiřazení štítků."
         },
         "name": {
           "name": "Název",
@@ -494,6 +494,10 @@
         "after": {
           "name": "Předcházející jízda",
           "description": "Identifikátor části spojené jízdy, která končí před pojmenovanou zastávkou."
+        },
+        "remove_tags": {
+          "name": "Odebrat štítky",
+          "description": "Zadejte identifikátory štítků, které se mají z vybraných jízd odebrat."
         }
       }
     }
@@ -521,7 +525,8 @@
         "restore": "Obnovit jízdu",
         "set_tags": "Přiřadit štítky",
         "save_tag": "Uložit štítek",
-        "name_pause": "Pojmenovat zastávku"
+        "name_pause": "Pojmenovat zastávku",
+        "apply_tags": "Upravit štítky vybraných jízd"
       }
     }
   }

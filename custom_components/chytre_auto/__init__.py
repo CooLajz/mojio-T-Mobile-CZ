@@ -129,6 +129,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
                         "hide",
                         "restore",
                         "set_tags",
+                        "apply_tags",
                         "save_tag",
                         "name_pause",
                     ]
@@ -138,6 +139,9 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
                 vol.Optional("name"): vol.All(cv.string, vol.Length(max=80)),
                 vol.Optional("color"): cv.string,
                 vol.Optional("tags", default=list): vol.All([cv.string], vol.Length(max=100)),
+                vol.Optional("remove_tags", default=list): vol.All(
+                    [cv.string], vol.Length(max=100)
+                ),
                 vol.Optional("after"): cv.string,
             }
         service.async_register_platform_entity_service(

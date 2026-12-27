@@ -477,7 +477,7 @@
         },
         "trips": {
           "name": "Grouped trip members",
-          "description": "Enter IDs of completed trips from the same vehicle."
+          "description": "Enter IDs of trips from the same vehicle for grouping or editing labels."
         },
         "name": {
           "name": "Name",
@@ -494,6 +494,10 @@
         "after": {
           "name": "Previous leg",
           "description": "ID of the grouped trip leg ending before the stop you want to name."
+        },
+        "remove_tags": {
+          "name": "Remove labels",
+          "description": "Enter IDs of labels to remove from selected trips."
         }
       }
     }
@@ -521,7 +525,8 @@
         "restore": "Restore trip",
         "set_tags": "Assign labels",
         "save_tag": "Save label",
-        "name_pause": "Name stop"
+        "name_pause": "Name stop",
+        "apply_tags": "Edit labels of selected trips"
       }
     }
   }

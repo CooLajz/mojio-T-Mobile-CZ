@@ -201,7 +201,45 @@ def _queue_visibility(db, car, ids):
     return True
 
 
-def edit(db, car, operation, target=None, trips=(), name=None, color=None, tags=(), after=None):
+def _apply_tags(db, car, trips, tags, remove_tags):
+    ids, additions, removals = set(trips), set(tags), set(remove_tags)
+    if not 1 <= len(ids) <= 100:
+        raise ValueError("Vyberte 1 až 100 jízd pro přiřazení štítků.")
+    available = {row["id"] for row in labels(db)}
+    if not available.issuperset(additions | removals) or additions & removals:
+        raise ValueError("Změny štítků nejsou platné.")
+    for trip in ids:
+        if not db.execute(
+            """SELECT 1 FROM trips WHERE car=? AND id=?
+            UNION ALL SELECT 1 FROM book_journeys WHERE car=? AND id=?""",
+            (car, trip, car, trip),
+        ).fetchone():
+            raise ValueError("Některá vybraná jízda tohoto vozidla nebyla nalezena.")
+    db.executemany(
+        "DELETE FROM book_labels WHERE car=? AND trip=? AND tag=?",
+        ((car, trip, tag) for trip in ids for tag in removals),
+    )
+    db.executemany(
+        "INSERT OR IGNORE INTO book_labels VALUES (?,?,?)",
+        ((car, trip, tag) for trip in ids for tag in additions),
+    )
+    return {"count": len(ids)}, False
+
+
+def edit(
+    db,
+    car,
+    operation,
+    target=None,
+    trips=(),
+    name=None,
+    color=None,
+    tags=(),
+    after=None,
+    remove_tags=(),
+):
+    if operation == "apply_tags":
+        return _apply_tags(db, car, trips, tags, remove_tags)
     if operation == "save_tag":
         name = _name(name)
         if not re.fullmatch(r"#[a-fA-F0-9]{6}", color or ""):

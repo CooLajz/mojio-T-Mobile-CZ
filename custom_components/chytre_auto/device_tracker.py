@@ -101,12 +101,20 @@ class CarTracker(CarEntity, TrackerEntity):
         )
 
     async def async_edit_trips(
-        self, operation, target=None, trips=(), name=None, color=None, tags=(), after=None
+        self,
+        operation,
+        target=None,
+        trips=(),
+        name=None,
+        color=None,
+        tags=(),
+        after=None,
+        remove_tags=(),
     ):
         if not self.available:
             raise HomeAssistantError("Vozidlo není dostupné.")
         return await self.coordinator.archive.edit_book(
-            self.car_id, operation, target, trips, name, color, tags, after
+            self.car_id, operation, target, trips, name, color, tags, after, remove_tags
         )
 
     async def async_update_heatmap(self):

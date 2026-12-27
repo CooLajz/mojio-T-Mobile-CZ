@@ -46,7 +46,7 @@ Spojená jízda se v knize a souhrnech počítá jednou, v období odjezdu prvn�
 
 V úpravách můžete skrýt cestu nebo jednotlivou část. Skryté jízdy se vyřadí z knihy, souhrnů i heatmapy. Tlačítkem **Skryté jízdy** je můžete obnovit. Změna viditelnosti spustí přepočet heatmapy na pozadí. Do jeho dokončení karta počká na aktuální snímek.
 
-Každé jízdě můžete přiřadit více barevných štítků. Filtrem v Knize jízd, Spotřebě i Ujetých kilometrech vyberete jeden štítek pro dané vozidlo. Kliknutím na štítek u vybrané jízdy filtr zapnete nebo zrušíte.
+Zaškrtnutým jízdám můžete přiřadit nebo odebrat více barevných štítků najednou. Filtrem v Knize jízd, Spotřebě i Ujetých kilometrech vyberete jeden štítek pro dané vozidlo. Kliknutím na štítek v řádku jízdy filtr zapnete nebo zrušíte.
 
 Kartu **Kapitoly jízdy** (`custom:chytre-auto-kapitoly`) přidejte se stejnou entitou polohy jako Knihu jízd. Zastávky mezi částmi spojené cesty můžete pojmenovat. V přehrávači je můžete přeskočit. Podrobnosti volnoběhu se ukládají tehdy, když je Mojio poskytne. U starších záznamů je můžete zkusit doplnit akcí `chytre_auto.resync_trips` za vybraný den nebo měsíc.
 
@@ -189,7 +189,7 @@ Po dojezdu mohou být poslední hodnoty chvíli označené **Čeká na dokončen
 
 Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít mapu přes celé okno**. Mapu posouvejte tažením a přibližujte kolečkem myši, dvěma prsty nebo tlačítky **+** a **−**. Tlačítkem pod nimi zobrazíte opět celou trasu. U bodů se spárovanou rychlostí uvidíte po klepnutí nebo najetí myší čas a rychlost. Mapu zavřete křížkem nebo klávesou **Esc**. Vybraná jízda zůstane zachovaná.
 
-Pod mapou můžete přehrát zaznamenanou cestu nebo se posunout po její časové ose. Kliknutím nebo klepnutím na zaznamenaný úsek nastavíte čas na mapě i na posuvníku. Spuštěné přehrávání se pozastaví. Tlačítkem **Přehrát jízdu** navážete od vybraného místa. Stejné ovládání je dostupné i v mapě přes celé okno. Zapnutím volby **Sledovat auto** se při přehrávání i posunu po časové ose mapa vycentruje na vozidlo a zachová přiblížení. Volba je společná pro vloženou i zvětšenou mapu. Tažením mapy nebo zobrazením celé trasy sledování vypnete. Autíčko se natočí hned při vjezdu do dalšího úseku. Pokud lze GPS body spolehlivě přiřadit k trase z Mojio, autíčko sleduje její čáru včetně vrcholů mezi měřeními. Pro ostatní úseky se použijí zaznamenané GPS body. Při stání může mapa použít uložený směr. Přes mezeru delší než 45 sekund se poloha nepřehrává.
+Pod mapou můžete přehrát zaznamenanou cestu nebo se posunout po její časové ose. Kliknutím nebo klepnutím na zaznamenaný úsek nastavíte čas na mapě i na posuvníku. Spuštěné přehrávání se pozastaví. Tlačítkem **Přehrát jízdu** navážete od vybraného místa. Stejné ovládání je dostupné i v mapě přes celé okno. Ikonou auta vedle rychlosti přehrávání zapnete **Sledovat auto**. Při přehrávání i posunu po časové ose se mapa vycentruje na vozidlo a zachová přiblížení. Volba je společná pro vloženou i zvětšenou mapu. Tažením mapy nebo zobrazením celé trasy sledování vypnete. Autíčko se natočí hned při vjezdu do dalšího úseku. Pokud lze GPS body spolehlivě přiřadit k trase z Mojio, autíčko sleduje její čáru včetně vrcholů mezi měřeními. Pro ostatní úseky se použijí zaznamenané GPS body. Při stání může mapa použít uložený směr. Přes mezeru delší než 45 sekund se poloha nepřehrává.
 
 Čára odpovídá geometrii dodané Mojio nebo zaznamenaným GPS souřadnicím. Dlaždice podkladové mapy obsahují obraz silnic, takže z nich integrace neurčuje jejich skutečný průběh.
 

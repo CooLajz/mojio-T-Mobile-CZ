@@ -98,6 +98,9 @@ const icons = {
   next: '<path d="m9 5 7 7-7 7"/>',
   down: '<path d="m5 9 7 7 7-7"/>',
   edit: '<path d="m15 6 3 3M5 19l4-1L20 7l-4-4L5 14z"/>',
+  filter: '<path d="M4 5h16l-6 7v5l-4 2v-7z"/>',
+  skip: '<path d="m6 5 10 7-10 7zM18 5v14"/>',
+  car: '<path d="m5 11 2-5h10l2 5m-15 0h16v7H4zm2 7v2m12-2v2m-11-6h2m6 0h2"/>',
   hidden: '<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9 5.4A10 10 0 0 1 12 5c5.5 0 9 7 9 7a17 17 0 0 1-3 3.8M6.5 6.5A18 18 0 0 0 3 12s3.5 7 9 7a10 10 0 0 0 4.5-1.3"/>',
 };
 export const icon = (key) =>
@@ -505,11 +508,13 @@ function periodView(card) {
     ${archiveNotice(data)}`;
 }
 
-function tagPicker(feed) {
+function tagPicker(feed, compact = false) {
   const tags = feed.book ? feed.current?.tags ?? feed.book.tags : feed.tags;
   const selected = (feed.book ?? feed).tag;
   if (!tags?.length) return "";
-  return `<label class="picker tag-picker"><select data-action="tag" aria-label="Filtrovat jízdy podle štítku">
+  return `<label class="picker tag-picker" ${selected ? 'data-filtered="true"' : ""}>
+    ${compact ? `<span class="tag-filter-icon" aria-hidden="true">${icon("filter")}</span>` : ""}
+    <select data-action="tag" aria-label="Filtrovat jízdy podle štítku">
     <option value="">Všechny štítky</option>
     ${tags.map((tag) => `<option value="${escape(tag.id)}" ${tag.id === selected ? "selected" : ""}>${escape(tag.name)}</option>`).join("")}
     </select>${icon("down")}</label>`;
@@ -632,26 +637,29 @@ export function chapters(card) {
   ).join("")}</div>`;
 }
 
-function selectedDetails(feed) {
-  const trip = feed.current;
-  const tags = (feed.tags ?? []).filter(({ id }) => trip.tag_ids?.includes(id));
-  if (!trip.parts && !tags.length) return "";
+function selectedDetails(trip) {
+  if (!trip.parts) return "";
   return `<div class="selected-trip">
-    ${trip.parts ? `<strong>${escape(trip.journey_name)}</strong>
-      <span>${trip.visible_parts}/${trip.parts.length} částí · Doba jízdy ${timeSpan(trip.trip_duration)} · Celkem ${timeSpan(trip.elapsed_duration)}</span>
-      ${trip.fuel_parts < trip.visible_parts ? `<small>Palivo doloženo u ${trip.fuel_parts}/${trip.visible_parts} částí (${bookDistance(trip.fuel_distance)}).</small>` : ""}` : ""}
-    ${tags.length ? `<div class="trip-tags">${tags.map((tag) =>
-      `<button class="trip-tag" data-tag="${escape(tag.id)}" aria-pressed="${feed.tag === tag.id}">
-        <i class="tag-dot" style="--tag-color:${escape(tag.color)}"></i>${escape(tag.name)}</button>`,
-      ).join("")}</div>` : ""}</div>`;
+    <strong>${escape(trip.journey_name)}</strong>
+    <span>${trip.visible_parts}/${trip.parts.length} částí · Doba jízdy ${timeSpan(trip.trip_duration)} · Celkem ${timeSpan(trip.elapsed_duration)}</span>
+    ${trip.fuel_parts < trip.visible_parts ? `<small>Palivo doloženo u ${trip.fuel_parts}/${trip.visible_parts} částí (${bookDistance(trip.fuel_distance)}).</small>` : ""}
+    </div>`;
+}
+
+function rowTags(trip, feed) {
+  const tags = (feed.tags ?? []).filter(({ id }) => trip.tag_ids?.includes(id));
+  if (!tags.length) return "";
+  return `<div class="trip-tags">${tags.map((tag) =>
+    `<button type="button" class="trip-tag" data-tag="${escape(tag.id)}" aria-pressed="${feed.tag === tag.id}">
+      <i class="tag-dot" style="--tag-color:${escape(tag.color)}"></i>${escape(tag.name)}</button>`,
+  ).join("")}</div>`;
 }
 
 export function book(card) {
   const { feed, fmt, count } = card;
   const tool = (action, symbol, label) =>
     `<button type="button" data-action="${action}" aria-label="${label}" title="${label}">${icon(symbol)}<span>${label}</span></button>`;
-  const heading = `<header><h2>Kniha jízd</h2><div class="book-tools">
-    ${tagPicker(feed)}
+  const heading = `<header><div class="book-title"><h2>Kniha jízd</h2>${tagPicker(feed, true)}</div><div class="book-tools">
     ${card.hass?.user?.is_admin ? tool("edit-book", "edit", "Upravit") + tool("hidden-trips", "hidden", "Skryté jízdy") : ""}
     ${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}
     </div></header>`;
@@ -690,16 +698,16 @@ export function book(card) {
   const rows = feed.trips
     .slice(0, count)
     .map(
-      (t, i) => `<button class="row" data-index="${i}" aria-pressed="${feed.current === t}">
+      (t, i) => `<div class="trip-record"><button class="row" data-index="${i}" aria-pressed="${feed.current === t}">
     <span>${t.journey_name ? `<strong>${escape(t.journey_name)}</strong><small>${fmt.period(t)}</small>` : fmt.period(t, '<br class="date-break"> ')}</span><span>${bookDistance(t.trip_distance)}</span><span>${duration(t)}</span>
     <span>${number(t.trip_consumption, 1)}<small>${Number.isFinite(t.trip_consumption) ? " l/100 km" : ""}</small></span>
-    <span>${litres(t.trip_fuel_used)}</span>${icon("next")}</button>`,
+    <span>${litres(t.trip_fuel_used)}</span>${icon("next")}</button>${rowTags(t, feed)}</div>`,
     )
     .join("");
   return (
     heading +
     filter +
-    selectedDetails(feed) +
+    selectedDetails(feed.current) +
     map +
     `<div class="log"><div class="row labels"><span>Datum a čas</span><span>Délka</span><span>Doba</span><span><span class="rate-title">Spotřeba</span><span class="rate-unit">l/100 km</span></span><span>Palivo</span></div>
     <div class="entries">${liveRow}${rows}</div></div>
