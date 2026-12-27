@@ -3,7 +3,7 @@
 import json
 from collections import Counter, defaultdict
 from functools import lru_cache
-from itertools import groupby, pairwise, product
+from itertools import groupby, pairwise
 from math import (
     asinh,
     atan2,
@@ -11,26 +11,22 @@ from math import (
     cos,
     cosh,
     degrees,
-    floor,
     hypot,
     pi,
     radians,
-    sin,
     tan,
 )
 from zlib import compress, decompress
 
-EARTH_METERS = 40_030_228.9
-WORLD_UNITS = 100_000_000
+from .heat_align import EARTH_METERS, WORLD_UNITS, RouteNetwork, edge_key
+
 FIX_METERS = 4
 SAMPLE_METERS = 10
-ANCHOR_RADIUS = 27
-CROSS_TRACK_METERS = 20
 BEARINGS = 12
 MAX_CONNECTOR_METERS = 110
-CONNECTOR_OFFSET_METERS = CROSS_TRACK_METERS
+CONNECTOR_OFFSET_METERS = 20
+_ORDER_CELL = 145
 _ROWS = EARTH_METERS / (2 * FIX_METERS)
-_NEIGHBORS = tuple(product((-1, 0, 1), repeat=3))
 
 
 @lru_cache(maxsize=16384)
@@ -76,6 +72,7 @@ def sample_routes(segments):
     return routes
 
 
+@lru_cache(maxsize=131072)
 def _position(fix):
     row, col, _ = fix
     phi, columns = _band(row)
@@ -84,77 +81,33 @@ def _position(fix):
     return round(x * WORLD_UNITS), round(min(1.0, max(0.0, y)) * WORLD_UNITS)
 
 
-def _bucket(fix, x):
-    phi, _ = _band(fix[0])
-    lam = 2 * pi * (x / WORLD_UNITS - 0.5)
-    radius = EARTH_METERS / (2 * pi)
-    ground = radius * cos(phi)
-    return tuple(
-        floor(v / ANCHOR_RADIUS) for v in (ground * cos(lam), ground * sin(lam), radius * sin(phi))
-    )
-
-
-def _dominant_points(votes):
-    """Častější skutečné body jsou referencí pro blízké paralelní průjezdy."""
-    matches = {}
-    anchors = defaultdict(list)
-    for fix, count in sorted(votes.items(), key=lambda item: (-item[1], item[0])):
-        x, y = _position(fix)
-        bearing = fix[2]
-        ix, iy, iz = _bucket(fix, x)
-        meter = EARTH_METERS / cosh(pi * (1 - 2 * y / WORLD_UNITS)) / WORLD_UNITS
-        nearest = None
-        best = (ANCHOR_RADIUS**2, 0)
-        for dx, dy, dz in _NEIGHBORS:
-            for ax, ay, direction, weight, along_sin, along_cos in anchors.get(
-                (ix + dx, iy + dy, iz + dz), ()
-            ):
-                delta = (bearing - direction) % BEARINGS
-                if min(delta, BEARINGS - delta) > 2:
-                    continue
-                east = ((x - ax + WORLD_UNITS // 2) % WORLD_UNITS - WORLD_UNITS // 2) * meter
-                north = (ay - y) * meter
-                distance = (east * east + north * north, -weight)
-                if (
-                    distance <= best
-                    and abs(east * along_cos - north * along_sin) <= CROSS_TRACK_METERS
-                ):
-                    best, nearest = distance, (ax, ay)
-        if nearest is None:
-            angle = bearing * pi / BEARINGS
-            anchors[ix, iy, iz].append((x, y, bearing, count, sin(angle), cos(angle)))
-            nearest = x, y
-        matches[fix] = nearest
-    return matches
-
-
 def _paths(payload):
     return json.loads(decompress(payload))[1]
 
 
-def _edge(a, b):
-    first, last = sorted((a, b))
-    return (*first, *last)
-
-
-def _paths_for_trip(payload, matches):
-    for fixes in _paths(payload):
-        path = []
+def _order_trips(trips):
+    """Referenční síť začne nejčastěji projížděnými koridory."""
+    covers = []
+    detail, support = Counter(), Counter()
+    for _, payload in trips:
+        fixes = {tuple(fix) for path in _paths(payload) for fix in path}
+        cells = set()
         for fix in fixes:
-            point = matches[tuple(fix)]
-            if not path or point != path[-1]:
-                path.append(point)
-        if len(path) > 1:
-            yield path
+            x, y = _position(fix)
+            cells.add((x // _ORDER_CELL, y // _ORDER_CELL, fix[2] // 3))
+        covers.append(cells)
+        detail.update(fixes)
+        support.update(cells)
 
+    def rank(index):
+        cells = covers[index]
+        day, payload = trips[index]
+        fixes = {tuple(fix) for path in _paths(payload) for fix in path}
+        precise = sum(detail[fix] for fix in fixes) / max(1, len(fixes))
+        nearby = sum(support[cell] for cell in cells) / max(1, len(cells))
+        return -precise, -nearby, -len(cells), day, payload
 
-def _trip_edges(payload, matches):
-    return {
-        _edge(a, b)
-        for path in _paths_for_trip(payload, matches)
-        for a, b in pairwise(path)
-        if abs(a[0] - b[0]) < WORLD_UNITS / 2
-    }
+    return [trips[index] for index in sorted(range(len(trips)), key=rank)]
 
 
 def _same_corridor(start, middle, end):
@@ -182,12 +135,12 @@ def _stronger_connection(a, b, weight, votes, neighbors):
     """Vrátí nejlépe doloženou krátkou variantu mezi stejnými konci."""
     if a == b:
         return weight, ()
-    direct = _edge(a, b)
+    direct = edge_key(a, b)
     best = ()
     if votes[direct] > weight:
         weight, best = votes[direct], (direct,)
     for middle in sorted(neighbors.get(a, set()) & neighbors.get(b, set())):
-        first, second = _edge(a, middle), _edge(middle, b)
+        first, second = edge_key(a, middle), edge_key(middle, b)
         count = min(votes[first], votes[second])
         if count > weight and _same_corridor(a, (middle,), b):
             weight, best = count, (first, second)
@@ -210,31 +163,6 @@ def _connections(votes):
     return neighbors, replacements
 
 
-def _aligned_edges(path, votes, neighbors, replacements):
-    """Počítá jízdu po silnější souběžné stopě, pokud má stejné konce."""
-    index = 0
-    while index + 1 < len(path):
-        start, end = path[index], path[index + 1]
-        edge = _edge(start, end)
-        next_index = index + 1
-        strongest = weight = votes[edge]
-        chosen = replacements.get(edge, (edge,))
-        if any(votes[_edge(start, p)] > weight for p in neighbors.get(start, ())):
-            for j in range(index + 2, min(len(path), index + 7)):
-                target = path[j]
-                strongest = max(strongest, votes[_edge(path[j - 1], target)])
-                count, better = _stronger_connection(
-                    start, target, max(strongest, weight), votes, neighbors
-                )
-                if better and _same_corridor(start, path[index + 1 : j], target):
-                    chosen, next_index, weight = better, j, count
-
-        for selected in chosen:
-            if abs(selected[0] - selected[2]) < WORLD_UNITS / 2:
-                yield selected
-        index = next_index
-
-
 def _corridor_projections(votes, neighbors):
     """Srovná krátké trojúhelníky se stejnými konci na doloženou spojnici."""
     positions, fixed, corridors = {}, set(), {}
@@ -251,7 +179,7 @@ def _corridor_projections(votes, neighbors):
         for middle in sorted(neighbors[a] & neighbors[b]):
             if middle in fixed or middle in positions:
                 continue
-            if min(votes[_edge(a, middle)], votes[_edge(middle, b)]) > votes[ax, ay, bx, by]:
+            if min(votes[edge_key(a, middle)], votes[edge_key(middle, b)]) > votes[ax, ay, bx, by]:
                 continue
             if not _same_corridor(a, (middle,), b):
                 continue
@@ -282,9 +210,9 @@ def _corridor_projections(votes, neighbors):
             key = min(shared)
             points, indices = projected[key]
             left, right = sorted((indices[start], indices[end]))
-            pieces = tuple(_edge(x, y) for x, y in pairwise(points[left : right + 1]) if x != y)
+            pieces = tuple(edge_key(x, y) for x, y in pairwise(points[left : right + 1]) if x != y)
         elif start != end:
-            pieces = (_edge(start, end),)
+            pieces = (edge_key(start, end),)
         else:
             pieces = ()
         edge = ax, ay, bx, by
@@ -318,28 +246,41 @@ def _project_trips(trips, votes):
     return mapped, mapped_votes
 
 
+def _align_trip(network, payload):
+    edges = set()
+    for path in _paths(payload):
+        points = [point for point, _ in groupby(_position(tuple(fix)) for fix in path)]
+        edges.update(network.align(points))
+    return edges
+
+
 def compile_edges(trips):
-    """Sestaví společný průběh a spočítá každou jízdu na spojnici nejvýš jednou."""
+    """Zarovná jízdy po jedné a započítá každou spojnici nejvýš jednou na jízdu."""
+    network = RouteNetwork()
+    ordered = _order_trips(trips)
+    for _, payload in ordered:
+        network.add(_align_trip(network, payload))
+
+    # Dříve zpracované cesty znovu porovnáme s celou už potvrzenou sítí.
+    recorded = []
     votes = Counter()
-    for _, payload in trips:
-        votes.update({tuple(fix) for path in _paths(payload) for fix in path})
-    matches = _dominant_points(votes)
-    edge_votes = Counter()
-    for _, payload in trips:
-        edge_votes.update(_trip_edges(payload, matches))
-    neighbors, replacements = _connections(edge_votes)
-    recorded, aligned_votes = [], Counter()
-    for day, payload in trips:
-        edges = {
-            edge
-            for path in _paths_for_trip(payload, matches)
-            for edge in _aligned_edges(path, edge_votes, neighbors, replacements)
-        }
-        aligned_votes.update(edges)
+    for day, payload in ordered:
+        edges = _align_trip(network, payload)
+        votes.update(edges)
         recorded.append((day, _pack(edges)))
-    # První sloučení může změnit řešení u navazujícího společného úseku.
+    _, alternatives = _connections(votes)
+    if alternatives:
+        adjusted = []
+        votes = Counter()
+        for day, payload in recorded:
+            edges = {
+                piece for edge in _unpack(payload) for piece in alternatives.get(edge, (edge,))
+            }
+            votes.update(edges)
+            adjusted.append((day, _pack(edges)))
+        recorded = adjusted
     for _ in range(2):
-        adjusted, aligned_votes = _project_trips(recorded, aligned_votes)
+        adjusted, votes = _project_trips(recorded, votes)
         if adjusted is recorded:
             break
         recorded = adjusted

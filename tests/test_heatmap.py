@@ -11,11 +11,10 @@ from unittest import TestCase
 from zlib import compress
 from zoneinfo import ZoneInfo
 
+from custom_components.chytre_auto.heat_align import RouteNetwork, edge_key
 from custom_components.chytre_auto.heat_routes import (
     WORLD_UNITS,
-    _aligned_edges,
     _connections,
-    _edge,
     _pack,
     _project_trips,
     _unpack,
@@ -277,49 +276,44 @@ class HeatmapTest(TestCase):
         a, b, c = ((round(m * scale), 50_000_000) for m in (0, 30, 60))
         near = b[0], b[1] + round(12 * scale)
         far = b[0], b[1] + round(38 * scale)
-        ab, bc, ac = _edge(a, b), _edge(b, c), _edge(a, c)
+        ab, bc, ac = edge_key(a, b), edge_key(b, c), edge_key(a, c)
         votes = Counter(
             {
                 ab: 5,
                 bc: 5,
                 ac: 1,
-                _edge(a, near): 1,
-                _edge(near, c): 1,
-                _edge(a, far): 1,
-                _edge(far, c): 1,
+                edge_key(a, near): 1,
+                edge_key(near, c): 1,
+                edge_key(a, far): 1,
+                edge_key(far, c): 1,
             }
         )
-        neighbors, replacements = _connections(votes)
-
-        def align(path):
-            return set(_aligned_edges(path, votes, neighbors, replacements))
-
-        self.assertEqual(align([a, c]), {ab, bc})
-        self.assertEqual(align([a, near, c]), {ab, bc})
-        self.assertEqual(align([c, near, a]), {ab, bc})
-        self.assertEqual(align([a, far, c]), {_edge(a, far), _edge(far, c)})
+        _, replacements = _connections(votes)
+        self.assertEqual(set(replacements[ac]), {ab, bc})
+        self.assertNotIn(edge_key(a, far), replacements)
+        self.assertNotIn(edge_key(far, c), replacements)
 
     def test_parallel_triangle_with_equal_support_counts_each_car_pass_once(self):
         scale = WORLD_UNITS / 40_030_228.9
         a, b, c = ((round(m * scale), 50_000_000) for m in (0, 25, 50))
         side = b[0], b[1] + round(13 * scale)
-        a_side, side_c, direct = _edge(a, side), _edge(side, c), _edge(a, c)
+        a_side, side_c, direct = edge_key(a, side), edge_key(side, c), edge_key(a, c)
         trip_paths = [
             ("2026-12-27", _pack({direct})),
             ("2026-12-27", _pack({a_side, side_c})),
         ]
         votes = Counter({direct: 1, a_side: 1, side_c: 1})
         projected, totals = _project_trips(trip_paths, votes)
-        self.assertEqual(totals, {_edge(a, b): 2, _edge(b, c): 2})
+        self.assertEqual(totals, {edge_key(a, b): 2, edge_key(b, c): 2})
         self.assertEqual(
             [set(_unpack(payload)) for _, payload in projected],
-            [{_edge(a, b), _edge(b, c)}] * 2,
+            [{edge_key(a, b), edge_key(b, c)}] * 2,
         )
 
         # Průjezd tam a zpět se na srovnané části započte jednou.
         round_trip = [("2026-12-27", _pack({direct, a_side, side_c}))]
         _, totals = _project_trips(round_trip, votes)
-        self.assertEqual(totals, {_edge(a, b): 1, _edge(b, c): 1})
+        self.assertEqual(totals, {edge_key(a, b): 1, edge_key(b, c): 1})
 
     def test_same_trace_in_opposite_directions_keeps_one_line(self):
         trace = [(49.18, 16.56), (49.1804, 16.563), (49.181, 16.565), (49.18, 16.567)]
@@ -330,6 +324,41 @@ class HeatmapTest(TestCase):
         ]
         _, edges = compile_edges(trips)[0]
         self.assertTrue(all(count == 2 for *_, count in _unpack(edges)))
+
+    def test_alignment_does_not_jump_between_adjacent_disconnected_tracks(self):
+        scale = WORLD_UNITS / 40_030_228.9
+        origin = 50_000_000
+        first = [(origin + round(x * scale), origin) for x in range(0, 200, 10)]
+        second = [(x, y + round(17 * scale)) for x, y in first]
+        network = RouteNetwork()
+        main = {edge_key(a, b) for a, b in zip(first[:-1], first[1:], strict=True)}
+        other = {edge_key(a, b) for a, b in zip(second[:-1], second[1:], strict=True)}
+        network.add(main | other)
+        # Každý druhý vzorek je blíž jiné stopě. Jeden průjezd je musí
+        # vyhodnotit společně i v protisměru.
+        observed = [
+            (x, y + round((6 if index % 2 == 0 else 11) * scale))
+            for index, (x, y) in enumerate(first)
+        ]
+        for path in (observed, list(reversed(observed))):
+            edges = network.align(path)
+            self.assertTrue(edges)
+            self.assertTrue(edges <= main or edges <= other)
+            self.assertGreaterEqual(len(edges), len(first) - 3)
+
+    def test_alignment_preserves_a_turn_outside_the_parallel_corridor(self):
+        scale = WORLD_UNITS / 40_030_228.9
+        origin = 50_000_000
+        first = [(origin + round(x * scale), origin) for x in range(0, 200, 10)]
+        network = RouteNetwork()
+        known = network.align(first)
+        network.add(known)
+        corner = first[9]
+        side = [(corner[0], corner[1] + round(y * scale)) for y in range(10, 100, 10)]
+        edges = network.align(first[:10] + side)
+        self.assertTrue(edges & known)
+        self.assertIn(edge_key(side[-2], side[-1]), edges)
+        self.assertTrue(all(ax == bx or ay == by for ax, ay, bx, by in edges))
 
     def test_sparse_diagonal_with_abrupt_turns_is_not_interpolated(self):
         first = [(50, 14), (50, 14.0006)]
