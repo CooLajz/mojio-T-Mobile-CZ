@@ -1,5 +1,6 @@
 """Přepočet místní heatmapy, intervaly a zachování publikovaného snímku."""
 
+import json
 import sqlite3
 from collections import Counter
 from contextlib import closing
@@ -7,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from zlib import compress
 from zoneinfo import ZoneInfo
 
 from custom_components.chytre_auto.heat_routes import (
@@ -14,6 +16,11 @@ from custom_components.chytre_auto.heat_routes import (
     _aligned_edges,
     _connections,
     _edge,
+    _pack,
+    _project_trips,
+    _unpack,
+    compile_edges,
+    sample_routes,
 )
 from custom_components.chytre_auto.heatmap import (
     HeatmapStore,
@@ -291,6 +298,38 @@ class HeatmapTest(TestCase):
         self.assertEqual(align([a, near, c]), {ab, bc})
         self.assertEqual(align([c, near, a]), {ab, bc})
         self.assertEqual(align([a, far, c]), {_edge(a, far), _edge(far, c)})
+
+    def test_parallel_triangle_with_equal_support_counts_each_car_pass_once(self):
+        scale = WORLD_UNITS / 40_030_228.9
+        a, b, c = ((round(m * scale), 50_000_000) for m in (0, 25, 50))
+        side = b[0], b[1] + round(13 * scale)
+        a_side, side_c, direct = _edge(a, side), _edge(side, c), _edge(a, c)
+        trip_paths = [
+            ("2026-12-27", _pack({direct})),
+            ("2026-12-27", _pack({a_side, side_c})),
+        ]
+        votes = Counter({direct: 1, a_side: 1, side_c: 1})
+        projected, totals = _project_trips(trip_paths, votes)
+        self.assertEqual(totals, {_edge(a, b): 2, _edge(b, c): 2})
+        self.assertEqual(
+            [set(_unpack(payload)) for _, payload in projected],
+            [{_edge(a, b), _edge(b, c)}] * 2,
+        )
+
+        # Průjezd tam a zpět se na srovnané části započte jednou.
+        round_trip = [("2026-12-27", _pack({direct, a_side, side_c}))]
+        _, totals = _project_trips(round_trip, votes)
+        self.assertEqual(totals, {_edge(a, b): 1, _edge(b, c): 1})
+
+    def test_same_trace_in_opposite_directions_keeps_one_line(self):
+        trace = [(49.18, 16.56), (49.1804, 16.563), (49.181, 16.565), (49.18, 16.567)]
+        paths = [[trace], [list(reversed(trace))]]
+        trips = [
+            ("2026-12-27", compress(json.dumps([[], sample_routes(path)]).encode()))
+            for path in paths
+        ]
+        _, edges = compile_edges(trips)[0]
+        self.assertTrue(all(count == 2 for *_, count in _unpack(edges)))
 
     def test_sparse_diagonal_with_abrupt_turns_is_not_interpolated(self):
         first = [(50, 14), (50, 14.0006)]

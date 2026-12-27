@@ -98,12 +98,12 @@ target:
 ```
 
 - Akce spustí výpočet na pozadí. První běh projde uložené jízdy po dávkách. Další běh znovu načte jen nové, změněné nebo smazané záznamy. Při změnách se z připravené geometrie obnoví společné spojnice. Denní součty zůstávají v SQLite a při přepočtu je k dispozici předchozí hotová mapa.
-- Počítají se dokončené jízdy podle dne odjezdu v časovém pásmu Home Assistantu. Mapa kreslí spojnice v zaznamenaném pořadí a blízké průjezdy podobného směru seskupuje okolo nejčastěji zaznamenaných bodů. Stejná jízda se na jedné spojnici započítá jednou. Krátké souběžné odchylky se mohou přičíst k lépe doložené spojnici. Při oddálení se průběh zjednoduší podle měřítka.
+- Počítají se dokončené jízdy podle dne odjezdu v časovém pásmu Home Assistantu. Mapa kreslí spojnice v zaznamenaném pořadí a blízké průjezdy podobného směru seskupuje okolo nejčastěji zaznamenaných bodů. Stejná jízda se na jedné spojnici započítá jednou. Krátké trojúhelníky uvnitř společného koridoru se srovnají na doloženou spojnici. Sloučené průjezdy se i potom počítají po jednotlivých jízdách. Při oddálení se průběh zjednoduší podle měřítka.
 - Blízké starty a cíle mají vlastní vrstvy. Body vzdálené do 150 m od nejčastějšího místa ve skupině se zobrazí jako jeden bod se součtem odjezdů nebo příjezdů. Rozostřená plocha má poloměr 150 m v měřítku mapy.
 - Pro trasy se používá uložená linie Mojio nebo souvislé úseky z místních GPS záznamů. Při podezřelém skoku se trasa rozdělí na samostatné části. Dostupné starty a cíle se započítají i u jízdy bez trasy. Mapa uvádí čas posledního přepočtu a stav nedokončeného importu.
 - Přepočet ani načtení heatmapy neposílá dotazy do Mojio. Pro mapový podklad se používají stejné dlaždice Home Assistantu jako v Knize jízd.
 
-Akce **Resetovat heatmapu jízd** smaže vypočtenou mapu vybraného vozidla. Nový výpočet spustíte původní akcí **Přepočítat heatmapu jízd**. Archiv jízd zůstane k dispozici. Po aktualizaci na verzi 0.2.22 obnoví nejbližší přepočet spojnice ze stávajícího archivu.
+Akce **Resetovat heatmapu jízd** smaže vypočtenou mapu vybraného vozidla. Nový výpočet spustíte původní akcí **Přepočítat heatmapu jízd**. Archiv jízd zůstane k dispozici. Po aktualizaci na verzi 0.2.23 obnoví nejbližší přepočet spojnice ze stávajícího archivu.
 
 ```yaml
 action: chytre_auto.reset_heatmap

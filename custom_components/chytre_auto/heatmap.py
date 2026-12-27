@@ -17,7 +17,7 @@ from .heat_routes import (
 )
 
 ENDPOINT_RADIUS_METERS = 150
-GRID_VERSION = 4
+GRID_VERSION = 5
 LINES_GRID_VERSION = 3
 MAX_DAYS = 365
 LAYER_NAMES = ("routes", "starts", "ends")

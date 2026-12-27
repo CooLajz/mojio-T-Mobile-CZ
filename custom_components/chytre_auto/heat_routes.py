@@ -235,6 +235,89 @@ def _aligned_edges(path, votes, neighbors, replacements):
         index = next_index
 
 
+def _corridor_projections(votes, neighbors):
+    """Srovná krátké trojúhelníky se stejnými konci na doloženou spojnici."""
+    positions, fixed, corridors = {}, set(), {}
+    priority = sorted(
+        votes,
+        key=lambda edge: (-votes[edge], -hypot(edge[2] - edge[0], edge[3] - edge[1]), edge),
+    )
+    for ax, ay, bx, by in priority:
+        a, b = (ax, ay), (bx, by)
+        if a in positions or b in positions:
+            continue
+        dx, dy = bx - ax, by - ay
+        size = dx * dx + dy * dy
+        for middle in sorted(neighbors[a] & neighbors[b]):
+            if middle in fixed or middle in positions:
+                continue
+            if min(votes[_edge(a, middle)], votes[_edge(middle, b)]) > votes[ax, ay, bx, by]:
+                continue
+            if not _same_corridor(a, (middle,), b):
+                continue
+            fraction = ((middle[0] - ax) * dx + (middle[1] - ay) * dy) / size
+            if not 0.12 <= fraction <= 0.88:
+                continue
+            positions[middle] = round(ax + fraction * dx), round(ay + fraction * dy)
+            corridors.setdefault((a, b), []).append((fraction, middle))
+            fixed.update((a, b))
+
+    membership = defaultdict(set)
+    projected = {}
+    for (a, b), inner in corridors.items():
+        key = a, b
+        sequence = [a, *(positions[p] for _, p in sorted(inner)), b]
+        projected[key] = sequence, {p: i for i, p in enumerate(sequence)}
+        for point in (a, b, *(p for _, p in inner)):
+            membership[point].add(key)
+
+    replacements = {}
+    for ax, ay, bx, by in votes:
+        a, b = (ax, ay), (bx, by)
+        if a not in membership and b not in membership:
+            continue
+        start, end = positions.get(a, a), positions.get(b, b)
+        shared = membership[a] & membership[b]
+        if shared:
+            key = min(shared)
+            points, indices = projected[key]
+            left, right = sorted((indices[start], indices[end]))
+            pieces = tuple(_edge(x, y) for x, y in pairwise(points[left : right + 1]) if x != y)
+        elif start != end:
+            pieces = (_edge(start, end),)
+        else:
+            pieces = ()
+        edge = ax, ay, bx, by
+        if pieces != (edge,):
+            replacements[edge] = pieces
+    return replacements
+
+
+def _pack(edges):
+    return compress(json.dumps(sorted(edges), separators=(",", ":")).encode())
+
+
+def _unpack(payload):
+    return (tuple(edge) for edge in json.loads(decompress(payload)))
+
+
+def _project_trips(trips, votes):
+    neighbors = defaultdict(set)
+    for ax, ay, bx, by in votes:
+        a, b = (ax, ay), (bx, by)
+        neighbors[a].add(b)
+        neighbors[b].add(a)
+    alternatives = _corridor_projections(votes, neighbors)
+    if not alternatives:
+        return trips, votes
+    mapped, mapped_votes = [], Counter()
+    for day, payload in trips:
+        edges = {piece for edge in _unpack(payload) for piece in alternatives.get(edge, (edge,))}
+        mapped_votes.update(edges)
+        mapped.append((day, _pack(edges)))
+    return mapped, mapped_votes
+
+
 def compile_edges(trips):
     """Sestaví společný průběh a spočítá každou jízdu na spojnici nejvýš jednou."""
     votes = Counter()
@@ -245,17 +328,26 @@ def compile_edges(trips):
     for _, payload in trips:
         edge_votes.update(_trip_edges(payload, matches))
     neighbors, replacements = _connections(edge_votes)
+    recorded, aligned_votes = [], Counter()
+    for day, payload in trips:
+        edges = {
+            edge
+            for path in _paths_for_trip(payload, matches)
+            for edge in _aligned_edges(path, edge_votes, neighbors, replacements)
+        }
+        aligned_votes.update(edges)
+        recorded.append((day, _pack(edges)))
+    # První sloučení může změnit řešení u navazujícího společného úseku.
+    for _ in range(2):
+        adjusted, aligned_votes = _project_trips(recorded, aligned_votes)
+        if adjusted is recorded:
+            break
+        recorded = adjusted
     days = []
-    for day, rows in groupby(sorted(trips, key=lambda row: row[0]), key=lambda row: row[0]):
+    for day, rows in groupby(sorted(recorded, key=lambda row: row[0]), key=lambda row: row[0]):
         edges = Counter()
         for _, payload in rows:
-            edges.update(
-                {
-                    edge
-                    for path in _paths_for_trip(payload, matches)
-                    for edge in _aligned_edges(path, edge_votes, neighbors, replacements)
-                }
-            )
+            edges.update(_unpack(payload))
         if edges:
             days.append(
                 (
