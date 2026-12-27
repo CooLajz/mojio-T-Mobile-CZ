@@ -1,5 +1,6 @@
 import { icon, legend, sampleSpeed, speed } from "./views.js";
 import {
+  MAX_GAP,
   sampleAt,
   speedScaleMaximum,
   scaledSpeedStops,
@@ -20,9 +21,8 @@ function project([lat, lon]) {
   return [(lon + 180) / 360, (1 - Math.asinh(Math.tan(phi)) / Math.PI) / 2];
 }
 
-// Nejbližší místo na barevné části trasy. Funguje i při velkém přiblížení,
-// kdy jsou oba krajní vzorky mimo obrazovku.
-export function pickTrack(points, edges, samples, x, y, radius) {
+// Hranu lze vybrat i tehdy, když jsou oba její konce mimo obrazovku.
+function closestOnTrack(points, edges, x, y, radius, valueAt) {
   let best = radius * radius,
     selected = null;
   for (const [px, py, s] of points) {
@@ -38,13 +38,17 @@ export function pickTrack(points, edges, samples, x, y, radius) {
     const f = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy), 0, 1);
     const d = (a[0] + f * dx - x) ** 2 + (a[1] + f * dy - y) ** 2;
     if (d < best) {
-      const sample = sampleAt(samples, t0 + f * (t1 - t0));
-      if (!sample) continue;
+      const value = valueAt(t0 + f * (t1 - t0));
+      if (value == null) continue;
       best = d;
-      selected = sample;
+      selected = value;
     }
   }
   return selected;
+}
+
+export function pickTrack(points, edges, samples, x, y, radius) {
+  return closestOnTrack(points, edges, x, y, radius, (time) => sampleAt(samples, time));
 }
 
 function ramp(ctx, a, b, v0, v1, maximum, stops) {
@@ -244,8 +248,8 @@ export class TripMap {
         return;
       }
       const next = [e.clientX, e.clientY];
-      if (this.tap && distance(next, this.tap) <= 5 && card.followVehicle) return;
-      if (this.tap && distance(next, this.tap) > 5) this.tap = null;
+      if (this.tap && distance(next, this.tap) <= 5) return;
+      this.tap = null;
       const other = [...this.pointers.values()].find((point) => point !== prev);
       this.pointers.set(e.pointerId, next);
       if (other) {
@@ -257,7 +261,12 @@ export class TripMap {
       }
     };
     node.onpointerup = (e) => {
-      if (this.pointers.delete(e.pointerId) && this.tap) this.inspect(e);
+      if (
+        this.pointers.delete(e.pointerId) &&
+        this.tap &&
+        distance([e.clientX, e.clientY], this.tap) <= 5
+      )
+        this.inspect(e, true);
       this.tap = null;
     };
     node.onlostpointercapture = node.onpointercancel = (e) => {
@@ -265,8 +274,8 @@ export class TripMap {
       this.tap = null;
     };
     node.onpointerleave = (e) => {
-      if (e.pointerType === "mouse" && !card.feed?.playing && card.feed?.playhead == null)
-        card.feed?.highlight?.(null);
+      if (e.pointerType === "mouse" && !card.feed?.playing)
+        card.feed?.highlight?.(card.feed.playbackSample ?? null);
     };
     // Vložená mapa ponechá kolečko nástěnce. V dialogu přibližujeme kolem kurzoru.
     if (expanded) {
@@ -689,27 +698,46 @@ export class TripMap {
       ctx.stroke();
     }
   }
-  inspect(event) {
-    if (
-      this.card.kind !== "jizdy" ||
-      !this.points ||
-      this.card.feed.playing ||
-      (this.card.followVehicle && this.card.feed.playbackSample)
-    )
-      return;
+  pickReplayTime(positions, x, y, radius) {
+    const points = positions.map(({ point, time }) => [...this.screen(point), time]);
+    const edges = [];
+    for (let i = 1; i < positions.length; i++) {
+      const from = positions[i - 1],
+        to = positions[i];
+      const elapsed = to.time - from.time;
+      if (elapsed <= 0 || elapsed > MAX_GAP) continue;
+      // Výběr sleduje geometrii přehrávání i na úseku bez zaznamenané rychlosti.
+      const path = from.path?.points ?? [from.point, to.point];
+      const fractions = from.path?.fractions ?? [0, 1];
+      let previous = this.screen(path[0]);
+      for (let j = 1; j < path.length; j++) {
+        const next = this.screen(path[j]);
+        const start = from.time + elapsed * fractions[j - 1];
+        const end = from.time + elapsed * fractions[j];
+        edges.push([previous, next, start, end]);
+        previous = next;
+      }
+    }
+    return closestOnTrack(points, edges, x, y, radius, (time) => Math.round(time));
+  }
+  inspect(event, click = false) {
+    const { kind, feed, followVehicle } = this.card;
+    if (kind !== "jizdy" || !this.points || event.target.closest("button,a")) return;
     const { left, top } = this.node.getBoundingClientRect();
-    const feed = this.card.feed;
-    const sample = event.target.closest("button,a")
-      ? null
-      : pickTrack(
-          this.points,
-          this.edges,
-          this.pickSamples,
-          event.clientX - left,
-          event.clientY - top,
-          event.pointerType === "mouse" ? 30 : 24,
-        );
-    feed.highlight(sample);
+    const x = event.clientX - left,
+      y = event.clientY - top;
+    const radius = event.pointerType === "mouse" ? 30 : 24;
+    if (click && !this.live && feed.positions.length >= 2) {
+      const time = this.pickReplayTime(feed.positions, x, y, radius);
+      if (time !== null) {
+        feed.pause();
+        feed.seek(time);
+      }
+      return;
+    }
+    if (feed.playing || (followVehicle && feed.playbackSample)) return;
+    const sample = pickTrack(this.points, this.edges, this.pickSamples, x, y, radius);
+    feed.highlight(sample ?? feed.playbackSample ?? null);
   }
   highlight(sample, follow = false) {
     this.large?.highlight(sample, follow);

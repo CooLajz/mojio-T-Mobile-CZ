@@ -967,6 +967,49 @@ test("Kurzor vybírá nejbližší úsek i 29 pixelů od trasy", () => {
   assert.equal(pointAt(-25, "touch"), null);
 });
 
+test("Kliknutí nastaví čas na trase přehrávání i bez rychlosti a nepřemostí výpadek GPS", () => {
+  const calls = [];
+  const positions = [
+    {
+      time: start,
+      point: [0, 0],
+      path: { points: [[0, 0], [100, 0], [100, 100]], fractions: [0, 0.4, 1] },
+    },
+    { time: start + 10000, point: [100, 100] },
+    { time: start + 61000, point: [250, 100] },
+  ];
+  const playbackSample = { time: start + 6000 };
+  const map = Object.assign(Object.create(TripMap.prototype), {
+    node: { getBoundingClientRect: () => ({ left: 10, top: 20 }) },
+    screen: (point) => point,
+    card: {
+      kind: "jizdy",
+      followVehicle: true,
+      feed: {
+        positions,
+        playing: true,
+        playbackSample,
+        pause: () => calls.push("pause"),
+        seek: (time) => calls.push(time),
+      },
+    },
+    points: [],
+    edges: [],
+    pickSamples: [],
+  });
+  const clickAt = (x, y) => ({
+    pointerType: "mouse",
+    clientX: x + 10,
+    clientY: y + 20,
+    target: { closest: () => null },
+  });
+  map.inspect(clickAt(100, 50));
+  map.inspect(clickAt(175, 100), true);
+  assert.deepEqual(calls, []);
+  map.inspect(clickAt(100, 50), true);
+  assert.deepEqual(calls, ["pause", start + 7000]);
+});
+
 test("Mezera přes 45 sekund nepřidá žádné rychlosti, chybějící GPS nevytvoří polohu", () => {
   const { samples, positions } = measurements(
     [row(0, 20, 14), row(10, 30, 14.001, 7), row(56, 60, 14.003)],
