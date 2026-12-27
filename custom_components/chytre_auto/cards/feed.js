@@ -7,7 +7,8 @@ import {
   routeMatcher,
   recordedRoute,
   timeline,
-  positionAt,
+  playbackSampleAt,
+  speedGapAt,
   sampleAt,
   measuredPeak,
   speedScaleMaximum,
@@ -247,9 +248,15 @@ class Feed {
     this.lines = track.lines;
     this.speedPeak = track.speedPeak;
     this.samples = timeline(track.samples, track.lines);
+    this.positions = track.positions ?? [];
     this.heading = track.heading;
     this.livePoint = track.point;
-    if (this.hover) this.hover = sampleAt(this.samples, this.hover.time);
+    if (this.hover) {
+      const { time } = this.hover;
+      this.hover = speedGapAt(this.samples, time)
+        ? playbackSampleAt(this.positions, this.samples, time)
+        : sampleAt(this.samples, time);
+    }
     this.notify();
   }
   completedLiveTrip(trips) {
@@ -392,15 +399,7 @@ class Feed {
   seek(time, keepVisible = false) {
     if (!this.positions.length) return;
     this.playhead = time;
-    const location = positionAt(this.positions, time);
-    const speed = sampleAt(this.samples, time);
-    this.playbackSample = {
-      time,
-      v: speed?.v,
-      mapPoint: location?.point,
-      heading: location?.heading,
-      interpolated: true,
-    };
+    this.playbackSample = playbackSampleAt(this.positions, this.samples, time);
     this.highlight(this.playbackSample, keepVisible);
     this.updatePlayback();
   }

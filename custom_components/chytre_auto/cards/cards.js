@@ -9,7 +9,13 @@ import {
   sampleSpeed,
   driveClock,
 } from "./views.js";
-import { DEFAULT_SPEED_MAX, sampleAt, sampleColor } from "./measurements.js";
+import {
+  DEFAULT_SPEED_MAX,
+  playbackSampleAt,
+  sampleAt,
+  sampleColor,
+  speedGapAt,
+} from "./measurements.js";
 import { styles } from "./styles.js";
 import { TripMap } from "./map.js";
 import { HeatmapCard } from "./heatmap.js";
@@ -499,12 +505,16 @@ class AutoCard extends HTMLElement {
   }
   bindChart(svg) {
     const { feed, chart } = this;
+    const atTime = (time) =>
+      speedGapAt(feed.samples, time)
+        ? playbackSampleAt(feed.positions, feed.samples, time)
+        : sampleAt(feed.samples, time);
     const pick = (e) => {
       const rect = svg.getBoundingClientRect();
       const f = (((e.clientX - rect.left) * chart.w) / rect.width - chart.l) / (chart.r - chart.l);
       const t =
         feed.current.start + Math.max(0, Math.min(1, f)) * (feed.current.end - feed.current.start);
-      return sampleAt(feed.samples, t);
+      return atTime(t);
     };
     const select = (sample) => {
       if (!sample) return;
@@ -554,47 +564,64 @@ class AutoCard extends HTMLElement {
         feed.highlight(feed.playbackSample);
         return;
       }
-      const selected = feed.hover && sampleAt(feed.samples, feed.hover.time);
       if (e.key === "Enter") {
         e.preventDefault();
-        select(selected);
+        if (feed.hover) select(atTime(feed.hover.time));
         return;
       }
       const d = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity }[e.key];
       if (!d) return;
       e.preventDefault();
-      const i = feed.samples.indexOf(selected);
-      feed.highlight(feed.samples[Math.max(0, Math.min(feed.samples.length - 1, i + d))], true);
+      const first = feed.samples[0].time,
+        last = feed.samples.at(-1).time;
+      const time = Math.max(first, Math.min(last, (feed.hover?.time ?? first - 1000) + d * 1000));
+      feed.highlight(atTime(time), true);
     };
   }
   highlight(s, follow = false) {
     if (this.map) this.map.highlight(s, follow);
     const g = this.content.querySelector(".cursor");
     if (!g) return;
-    g.setAttribute("visibility", Number.isFinite(s?.v) ? "visible" : "hidden");
-    if (!Number.isFinite(s?.v)) return;
-    const { x, y, w, half, limit, colorMaximum } = this.chart,
-      a = x(s.time),
-      b = y(s.v);
+    const visible = Number.isFinite(s?.time);
+    g.setAttribute("visibility", visible ? "visible" : "hidden");
+    if (!visible) return;
+    const { x, y, l, r, w, half, limit, colorMaximum } = this.chart;
+    const a = Math.max(l, Math.min(r, x(s.time)));
+    const hasSpeed = Number.isFinite(s.v);
+    const gap = hasSpeed ? null : speedGapAt(this.feed.samples, s.time);
     const line = g.querySelector("line"),
       dot = g.querySelector("circle");
     line.setAttribute("x1", a);
     line.setAttribute("x2", a);
     line.setAttribute("y1", 30);
-    dot.setAttribute("cx", a);
-    dot.setAttribute("cy", b);
-    const color = sampleColor(s.v, limit, colorMaximum);
-    dot.setAttribute("fill", color);
+    const color = hasSpeed ? sampleColor(s.v, limit, colorMaximum) : "var(--muted)";
+    if (hasSpeed || gap) {
+      let b = y(s.v);
+      if (gap) {
+        const { before, after } = gap;
+        const ratio = (s.time - before.time) / (after.time - before.time);
+        b = y(before.v + (after.v - before.v) * ratio);
+      }
+      dot.setAttribute("cx", a);
+      dot.setAttribute("cy", b);
+      dot.setAttribute("fill", color);
+      dot.style.display = "";
+    } else {
+      dot.style.display = "none";
+    }
     g.querySelector("rect").setAttribute("stroke", color);
     g.querySelector(".bubble").setAttribute(
       "transform",
       "translate(" + Math.max(half + 44, Math.min(w - half - 1, a)) + " 29)",
     );
-    const text = this.fmt.seconds(s.time) + " · " + sampleSpeed(s, limit);
+    const text =
+      this.fmt.seconds(s.time) + " · " + (hasSpeed ? sampleSpeed(s, limit) : "Bez rychlosti");
     g.querySelector("text").textContent = text;
     g.ownerSVGElement.setAttribute("aria-valuetext", text);
-    const index = this.feed.samples.indexOf(sampleAt(this.feed.samples, s.time));
-    if (index >= 0) g.ownerSVGElement.setAttribute("aria-valuenow", index);
+    const first = this.feed.samples[0].time,
+      last = this.feed.samples.at(-1).time;
+    const t = Math.max(first, Math.min(last, s.time));
+    g.ownerSVGElement.setAttribute("aria-valuenow", Math.round((t - first) / 1000));
   }
   clickControl(e) {
     const button = e.target.closest("button");

@@ -547,7 +547,11 @@ footer b {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  min-height: 162px;
+  min-height: 166px;
+}
+.heat-body > .heat-key {
+  flex: none;
+  margin-top: 10px;
 }
 .heatmap .heat-layers {
   margin-bottom: 12px;

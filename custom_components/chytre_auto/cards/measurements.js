@@ -206,7 +206,7 @@ export function timeline(samples, lines) {
   return result;
 }
 
-export function sampleAt(samples, time) {
+function firstSampleAtOrAfter(samples, time) {
   let lo = 0,
     hi = samples.length;
   while (lo < hi) {
@@ -214,10 +214,35 @@ export function sampleAt(samples, time) {
     if (samples[mid].time < time) lo = mid + 1;
     else hi = mid;
   }
-  const a = samples[lo - 1],
-    b = samples[lo];
+  return lo;
+}
+
+export function sampleAt(samples, time) {
+  const index = firstSampleAtOrAfter(samples, time);
+  const a = samples[index - 1],
+    b = samples[index];
   const nearest = !b || (a && time - a.time <= b.time - time) ? a : b;
   return nearest && Math.abs(nearest.time - time) <= 1000 ? nearest : null;
+}
+
+export function speedGapAt(samples, time) {
+  const index = firstSampleAtOrAfter(samples, time);
+  const before = samples[index - 1],
+    after = samples[index];
+  if (!before || !after || time >= after.time || after.time - before.time <= MAX_GAP) return null;
+  return { before, after };
+}
+
+export function playbackSampleAt(positions, samples, time) {
+  const location = positionAt(positions, time);
+  const speed = speedGapAt(samples, time) ? null : sampleAt(samples, time);
+  return {
+    time,
+    v: speed?.v,
+    mapPoint: location?.point,
+    heading: location?.heading,
+    interpolated: true,
+  };
 }
 
 export function tripsFrom(records) {

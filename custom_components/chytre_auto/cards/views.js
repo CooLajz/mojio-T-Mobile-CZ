@@ -258,6 +258,14 @@ export function graph(card) {
     if (!groups.length || s.time - groups.at(-1).at(-1).time > MAX_GAP) groups.push([]);
     groups.at(-1).push(s);
   }
+  const gaps = groups
+    .slice(1)
+    .map(([after], i) => {
+      const before = groups[i].at(-1);
+      return `<line class="speed-gap" x1="${x(before.time)}" y1="${y(before.v)}" x2="${x(after.time)}" y2="${y(after.v)}"
+        stroke="var(--muted)" stroke-opacity=".75" stroke-width="2" stroke-dasharray="4 4"/>`;
+    })
+    .join("");
   const coords = (rows) =>
     rows.map((s) => x(s.time).toFixed(2) + "," + y(s.v).toFixed(2)).join(" ");
   const strokeWidth = 2.7;
@@ -304,7 +312,7 @@ export function graph(card) {
   }).join("");
   return (
     header +
-    `<svg class="chart" role="slider" tabindex="0" aria-label="Rychlost v čase${limit == null ? "" : ", limit " + limit + " km/h"}" aria-valuemin="0" aria-valuemax="${samples.length - 1}" aria-valuenow="0" viewBox="0 0 ${w} ${h}">
+    `<svg class="chart" role="slider" tabindex="0" aria-label="Rychlost v čase${limit == null ? "" : ", limit " + limit + " km/h"}" aria-valuemin="0" aria-valuemax="${Math.round((samples.at(-1).time - samples[0].time) / 1000)}" aria-valuenow="0" viewBox="0 0 ${w} ${h}">
     <defs>
     <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(speedMinimum(colorMaximum))}" y2="${y(colorMaximum)}">
       ${scaledSpeedStops(colorMaximum)
@@ -312,7 +320,7 @@ export function graph(card) {
         .join("")}
     </linearGradient>
     <linearGradient id="fade" x2="0" y2="1"><stop stop-color="var(--mint)" stop-opacity=".36"/><stop offset="100%" stop-color="var(--mint)" stop-opacity=".035"/></linearGradient></defs>
-    <text x="1" y="14">km/h</text>${grid}${times}${threshold}${trace}
+    <text x="1" y="14">km/h</text>${grid}${times}${threshold}${gaps}${trace}
     <g class="cursor" visibility="hidden"><line y2="${bottom}" stroke="currentColor" stroke-dasharray="4 3"/>
     <circle r="5.5" stroke="var(--panel)" stroke-width="2"/><g class="bubble" font-size="12">
     <rect x="-${half}" y="-28" width="${half * 2}" height="27" rx="7" stroke="var(--mint)" fill="var(--panel)"/>

@@ -136,7 +136,7 @@ V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou s
 
 V YAML odpovídají nastavení volby `speed_scale: fixed` s hodnotou `speed_scale_max: 110` nebo `speed_scale: dynamic`.
 
-Značka **≈** označuje dopočítaný údaj mezi dvěma měřeními. Rychlost se mění lineárně s časem, bod postupuje podle délky zaznamenané trasy. Přes mezeru delší než 45 sekund se hodnoty nedopočítávají. Bez spolehlivě přiřazené polohy zůstane údaj pouze v grafu. Dopočet slouží k prohlížení jízdy a nemění historii, průměry, spotřebu ani četnost zpráv z vozu.
+Značka **≈** označuje dopočítaný údaj mezi dvěma měřeními. Rychlost se mění lineárně s časem, bod postupuje podle délky zaznamenané trasy. Chybějící rychlost mezi měřeními vzdálenými přes 45 sekund znázorňuje šedá přerušovaná spojnice bez výplně. Po spojnici můžete vybírat čas stejně jako ve zbytku grafu. Po šedé trase se autíčko posune podle dostupných poloh GPS. Hodnota rychlosti zůstává neznámá. Bez spolehlivě přiřazené polohy zůstane dostupný výběr času v grafu. Dopočet slouží k prohlížení jízdy a nemění historii, průměry, spotřebu ani četnost zpráv z vozu.
 
 ### Zvýraznění překročení rychlosti
 

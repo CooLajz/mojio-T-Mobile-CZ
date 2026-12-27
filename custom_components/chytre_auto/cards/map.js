@@ -1,6 +1,7 @@
 import { icon, legend, sampleSpeed, speed } from "./views.js";
 import {
   MAX_GAP,
+  playbackSampleAt,
   sampleAt,
   speedScaleMaximum,
   scaledSpeedStops,
@@ -44,7 +45,7 @@ function closestOnTrack(points, edges, x, y, radius, valueAt) {
       selected = value;
     }
   }
-  return selected;
+  return { selected, distanceSquared: best };
 }
 
 export function pickTrack(points, edges, samples, x, y, radius) {
@@ -506,7 +507,7 @@ export class TripMap {
       active && this.tip ? feed.samples.filter((s) => s.mapPoint && s.v > limit) : feed.samples;
     this.key.querySelector(".speed-controls").hidden =
       (this.expanded && this.card.kind === "zive") || (!active && !hasData);
-    const input = this.key.querySelector("input");
+    const input = this.key.querySelector(".speed-controls input");
     if (input.value !== String(limit ?? "")) input.value = limit ?? "";
     this.key.querySelector(".speed-clear").disabled = !active;
     for (const button of this.key.querySelectorAll("[data-speed]"))
@@ -633,6 +634,7 @@ export class TripMap {
     const { feed } = this.card;
     this.edges = [];
     this.points = [];
+    this.replayTrack = null;
     // Základní trasa včetně šedých úseků, pro které rychlost není známá.
     for (const segment of feed.segments ?? [this.route]) {
       ctx.beginPath();
@@ -698,7 +700,8 @@ export class TripMap {
       ctx.stroke();
     }
   }
-  pickReplayTime(positions, x, y, radius) {
+  replayGeometry(positions) {
+    if (this.replayTrack?.positions === positions) return this.replayTrack;
     const points = positions.map(({ point, time }) => [...this.screen(point), time]);
     const edges = [];
     for (let i = 1; i < positions.length; i++) {
@@ -718,7 +721,12 @@ export class TripMap {
         previous = next;
       }
     }
-    return closestOnTrack(points, edges, x, y, radius, (time) => Math.round(time));
+    this.replayTrack = { positions, points, edges };
+    return this.replayTrack;
+  }
+  pickReplayTime(positions, x, y, radius) {
+    const { points, edges } = this.replayGeometry(positions);
+    return closestOnTrack(points, edges, x, y, radius, (time) => Math.round(time)).selected;
   }
   inspect(event, click = false) {
     const { kind, feed, followVehicle } = this.card;
@@ -736,8 +744,23 @@ export class TripMap {
       return;
     }
     if (feed.playing || (followVehicle && feed.playbackSample)) return;
-    const sample = pickTrack(this.points, this.edges, this.pickSamples, x, y, radius);
-    feed.highlight(sample ?? feed.playbackSample ?? null);
+    const { selected, distanceSquared } = pickTrack(
+      this.points,
+      this.edges,
+      this.pickSamples,
+      x,
+      y,
+      radius,
+    );
+    const positions = feed.positions;
+    const time = positions?.length
+      ? this.pickReplayTime(positions, x, y, Math.sqrt(distanceSquared))
+      : null;
+    const preview = time === null ? null : playbackSampleAt(positions, feed.samples, time);
+    const filter = this.card.speedLimit;
+    const canPreview =
+      preview?.mapPoint && (filter == null || !Number.isFinite(preview.v) || preview.v > filter);
+    feed.highlight((canPreview ? preview : selected) ?? feed.playbackSample ?? null);
   }
   highlight(sample, follow = false) {
     this.large?.highlight(sample, follow);
@@ -774,7 +797,7 @@ export class TripMap {
     if (!visible) return;
     const color = Number.isFinite(sample.v)
       ? sampleColor(sample.v, this.card.speedLimit, this.colorMaximum)
-      : "#1599fa";
+      : "#a4b4c8";
     const turn = Number.isFinite(sample.heading);
     const car = dot.querySelector(".course-car");
     car.style.display = turn ? "" : "none";
@@ -788,9 +811,11 @@ export class TripMap {
       ? sampleSpeed(sample, this.card.speedLimit)
       : "Rychlost neznámá";
     this.tip.querySelector("span").textContent = this.card.fmt.seconds(sample.time);
-    this.tip.title = sample.interpolated
-      ? "Dopočítaná rychlost a poloha"
-      : "Naměřená rychlost a poloha";
+    this.tip.title = Number.isFinite(sample.v)
+      ? sample.interpolated
+        ? "Dopočítaná rychlost a poloha"
+        : "Naměřená rychlost a poloha"
+      : "Rychlost není v záznamu k dispozici.";
     const tw = this.tip.offsetWidth,
       th = this.tip.offsetHeight;
     const below = y < th + (this.expanded ? 75 : 20);

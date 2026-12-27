@@ -15,6 +15,8 @@ import {
   OVER_LIMIT_COLOR,
   timeline,
   sampleAt,
+  speedGapAt,
+  playbackSampleAt,
   speedStops,
   scaledSpeedStops,
   measuredPeak,
@@ -783,6 +785,8 @@ test("Graf zohlední rychlost bez GPS, mezeru přes 45 s nezabarví a ukáže i 
   };
   const html = graph(card);
   assert.match(html, /class="speed-threshold"/);
+  assert.equal(html.match(/class="speed-gap"/g)?.length, 2);
+  assert.equal(html.match(/fill="url\(#fade\)"/g)?.length, 2);
   assert.match(html, /limit 90 km\/h/);
   assert.equal(html.match(/class="over-limit"/g)?.length, 2);
   assert.ok(html.includes('r="2.6" fill="' + OVER_LIMIT_COLOR + '"'));
@@ -953,9 +957,9 @@ test("Zvětšená mapa vrací stejnou sekundu i uprostřed dlouhého úseku", ()
   const { samples, positions } = measurements([row(0, 40, 14), row(10, 60, 14.001)], trip);
   const values = timeline(samples, recordedRoute(positions, samples).lines);
   const edges = [[[-200, 80], [800, 80], start, start + 10000]];
-  assert.equal(pickTrack([], edges, values, 300, 85, 15), values[5]);
-  assert.equal(pickTrack([], edges, values, 300, 105, 15), null);
-  assert.equal(pickTrack([[50, 150, values[0]]], edges, values, 51, 150, 15), values[0]);
+  assert.equal(pickTrack([], edges, values, 300, 85, 15).selected, values[5]);
+  assert.equal(pickTrack([], edges, values, 300, 105, 15).selected, null);
+  assert.equal(pickTrack([[50, 150, values[0]]], edges, values, 51, 150, 15).selected, values[0]);
   assert.equal(values[5].v, 50);
   assert.ok(Math.abs(values[5].mapPoint[1] - 14.0005) < 1e-8);
 });
@@ -1031,6 +1035,47 @@ test("Kliknutí nastaví čas na trase přehrávání i bez rychlosti a nepřemo
   assert.deepEqual(calls, []);
   map.inspect(clickAt(100, 50), true);
   assert.deepEqual(calls, ["pause", start + 7000]);
+});
+
+test("Pohyb po šedém úseku zachová průběžný čas z GPS a ponechá rychlost neznámou", () => {
+  const positions = Array.from({ length: 9 }, (_, i) => ({
+    time: start + i * 10000,
+    point: [50, i * 10],
+  }));
+  const samples = [
+    { time: start, v: 20, mapPoint: positions[0].point },
+    { time: start + 80000, v: 60, mapPoint: positions.at(-1).point },
+  ];
+  assert.equal(speedGapAt(samples, start), null);
+  assert.ok(speedGapAt(samples, start + 500));
+  assert.equal(speedGapAt(samples, start + 80000), null);
+  assert.equal(playbackSampleAt(positions, samples, start + 500).v, undefined);
+  assert.equal(playbackSampleAt([positions[0], positions.at(-1)], samples, start + 40000).mapPoint, undefined);
+
+  let hover;
+  const map = Object.assign(Object.create(TripMap.prototype), {
+    node: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+    screen: ([, lon]) => [lon, 0],
+    card: {
+      kind: "jizdy",
+      speedLimit: 50,
+      feed: { positions, samples, highlight: (sample) => (hover = sample) },
+    },
+    points: [[80, 0, samples[1]]],
+    edges: [],
+    pickSamples: [samples[1]],
+  });
+  for (const x of [51, 63, 76]) {
+    map.inspect({
+      pointerType: "mouse",
+      clientX: x,
+      clientY: 0,
+      target: { closest: () => null },
+    });
+    assert.equal(hover.time, start + x * 1000);
+    assert.deepEqual(hover.mapPoint, [50, x]);
+    assert.equal(hover.v, undefined);
+  }
 });
 
 test("Mezera přes 45 sekund nepřidá žádné rychlosti, chybějící GPS nevytvoří polohu", () => {

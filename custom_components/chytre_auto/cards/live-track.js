@@ -80,6 +80,7 @@ export class LiveTrack {
     this.route = [];
     this.lines = [];
     this.samples = [];
+    this.positions = [];
     this.segments = [];
     this.base = [];
     this.partial = true;
@@ -184,6 +185,7 @@ export class LiveTrack {
     this.segments = this.base.length > 1 ? [this.base, ...track.segments] : track.segments;
     this.route = this.segments.flat();
     this.samples = samples;
+    this.positions = positions;
     this.lines = track.lines;
     this.heading = positions.at(-1)?.heading;
     this.point = positions.at(-1)?.point;
