@@ -102,21 +102,29 @@ class HeatmapTest(TestCase):
         bounds = [left - 0.00005, top - 0.00005, right + 0.00005, bottom + 0.00005]
         return self.heat.read("car", NOW, days, data["key"], bounds, zoom, "routes")["lines"]
 
-    def test_hidden_trip_invalidates_snapshot_and_stale_worker_cannot_publish(self):
+    def test_hidden_trip_changes_heatmap_only_on_next_explicit_update(self):
         self.store.save_page("car", [record("trip", NOW, [ORIGIN, DESTINATION])])
         self.update()
-        self.assertTrue(self.summary()["bounds"])
-        old = self.summary()["key"]
+        old = self.summary()
+        self.assertTrue(old["bounds"])
         self.store.edit_book("car", "hide", "trip")
         self.assertFalse(self.heat.publish("car", NOW.tzinfo, False, [], None, 0))
-        result = self.heat.read("car", NOW, 30, old, None, 12, "routes")
-        self.assertEqual(result["bounds"], {})
+        result = self.heat.read("car", NOW, 30, old["key"], None, 12, "routes")
+        self.assertTrue(result["unchanged"])
         self.assertTrue(result["pending"])
+        self.assertEqual(result["updated"], old["updated"])
+        self.assertEqual(self.summary()["bounds"], old["bounds"])
+        self.assertTrue(self.lines())
+
         self.update()
         self.assertEqual(self.summary()["maxima"], {})
+        self.assertFalse(self.summary()["pending"])
         self.store.edit_book("car", "restore", "trip")
+        self.assertEqual(self.summary()["maxima"], {})
+        self.assertTrue(self.summary()["pending"])
         self.update()
         self.assertEqual(self.summary()["maxima"]["routes"], 1)
+        self.assertFalse(self.summary()["pending"])
 
     def test_one_hit_per_trip_layer_and_day(self):
         self.assertEqual(decode_polyline(encode([ORIGIN, DESTINATION])), [ORIGIN, DESTINATION])

@@ -678,6 +678,37 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             self.assertTrue(result["route_lines"])
             self.assertTrue(result["lines"])
             self.assertTrue(all(len(coords) >= 4 for _, coords in result["lines"]))
+            await hass.services.async_call(
+                DOMAIN, "edit_trips", {**data, "operation": "hide", "target": "last"}, blocking=True
+            )
+            self.assertIs(archive._heat_tasks["car"], task)
+            pending = (
+                await hass.services.async_call(
+                    DOMAIN, "get_heatmap", data, blocking=True, return_response=True
+                )
+            )[tracker]
+            self.assertFalse(pending["running"])
+            self.assertTrue(pending["pending"])
+            self.assertEqual(pending["updated"], summary["updated"])
+            self.assertEqual(pending["maxima"], summary["maxima"])
+
+            await hass.services.async_call(DOMAIN, "update_heatmap", data, blocking=True)
+            task = archive._heat_tasks["car"]
+            await asyncio.wait_for(asyncio.shield(task), 10)
+            latest = (
+                await hass.services.async_call(
+                    DOMAIN, "get_heatmap", data, blocking=True, return_response=True
+                )
+            )[tracker]
+            self.assertEqual(latest["maxima"], {})
+            self.assertFalse(latest["pending"])
+            await hass.services.async_call(
+                DOMAIN,
+                "edit_trips",
+                {**data, "operation": "restore", "target": "last"},
+                blocking=True,
+            )
+            self.assertIs(archive._heat_tasks["car"], task)
             await hass.services.async_call(DOMAIN, "reset_heatmap", data, blocking=True)
             self.assertIsNone(
                 (
@@ -691,6 +722,16 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                 2,
             )
         MojioClient.trips.assert_not_awaited()
+
+    async def test_heatmap_does_not_repeat_a_stale_calculation(self):
+        archive = self.entry.runtime_data.archive
+        tracker = self._id("location", "device_tracker")
+        with patch.object(archive.heatmap, "publish", side_effect=[False, True]) as publish:
+            await self.hass.services.async_call(
+                DOMAIN, "update_heatmap", {"entity_id": tracker}, blocking=True
+            )
+            await asyncio.wait_for(asyncio.shield(archive._heat_tasks["car"]), 10)
+        publish.assert_called_once()
 
     async def test_background_backfill_and_repeated_local_read(self):
         # Nově přidaný vůz má více než jednu stránku. Při otevření nástěnky

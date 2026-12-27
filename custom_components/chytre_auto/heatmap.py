@@ -414,13 +414,11 @@ class HeatmapStore:
             state = db.execute(
                 "SELECT zone,updated,grid,visibility FROM heat_state WHERE car=?", (car,)
             ).fetchone()
-            revision = visibility(db, car)
-            outdated = bool(state and state[3] != revision)
-            updated = state[1] if state and not outdated else None
-            if outdated and days is None:
-                first = last
+            published_visibility = state[3] if state else 0
+            outdated = bool(state and published_visibility != visibility(db, car))
+            updated = state[1] if state else None
             lines = bool(state and state[2] >= LINES_GRID_VERSION)
-            key = f"{updated or ''}/{first}/{last}/{now.tzinfo}/{revision}"
+            key = f"{updated or ''}/{first}/{last}/{now.tzinfo}/{published_visibility}"
             result = {
                 "key": key,
                 "updated": updated,

@@ -12,7 +12,6 @@ from uuid import uuid4
 from zlib import error as CompressionError
 
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
-from homeassistant.util import dt as dt_util
 
 from .api import InvalidAuth, MojioError
 from .data import KM, measurement, number, obj, timestamp
@@ -89,7 +88,7 @@ class Archive:
 
     async def edit_book(self, car, *args):
         try:
-            data, visibility_changed = await self.write(self.store.edit_book, car, *args)
+            data, _ = await self.write(self.store.edit_book, car, *args)
         except ValueError as err:
             raise HomeAssistantError(str(err)) from err
         except STORAGE_ERRORS as err:
@@ -100,8 +99,6 @@ class Archive:
         else:
             self._revision.pop(car, None)
             self._details.pop(car, None)
-        if visibility_changed and car not in self._heat_resetting:
-            self.start_heatmap(car, dt_util.now())
         return data
 
     def mark_details(self, car, trips):
@@ -313,17 +310,18 @@ class Archive:
                 await self.flush()
                 run = self.hass.async_add_executor_job
                 zone = now.tzinfo
-                while True:
-                    revision = await run(self.heatmap.visibility, car)
-                    rebuild, ids = await run(self.heatmap.plan, car, zone)
-                    patches = []
-                    for batch in batched(ids, 24, strict=False):
-                        patches.append(await run(self.heatmap.calculate, car, batch, zone))
-                    routes = await run(self.heatmap.prepare_routes, car, rebuild, patches)
-                    if await self.write(
-                        self.heatmap.publish, car, zone, rebuild, patches, routes, revision
-                    ):
-                        break
+                revision = await run(self.heatmap.visibility, car)
+                rebuild, ids = await run(self.heatmap.plan, car, zone)
+                patches = []
+                for batch in batched(ids, 24, strict=False):
+                    patches.append(await run(self.heatmap.calculate, car, batch, zone))
+                # Změna viditelnosti počká na další výslovné spuštění akce.
+                if await run(self.heatmap.visibility, car) != revision:
+                    return
+                routes = await run(self.heatmap.prepare_routes, car, rebuild, patches)
+                await self.write(
+                    self.heatmap.publish, car, zone, rebuild, patches, routes, revision
+                )
         except STORAGE_ERRORS:
             self._heat_errors.add(car)
             _LOGGER.warning("Přepočet heatmapy se nezdařil. Předchozí výsledek zůstal uložený.")

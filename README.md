@@ -44,7 +44,7 @@ Jako správce Home Assistantu otevřete v **Knize jízd** tlačítko **Upravit**
 
 Spojená jízda se v knize a souhrnech počítá jednou, v období odjezdu první viditelné části. Vedle doby strávené jízdou uvidíte celkovou dobu včetně zastávek. Průměrná spotřeba vychází z doložených litrů a kilometrů těch částí, které mají údaj o palivu. U neúplných záznamů karta ukáže pokrytí.
 
-V úpravách vyberte jízdy nebo části spojené jízdy a zvolte **Skrýt vybrané**. Skryté jízdy se vyřadí z knihy, souhrnů i heatmapy. Vedle tlačítka **Zavřít** zapněte **Zobrazit skryté** a u vybrané jízdy zvolte **Zviditelnit**. Změna viditelnosti spustí přepočet heatmapy na pozadí. Do jeho dokončení karta počká na aktuální snímek.
+V úpravách vyberte jízdy nebo části spojené jízdy a zvolte **Skrýt vybrané**. Změna se ihned projeví v knize a souhrnech. Vedle tlačítka **Zavřít** zapněte **Zobrazit skryté** a u vybrané jízdy zvolte **Zviditelnit**. Heatmapa dál zobrazuje poslední hotový snímek. Změnu viditelnosti zpracuje až při dalším spuštění akce **Přepočítat heatmapu jízd**.
 
 Zaškrtnutým jízdám můžete přiřadit nebo odebrat více barevných štítků najednou. Filtrem v Knize jízd, Spotřebě i Ujetých kilometrech vyberete jeden štítek pro dané vozidlo. Kliknutím na štítek v řádku jízdy filtr zapnete nebo zrušíte. Výběr štítku se použije i v dialogu **Upravit**. V jeho části **Štítky** můžete vybraný štítek přejmenovat, změnit jeho barvu nebo jej smazat ze všech jízd účtu.
 
@@ -108,7 +108,7 @@ limit_days: false
 
 Pro zobrazení posledních dvou let zadejte například `limit_days: true` a `days: 730`.
 
-První přepočet spusťte v **Nástrojích pro vývojáře → Akce** přes **Chytré auto – Přepočítat heatmapu jízd** a vyberte polohu vozidla. Stejnou akci lze přidat do noční automatizace. Pro více vozů vyberte jejich entity polohy.
+Každý přepočet spustíte akcí **Chytré auto – Přepočítat heatmapu jízd**. V **Nástrojích pro vývojáře → Akce** vyberte polohu vozidla. Stejnou akci můžete naplánovat v automatizaci, například na noc. Pro více vozů vyberte jejich entity polohy.
 
 ```yaml
 action: chytre_auto.update_heatmap
