@@ -4,6 +4,8 @@ export const styles = `
 :host {
   display: block;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
   container-type: inline-size;
   --panel: var(--ha-card-background, var(--card-background-color, #1a2228));
   --ink: var(--primary-text-color, #f5f8fa);
@@ -11,9 +13,9 @@ export const styles = `
   --line: color-mix(in srgb, var(--ink) 19%, transparent);
   --mint: #38e6c6;
   --green: #55eda4;
-  --pad: clamp(14px, 3.55cqw, 26px);
-  --small: clamp(12px, 2.7cqw, 18px);
-  --normal: clamp(14px, 3.05cqw, 21px);
+  --pad: 16px;
+  --small: 12px;
+  --normal: 14px;
   font-family: var(--ha-font-family-body, Roboto, system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
 }
@@ -29,17 +31,24 @@ export const styles = `
 }
 ha-card {
   display: block;
+  height: 100%;
   color: var(--ink);
   background: var(--panel);
   border: 1px solid var(--ha-card-border-color, var(--line));
   border-radius: var(--ha-card-border-radius, 17px);
-  overflow: hidden;
+  overflow: auto;
   box-shadow: var(--ha-card-box-shadow, none);
   font-size: var(--normal);
   line-height: 1.35;
 }
 .content {
-  padding: clamp(12px, 2.1cqw, 15px) var(--pad);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 12px var(--pad);
+}
+.content > * {
+  flex-shrink: 0;
 }
 button,
 select {
@@ -101,7 +110,7 @@ strong {
   font-weight: 680;
 }
 h2 {
-  font-size: clamp(22px, 4.85cqw, 36px);
+  font-size: 22px;
   line-height: 1.14;
   letter-spacing: -0.03em;
   margin: 0 0 0.15em;
@@ -115,7 +124,7 @@ footer span,
   color: var(--muted);
 }
 header span {
-  font-size: clamp(13px, 2.85cqw, 20px);
+  font-size: 13px;
 }
 .icon {
   width: 1.1em;
@@ -132,7 +141,7 @@ header span {
   margin-right: 0.63em;
 }
 nav {
-  gap: clamp(8px, 2.4cqw, 18px);
+  gap: 8px;
 }
 nav button,
 .picker select,
@@ -146,16 +155,16 @@ nav button,
 }
 nav button,
 .zoom button {
-  width: clamp(36px, 6.6cqw, 47px);
-  height: clamp(36px, 6.6cqw, 47px);
+  width: 36px;
+  height: 36px;
 }
 .picker {
   position: relative;
-  font-size: clamp(13px, 2.85cqw, 20px);
+  font-size: 13px;
 }
 .picker select {
   appearance: none;
-  min-height: clamp(36px, 6.6cqw, 47px);
+  min-height: 36px;
   padding: 0 2.3em 0 0.82em;
   background-color: var(--panel);
 }
@@ -165,6 +174,7 @@ nav button,
   pointer-events: none;
 }
 .overview {
+  flex-grow: 1;
   padding-bottom: calc(var(--pad) * 0.5);
 }
 .intro {
@@ -174,12 +184,12 @@ nav button,
   padding-top: 0.12em;
 }
 .intro h2 {
-  font-size: clamp(24px, 6cqw, 43px);
+  font-size: 22px;
   margin-bottom: 0.4em;
 }
 .intro > div,
 .intro button {
-  font-size: clamp(14px, 3.45cqw, 24px);
+  font-size: 14px;
   text-align: left;
 }
 .intro button {
@@ -194,7 +204,7 @@ nav button,
   white-space: nowrap;
 }
 .gauge {
-  width: 53%;
+  width: min(53%, 192px);
   margin-right: 3%;
   max-height: 208px;
   overflow: visible;
@@ -209,12 +219,12 @@ nav button,
   min-width: 0;
 }
 .stat + .stat {
-  padding-left: 4cqw;
+  padding-left: 10px;
   border-left: 1px solid var(--line);
 }
 .stat .icon {
-  width: 6cqw;
-  height: 6cqw;
+  width: 22px;
+  height: 22px;
 }
 .stat span {
   font-size: var(--small);
@@ -222,7 +232,7 @@ nav button,
 .stat b {
   display: block;
   white-space: nowrap;
-  font-size: clamp(13px, 3.45cqw, 24px);
+  font-size: 14px;
 }
 .stat b .drive-progress {
   display: flex;
@@ -237,13 +247,16 @@ nav button,
   color: inherit;
 }
 .chart {
-  width: 100%;
   display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  height: clamp(150px, 30cqw, 280px);
+  min-height: 86px;
   overflow: visible;
   cursor: crosshair;
   touch-action: pan-y;
   margin: 0.5em 0 0.75em;
-  font-size: clamp(11px, 2.42cqw, 17px);
+  font-size: 12px;
   fill: var(--ink);
 }
 .chart:focus:not(:focus-visible) {
@@ -286,7 +299,7 @@ footer b {
 .period-switch button {
   flex: 1;
   justify-content: center;
-  font-size: clamp(13px, 2.8cqw, 18px);
+  font-size: 13px;
   font-weight: 580;
   color: var(--muted);
   min-height: 34px;
@@ -344,6 +357,8 @@ footer b {
 }
 .columns {
   position: relative;
+  flex: 1 1 auto;
+  min-height: 64px;
   height: clamp(110px, 19cqw, 142px);
   margin: calc(var(--small) * 1.25) 0 1.4em calc(var(--small) * 2.65);
 }
@@ -410,7 +425,7 @@ footer b {
 }
 .bars span {
   top: calc(100% + 6px);
-  font-size: clamp(10px, 2.3cqw, 16px);
+  font-size: 11px;
 }
 .bars b.absent {
   bottom: 0;
@@ -435,7 +450,7 @@ footer b {
   padding: 0.45em 0.85em;
   border-radius: 12px;
   background: color-mix(in srgb, var(--mint) 10%, transparent);
-  font-size: clamp(12px, 2.6cqw, 17px);
+  font-size: 12px;
   justify-content: space-between;
 }
 .book-filter,
@@ -511,6 +526,15 @@ footer b {
   touch-action: none;
   cursor: grab;
   isolation: isolate;
+  container: map-frame / size;
+}
+.content > .map,
+.heat-body > .map {
+  flex: 1 1 auto;
+  min-height: 124px;
+}
+.jizdy > .map {
+  flex-grow: 2;
 }
 .map:active {
   cursor: grabbing;
@@ -518,6 +542,12 @@ footer b {
 .zive .map,
 .heatmap .map {
   height: clamp(250px, 65cqw, 500px);
+}
+.heat-body:has(.map):not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 162px;
 }
 .heatmap .heat-layers {
   margin-bottom: 12px;
@@ -614,8 +644,8 @@ footer b {
   z-index: 1;
   right: 9px;
   top: 10px;
-  width: clamp(36px, 6.6cqw, 47px);
-  height: clamp(36px, 6.6cqw, 47px);
+  width: 36px;
+  height: 36px;
   justify-content: center;
   color: white;
   background: #121c24e8;
@@ -624,6 +654,13 @@ footer b {
 }
 .map .map-toggle:hover {
   background: #354653;
+}
+@container map-frame (max-height: 171px) {
+  .content .map .zoom {
+    display: flex;
+    gap: 4px;
+    bottom: 17px;
+  }
 }
 .map-dialog {
   position: fixed;
@@ -711,7 +748,7 @@ footer b {
   min-height: 32px;
   margin-top: 5px;
   color: var(--ink);
-  font-size: clamp(13px, 2.45cqw, 16px);
+  font-size: 13px;
   cursor: pointer;
 }
 .map-follow input {
@@ -735,7 +772,7 @@ footer b {
   align-items: center;
 }
 .speed-controls {
-  font-size: clamp(13px, 2.45cqw, 16px);
+  font-size: 13px;
   gap: 0.5em;
   margin-top: 0.75em;
   color: var(--muted);
@@ -912,7 +949,7 @@ footer b {
   left: 5px;
 }
 .legend {
-  font-size: clamp(11px, 2.45cqw, 17px);
+  font-size: 12px;
   padding-top: 0.75em;
   gap: 5px;
   flex-wrap: wrap;
@@ -921,7 +958,7 @@ footer b {
   flex-wrap: nowrap;
   gap: 12px;
   color: var(--muted);
-  font-size: clamp(11px, 2.2cqw, 15px);
+  font-size: 12px;
 }
 .map-dialog .map-key .spectrum {
   color: #e5ecf1;
@@ -970,14 +1007,26 @@ footer b {
   box-shadow: 0 0 0 1px var(--line);
 }
 .log {
-  font-size: clamp(12px, 2.5cqw, 18px);
-  margin: 1.15em -1.4cqw 0;
+  font-size: 13px;
+  margin: 1.15em -6px 0;
+}
+.log:has(.labels) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 80px;
+}
+.log:has(.period-nav) {
+  min-height: 130px;
+}
+.log > :not(.entries) {
+  flex-shrink: 0;
 }
 .row {
   display: grid;
   grid-template-columns: 2.45fr 1fr 1fr 1.32fr 0.95fr 0.8em;
   gap: 0.32em;
-  min-height: clamp(40px, 5.63cqw, 50px);
+  min-height: 40px;
   width: 100%;
   text-align: left;
   padding: 0.43em 0.65em;
@@ -1017,7 +1066,9 @@ footer b {
   margin-top: 0.15em;
 }
 .entries {
-  max-height: clamp(400px, 56.3cqw, 500px);
+  flex: 1 1 auto;
+  min-height: 40px;
+  max-height: 400px;
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -1035,7 +1086,7 @@ footer b {
 }
 @container (max-width:520px) {
   .stat + .stat {
-    padding-left: 2.55cqw;
+    padding-left: 8px;
   }
   .stat {
     gap: 0.35em;
@@ -1061,23 +1112,10 @@ footer b {
   .bars {
     gap: 1px;
   }
-  .stats .icon {
-    width: 5.5cqw;
-  }
 }
 @container (max-width:380px) {
   .stat .icon {
     display: none;
-  }
-  .stat + .stat {
-    padding-left: 3cqw;
-  }
-  .intro h2 {
-    font-size: 22px;
-  }
-  .intro > div,
-  .intro button {
-    font-size: 13px;
   }
   .gauge {
     margin-right: 0;

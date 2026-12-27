@@ -362,7 +362,7 @@ export class HeatmapCard extends HTMLElement {
     return 8;
   }
   getGridOptions() {
-    return { rows: "auto", columns: 12, min_columns: 6 };
+    return { rows: "auto", min_rows: 5, columns: 12, min_columns: 6 };
   }
   connectedCallback() {
     this.refresh();

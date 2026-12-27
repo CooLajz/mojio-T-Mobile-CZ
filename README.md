@@ -31,6 +31,8 @@ Karty se instalují přímo s integrací. Po aktualizaci restartujte Home Assist
 | **Ujeté kilometry** | Denní a měsíční součty vzdáleností dokončených jízd z místního archivu. Výběrem sloupce vyfiltrujete období v Knize jízd. |
 | **Heatmapa jízd** | Nejčastěji projížděná místa a samostatné vrstvy startů a cílů. Zobrazí zadaný počet posledních dní nebo celý místní archiv. |
 
+V nástěnce typu **Sekce** nastavíte velikost karty na záložce **Rozložení**. Pro ruční změnu výšky vypněte **Automatická výška**, pokud je zapnutá. Přidělený prostor využije mapa, graf nebo seznam jízd. V menší Knize jízd můžete seznam posouvat.
+
 Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
 
 ### Délkový filtr v Knize jízd

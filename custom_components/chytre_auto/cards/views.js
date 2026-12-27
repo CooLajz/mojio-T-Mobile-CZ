@@ -237,20 +237,21 @@ export function graph(card) {
         : "Pro tuto jízdu nejsou v archivu záznamy rychlosti.";
     return header + `<div class="empty">${msg}</div>` + footer;
   }
-  const w = Math.max(225, card.width - 2 * card.pad),
-    h = Math.round(Math.max(150, w * 0.295));
-  const top = 36,
-    bottom = h - 23,
+  const w = card.plotWidth > 0 ? card.plotWidth : Math.max(130, card.width - 32),
+    h = card.plotHeight || 150;
+  const top = h < 125 ? 29 : 36,
+    bottom = h - 20,
     l = limit == null ? 33 : 39,
     r = w - (t.end - t.start < 300000 ? 27 : 18);
   const configuredMax =
     feed.bookScale?.mode === "dynamic" || colorMaximum !== DEFAULT_SPEED_MAX ? colorMaximum : 0;
   const max = samples.reduce((m, p) => Math.max(m, p.v), Math.max(limit ?? 0, configuredMax));
-  const step = Math.max(10, Math.ceil(max / 30) * 10);
+  const divisions = h < 125 ? 2 : 3;
+  const step = Math.max(10, Math.ceil(max / (10 * divisions)) * 10);
   const x = (time) => l + ((r - l) * (time - t.start)) / (t.end - t.start);
-  const y = (v) => bottom - ((bottom - top) * v) / (3 * step);
-  const half = Math.min((w - 45) / 2, (w >= 450 ? 95 : 81) + (limit != null ? 10 : 0));
-  card.chart = { x, y, l, r, w, half, limit, colorMaximum };
+  const y = (v) => bottom - ((bottom - top) * v) / (divisions * step);
+  const half = Math.min((w - 40) / 2, limit != null ? 97 : 85);
+  card.chart = { x, y, l, r, w, h, half, limit, colorMaximum };
   const groups = [];
   for (const s of samples) {
     if (s.interpolated) continue;
@@ -259,7 +260,7 @@ export function graph(card) {
   }
   const coords = (rows) =>
     rows.map((s) => x(s.time).toFixed(2) + "," + y(s.v).toFixed(2)).join(" ");
-  const strokeWidth = w >= 450 ? 3.6 : 2.7;
+  const strokeWidth = 2.7;
   const trace = groups
     .map((group) => {
       if (group.length === 1) {
@@ -289,15 +290,13 @@ export function graph(card) {
     <rect x="0" y="-9" width="34" height="18" rx="5" fill="#ba1637"/>
     <text x="17" y="4.4" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">${limit}</text>
     </g>`;
-  const grid = [0, 1, 2, 3]
-    .map((i) => {
-      const v = i * step;
-      if (limit != null && Math.abs(y(v) - y(limit)) < 19) return "";
-      return `<path stroke="var(--line)" d="M${l} ${y(v)}H${r}"/>
+  const grid = Array.from({ length: divisions + 1 }, (_, i) => {
+    const v = i * step;
+    if (limit != null && Math.abs(y(v) - y(limit)) < 19) return "";
+    return `<path stroke="var(--line)" d="M${l} ${y(v)}H${r}"/>
     <text x="${l - 7}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
-    })
-    .join("");
-  const ticks = w < 360 ? 2 : 4;
+  }).join("");
+  const ticks = w < 220 ? 1 : w < 360 ? 2 : 4;
   const timeLabel = t.end - t.start < 300000 ? fmt.seconds : fmt.time;
   const times = Array.from({ length: ticks + 1 }, (_, i) => {
     const time = t.start + ((t.end - t.start) * i) / ticks;
@@ -315,7 +314,7 @@ export function graph(card) {
     <linearGradient id="fade" x2="0" y2="1"><stop stop-color="var(--mint)" stop-opacity=".36"/><stop offset="100%" stop-color="var(--mint)" stop-opacity=".035"/></linearGradient></defs>
     <text x="1" y="14">km/h</text>${grid}${times}${threshold}${trace}
     <g class="cursor" visibility="hidden"><line y2="${bottom}" stroke="currentColor" stroke-dasharray="4 3"/>
-    <circle r="5.5" stroke="var(--panel)" stroke-width="2"/><g class="bubble" font-size="${w >= 450 ? 14.5 : 12}">
+    <circle r="5.5" stroke="var(--panel)" stroke-width="2"/><g class="bubble" font-size="12">
     <rect x="-${half}" y="-28" width="${half * 2}" height="27" rx="7" stroke="var(--mint)" fill="var(--panel)"/>
     <text text-anchor="middle" y="-10" font-weight="600"></text></g></g></svg>` +
     (feed.approximate ? '<div class="note">Orientační průběh podle času zápisu v HA</div>' : "") +

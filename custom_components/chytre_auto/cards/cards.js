@@ -175,7 +175,13 @@ class AutoCard extends HTMLElement {
     root.innerHTML = `<style>${styles}</style><ha-card><div class="content ${this.kind}"></div></ha-card>`;
     this.content = root.querySelector(".content");
     this.resize = new ResizeObserver(() => {
-      if (this.width !== this.clientWidth && this.clientWidth) this.render();
+      if (!this.clientWidth) return;
+      const graph = this.content.querySelector(".chart");
+      if (
+        this.width !== this.clientWidth ||
+        (graph && (this.chart.w !== graph.clientWidth || this.chart.h !== graph.clientHeight))
+      )
+        this.render();
     });
     this.content.addEventListener("click", (e) => this.clickControl(e));
     this.content.addEventListener("change", (e) => {
@@ -280,13 +286,21 @@ class AutoCard extends HTMLElement {
     this.map = null;
     this.last = null;
     this.lastBody = null;
+    const graph = this.content.querySelector(".chart");
+    if (graph) this.resize.unobserve(graph);
     this.content.replaceChildren();
   }
   getCardSize() {
     return { prehled: 4, rychlost: 5, spotreba: 6, kilometry: 6, jizdy: 12, zive: 7 }[this.kind];
   }
   getGridOptions() {
-    return { rows: "auto", columns: 12, min_columns: 6 };
+    const minRows = { prehled: 3, rychlost: 3, spotreba: 6, kilometry: 6, jizdy: 7, zive: 5 };
+    return {
+      rows: this.kind === "rychlost" ? 4 : "auto",
+      min_rows: minRows[this.kind],
+      columns: 12,
+      min_columns: 6,
+    };
   }
   refresh(force = false) {
     if (!this.isConnected || !this.hass || !this.config) return;
@@ -366,7 +380,12 @@ class AutoCard extends HTMLElement {
     if (!this.hass || !this.config || !this.isConnected) return;
     if (!this.hass.states[this.entity] || (this.kind !== "prehled" && !this.feed)) return;
     this.width = this.clientWidth || 380;
-    this.pad = Math.max(14, Math.min(26, this.width * 0.0355));
+    const previousChart = this.content.querySelector(".chart");
+    if (this.kind === "rychlost") {
+      const { paddingLeft, paddingRight } = getComputedStyle(this.content);
+      this.plotWidth = this.content.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+      this.plotHeight = previousChart?.clientHeight;
+    }
     const feed = this.feed,
       html = kinds[this.kind][2];
     let body;
@@ -406,6 +425,7 @@ class AutoCard extends HTMLElement {
     const bars = this.content.querySelector(".bars")?.scrollLeft;
     const active = this.shadowRoot.activeElement;
     const focused = active?.dataset;
+    if (previousChart) this.resize.unobserve(previousChart);
     this.updateContent(body);
     if (["clear-period", "live-trip", "back", "next"].includes(focused?.action))
       this.content
@@ -447,6 +467,7 @@ class AutoCard extends HTMLElement {
     }
     const graph = this.content.querySelector(".chart");
     if (graph) {
+      this.resize.observe(graph);
       this.bindChart(graph);
       if (active?.classList.contains("chart")) graph.focus({ preventScroll: true });
     }

@@ -700,6 +700,29 @@ test("Po sekundách mezi měřeními, bez zkrácení zatáčky a bez změny ulo�
   assert.equal(sampleAt(values, start + 4999), values[5]);
   assert.equal(sampleAt(values, start + 13000), null);
 });
+test("Graf využije přidělenou výšku a zachová vodorovnou osu i rychlostní limit", () => {
+  const card = {
+    width: 460,
+    plotWidth: 420,
+    plotHeight: 90,
+    fmt: formatter({}),
+    feed: {
+      current: trip,
+      trips: [trip],
+      samples: [{ time: start, v: 50 }, { time: start + 10000, v: 100 }],
+    },
+    speedLimit: 80,
+  };
+  assert.match(graph(card), /viewBox="0 0 420 90"/);
+  const x = card.chart.x(start + 10000);
+  const low = card.chart.y(0);
+  card.plotHeight = 250;
+  assert.match(graph(card), /viewBox="0 0 420 250"/);
+  assert.equal(card.chart.x(start + 10000), x);
+  assert.equal(card.chart.y(0) - low, 160);
+  assert.equal(card.chart.limit, 80);
+});
+
 test("Graf protne limit ve stejném čase jako trasa, přesná rovnost je v pořádku", () => {
   const { samples, positions } = measurements(
     [
