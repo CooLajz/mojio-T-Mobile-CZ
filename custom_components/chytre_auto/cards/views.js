@@ -41,6 +41,7 @@ export function fuelSummary(fuel) {
 
 export const speed = (v) => number(v, 0, " km/h");
 export function sampleSpeed(s, limit = null) {
+  if (s.speedEstimate) return "Odhad " + speed(s.v);
   const prefix = s.interpolated ? "≈ " : "";
   if (limit != null && s.v > limit && Math.round(s.v) === limit) {
     // Po zaokrouhlení na celé km/h by překročení vypadalo jako rovnost.
@@ -215,6 +216,7 @@ export function graph(card) {
   const { feed, fmt } = card,
     t = feed.current,
     samples = feed.samples,
+    estimates = feed.estimates ?? [],
     colorMaximum = feed.colorMaximum ?? DEFAULT_SPEED_MAX,
     limit = feed.bookLimit === undefined ? (card.speedLimit ?? null) : feed.bookLimit;
   const trips = feed.graphTrips ?? feed.trips;
@@ -254,7 +256,8 @@ export function graph(card) {
     r = w - (t.end - t.start < 300000 ? 27 : 18);
   const configuredMax =
     feed.bookScale?.mode === "dynamic" || colorMaximum !== DEFAULT_SPEED_MAX ? colorMaximum : 0;
-  const max = samples.reduce((m, p) => Math.max(m, p.v), Math.max(limit ?? 0, configuredMax));
+  const peak = estimates.reduce((m, p) => Math.max(m, p.v), Math.max(limit ?? 0, configuredMax));
+  const max = samples.reduce((m, p) => Math.max(m, p.v), peak);
   const divisions = h < 125 ? 2 : 3;
   const step = Math.max(10, Math.ceil(max / (10 * divisions)) * 10);
   const x = (time) => l + ((r - l) * (time - t.start)) / (t.end - t.start);
@@ -268,15 +271,37 @@ export function graph(card) {
       groups.push([]);
     groups.at(-1).push(s);
   }
+  let nextEstimate = 0;
   const gaps = groups
     .slice(1)
     .map(([after], i) => {
       const before = groups[i].at(-1);
       if (after.breakBefore) return "";
-      return `<line class="speed-gap" x1="${x(before.time)}" y1="${y(before.v)}" x2="${x(after.time)}" y2="${y(after.v)}"
-        stroke="var(--muted)" stroke-opacity=".75" stroke-width="2" stroke-dasharray="4 4"/>`;
+      while (nextEstimate < estimates.length && estimates[nextEstimate].end <= before.time)
+        nextEstimate++;
+      const line = (start, end) => {
+        const value = (time) => before.v + (after.v - before.v) *
+          ((time - before.time) / (after.time - before.time));
+        return `<line class="speed-gap" x1="${x(start)}" y1="${y(value(start))}" x2="${x(end)}" y2="${y(value(end))}"
+          stroke="var(--muted)" stroke-opacity=".75" stroke-width="2" stroke-dasharray="4 4"/>`;
+      };
+      let start = before.time, gap = "";
+      for (let j = nextEstimate; j < estimates.length && estimates[j].start < after.time; j++) {
+        const estimate = estimates[j];
+        if (estimate.start > start) gap += line(start, estimate.start);
+        start = Math.max(start, estimate.end);
+      }
+      return gap + (start < after.time ? line(start, after.time) : "");
     })
     .join("");
+  const estimateTrace = estimates.map(({ start, end, v }, i) => {
+    const join = estimates[i - 1]?.end === start;
+    const prefix = join ? "V" + y(v).toFixed(2) : "M" + x(start).toFixed(2) + " " + y(v).toFixed(2);
+    return prefix + "H" + x(end).toFixed(2);
+  }).join("");
+  const estimated = estimateTrace
+    ? `<path class="speed-estimate-trace" d="${estimateTrace}" fill="none" stroke="var(--muted)" stroke-width="2.5" stroke-dasharray="5 3"/>`
+    : "";
   const coords = (rows) =>
     rows.map((s) => x(s.time).toFixed(2) + "," + y(s.v).toFixed(2)).join(" ");
   const strokeWidth = 2.7;
@@ -331,12 +356,13 @@ export function graph(card) {
         .join("")}
     </linearGradient>
     <linearGradient id="fade" x2="0" y2="1"><stop stop-color="var(--mint)" stop-opacity=".36"/><stop offset="100%" stop-color="var(--mint)" stop-opacity=".035"/></linearGradient></defs>
-    <text x="1" y="14">km/h</text>${grid}${times}${threshold}${gaps}${trace}
+    <text x="1" y="14">km/h</text>${grid}${times}${threshold}${gaps}${estimated}${trace}
     <g class="cursor" visibility="hidden"><line y2="${bottom}" stroke="currentColor" stroke-dasharray="4 3"/>
     <circle r="5.5" stroke="var(--panel)" stroke-width="2"/><g class="bubble" font-size="12">
     <rect x="-${half}" y="-28" width="${half * 2}" height="27" rx="7" stroke="var(--mint)" fill="var(--panel)"/>
     <text text-anchor="middle" y="-10" font-weight="600"></text></g></g></svg>` +
     (feed.approximate ? '<div class="note">Orientační průběh podle času zápisu v HA</div>' : "") +
+    (estimates.length ? '<div class="note">Odhad rychlosti z GPS</div>' : "") +
     footer
   );
 }

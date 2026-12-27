@@ -1,6 +1,6 @@
 import { chapterJump, chapterTitle, icon, legend, sampleSpeed, speed } from "./views.js";
 import {
-  MAX_GAP,
+  canReplaySegment,
   playbackSampleAt,
   sampleAt,
   speedScaleMaximum,
@@ -635,7 +635,7 @@ export class TripMap {
   updateSpeedMarker(sample) {
     const marker = this.speedMarker;
     if (!marker) return;
-    marker.hidden = !sample?.mapPoint || !Number.isFinite(sample.v);
+    marker.hidden = !sample?.mapPoint || !Number.isFinite(sample.v) || !!sample.speedEstimate;
     if (marker.hidden) return;
     const maximum = this.colorMaximum;
     marker.style.left = clamp(speedRatio(sample.v, maximum) * 100, 0, 100) + "%";
@@ -841,7 +841,7 @@ export class TripMap {
       const from = positions[i - 1],
         to = positions[i];
       const elapsed = to.time - from.time;
-      if (to.breakBefore || elapsed <= 0 || elapsed > MAX_GAP) continue;
+      if (!canReplaySegment(from, to)) continue;
       // Výběr sleduje geometrii přehrávání i na úseku bez zaznamenané rychlosti.
       const path = from.path?.points ?? [from.point, to.point];
       const fractions = from.path?.fractions ?? [0, 1];
@@ -889,10 +889,10 @@ export class TripMap {
     const time = positions?.length
       ? this.pickReplayTime(positions, x, y, Math.sqrt(distanceSquared))
       : null;
-    const preview = time === null ? null : playbackSampleAt(positions, feed.samples, time);
+    const preview = time === null ? null : playbackSampleAt(positions, feed.samples, time, feed.estimates);
     const filter = this.card.speedLimit;
     const canPreview =
-      preview?.mapPoint && (filter == null || !Number.isFinite(preview.v) || preview.v > filter);
+      preview?.mapPoint && (filter == null || preview.speedEstimate || !Number.isFinite(preview.v) || preview.v > filter);
     feed.highlight((canPreview ? preview : selected) ?? feed.playbackSample ?? null);
   }
   highlight(sample, follow = false) {
@@ -929,7 +929,7 @@ export class TripMap {
     this.tip.hidden = !visible;
     dot.style.display = visible ? "" : "none";
     if (!visible) return;
-    const color = Number.isFinite(sample.v)
+    const color = Number.isFinite(sample.v) && !sample.speedEstimate
       ? sampleColor(sample.v, this.card.speedLimit, this.colorMaximum)
       : "#a4b4c8";
     const turn = Number.isFinite(sample.heading);
@@ -944,12 +944,13 @@ export class TripMap {
     this.tip.querySelector("b").textContent = Number.isFinite(sample.v)
       ? sampleSpeed(sample, this.card.speedLimit)
       : "Rychlost neznámá";
-    this.tip.querySelector("span").textContent = this.card.fmt.seconds(sample.time);
-    this.tip.title = Number.isFinite(sample.v)
-      ? sample.interpolated
-        ? "Dopočítaná rychlost a poloha"
-        : "Naměřená rychlost a poloha"
-      : "Rychlost není v záznamu k dispozici.";
+    const timeLabel = this.card.fmt.seconds(sample.time);
+    this.tip.querySelector("span").textContent = sample.lastPositionTime
+      ? timeLabel + " · poslední známá poloha"
+      : timeLabel;
+    this.tip.title = sample.speedEstimate ? "Odhad z délky a trvání GPS úseku." : Number.isFinite(sample.v)
+        ? sample.interpolated ? "Dopočítaná rychlost a poloha" : "Naměřená rychlost a poloha"
+        : "Rychlost není v záznamu k dispozici.";
     const tw = this.tip.offsetWidth,
       th = this.tip.offsetHeight;
     const below = y < th + (this.expanded ? 75 : 20);

@@ -1,5 +1,7 @@
 // Časy měření jsou v UTC. Převod na místní čas patří až do popisků.
 export const MAX_GAP = 45_000;
+export const MAX_REPLAY_GAP = 300_000;
+const MAX_ESTIMATE_SPEED = 234;
 const SYNC = 5_000;
 const MAX_OFFSET = 50;
 // Jediná stupnice pro mapu, graf i legendu. Mimo rozsah se omezí jen barva.
@@ -245,15 +247,34 @@ function interpolatedSpeedAt(samples, time) {
   return before.v + (after.v - before.v) * fraction;
 }
 
-export function playbackSampleAt(positions, samples, time) {
-  const location = positionAt(positions, time);
+export function playbackSampleAt(positions, samples, time, estimates = [], keepLast = false) {
+  const index = positionIndex(positions, time);
+  const location = positionOnTrack(positions, time, index);
+  const measured = interpolatedSpeedAt(samples, time);
+  const estimate = measured == null ? estimateAt(estimates, time) : null;
+  const previous = positions[index];
+  const next = positions[index + 1];
+  const last = keepLast && !location && previous && next && !next.breakBefore ? previous : null;
   return {
     time,
-    v: interpolatedSpeedAt(samples, time),
-    mapPoint: location?.point,
-    heading: location?.heading,
+    v: measured ?? estimate?.v,
+    mapPoint: location?.point ?? last?.point,
+    heading: location?.heading ?? last?.heading,
     interpolated: true,
+    ...(estimate ? { speedEstimate: true } : {}),
+    ...(last ? { lastPositionTime: last.time } : {}),
   };
+}
+
+export function estimateAt(estimates, time) {
+  let lo = 0, hi = estimates.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (estimates[mid].start <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  const span = estimates[lo - 1];
+  return span && time <= span.end ? span : null;
 }
 
 export function tripsFrom(records) {
@@ -417,7 +438,7 @@ function course(a, b) {
   return meters >= Math.max(3, uncertainty) ? angle : undefined;
 }
 
-export function positionAt(positions, time) {
+function positionIndex(positions, time) {
   let lo = 0,
     hi = positions.length;
   while (lo < hi) {
@@ -425,10 +446,21 @@ export function positionAt(positions, time) {
     if (positions[mid].time <= time) lo = mid + 1;
     else hi = mid;
   }
-  const a = positions[lo - 1],
-    b = positions[lo];
+  return lo - 1;
+}
+
+export function canReplaySegment(from, to) {
+  if (!from || !to || to.breakBefore || from.accuracy > MAX_OFFSET || to.accuracy > MAX_OFFSET)
+    return false;
+  const elapsed = to.time - from.time;
+  return elapsed > 0 && (elapsed <= MAX_GAP || !!from.path);
+}
+
+function positionOnTrack(positions, time, index) {
+  const a = positions[index],
+    b = positions[index + 1];
   if (!a) return null;
-  if (b && !b.breakBefore && b.time - a.time <= MAX_GAP && !(a.accuracy > MAX_OFFSET || b.accuracy > MAX_OFFSET)) {
+  if (canReplaySegment(a, b)) {
     const fraction = (time - a.time) / (b.time - a.time);
     if (a.path) {
       const along = pathPosition(a.path, fraction);
@@ -437,9 +469,13 @@ export function positionAt(positions, time) {
     return { point: between(a.point, b.point, fraction), heading: course(a, b) ?? a.heading };
   }
   if (time !== a.time) return null;
-  const previous = positions[lo - 2];
+  const previous = positions[index - 1];
   const reached = previous?.path ? pathPosition(previous.path, 1).heading : course(previous, a);
   return { point: a.point, heading: a.breakBefore ? a.heading : reached ?? a.heading };
+}
+
+export function positionAt(positions, time) {
+  return positionOnTrack(positions, time, positionIndex(positions, time));
 }
 
 export function measurements(states, trip) {
@@ -608,14 +644,14 @@ function routeSlice(route, from, to) {
   return [from.point, ...route.slice(from.i, to.i), to.point];
 }
 
-export function matchReplay(route, positions, snap = routeMatcher(route)) {
+export function matchReplay(route, positions, snap = routeMatcher(route), maxGap = MAX_GAP) {
   const result = positions.map((p) => ({ ...p }));
   let anchor;
   for (let i = 1; i < positions.length; i++) {
     const from = positions[i - 1],
       to = positions[i];
     const elapsed = to.time - from.time;
-    if (elapsed > MAX_GAP || from.accuracy > MAX_OFFSET || to.accuracy > MAX_OFFSET) {
+    if (elapsed <= 0 || elapsed > maxGap || from.accuracy > MAX_OFFSET || to.accuracy > MAX_OFFSET) {
       anchor = undefined;
       continue;
     }
@@ -628,14 +664,56 @@ export function matchReplay(route, positions, snap = routeMatcher(route)) {
       const points = routeSlice(route, start, end);
       result[i - 1].point = start.point;
       result[i].point = end.point;
-      if (end.d > start.d) result[i - 1].path = { points, fractions: pathFractions(points) };
+      if (end.d > start.d) {
+        result[i - 1].path = { points, fractions: pathFractions(points), meters: end.d - start.d };
+      }
     }
     anchor = end;
   }
   return result;
 }
 
-// Čáru kreslíme přímo po geometrii Mojio. Přes mezeru v datech neodhadujeme rychlost.
+export function speedGaps(samples) {
+  const gaps = [];
+  let previous;
+  for (const sample of samples) {
+    if (sample.interpolated) continue;
+    if (previous && !sample.breakBefore && sample.time - previous.time > MAX_GAP)
+      gaps.push([previous.time, sample.time]);
+    previous = sample;
+  }
+  return gaps;
+}
+
+// Průměrná rychlost mezi dvěma časovanými polohami. Zobrazíme ji jen uvnitř
+// mezery v měření, která má známou rychlost na obou koncích.
+export function estimateSpeedGaps(positions, gaps) {
+  if (!gaps.length) return [];
+  const spans = [];
+  let nextGap = 0;
+  for (let i = 1; i < positions.length; i++) {
+    const a = positions[i - 1], b = positions[i];
+    while (nextGap < gaps.length && gaps[nextGap][1] <= a.time) nextGap++;
+    if (nextGap >= gaps.length) break;
+    if (gaps[nextGap][0] >= b.time || !canReplaySegment(a, b)) continue;
+    const meters = a.path?.meters ?? displacement(a.point, b.point).meters;
+    const noise = Math.max(3, (Math.max(a.accuracy ?? 0, b.accuracy ?? 0)) / 2);
+    const v = meters > noise ? 3600 * meters / (b.time - a.time) : 0;
+    if (v > MAX_ESTIMATE_SPEED) continue;
+    for (let j = nextGap; j < gaps.length && gaps[j][0] < b.time; j++) {
+      const start = Math.max(a.time, gaps[j][0]);
+      const end = Math.min(b.time, gaps[j][1]);
+      if (end <= start) continue;
+      const speed = Math.round(v * 10) / 10;
+      const last = spans.at(-1);
+      if (last && last.end === start && last.v === speed) last.end = end;
+      else spans.push({ start, end, v: speed });
+    }
+  }
+  return spans;
+}
+
+// Čáru kreslíme přímo po geometrii Mojio pouze z naměřených rychlostí.
 export function matchRoute(route, samples, snap = routeMatcher(route)) {
   const lines = [];
   let prev;

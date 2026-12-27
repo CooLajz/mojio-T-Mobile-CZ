@@ -12,6 +12,9 @@ import {
   sampleAt,
   measuredPeak,
   speedScaleMaximum,
+  MAX_REPLAY_GAP,
+  estimateSpeedGaps,
+  speedGaps,
 } from "./measurements.js";
 
 import { history, liveTrack } from "./live-track.js";
@@ -82,14 +85,17 @@ function trackDetail(trip, { readings, polyline, writeError }) {
   const detail = { route: decodeRoute(polyline ?? trip.polyline) };
   const data = measurements(readings, trip);
   detail.approximate = data.approximate;
-  detail.positions = data.positions.filter((p) => !(p.accuracy > 50));
+  const positions = data.positions.filter((p) => !(p.accuracy > 50));
+  const gaps = data.approximate ? [] : speedGaps(data.samples);
+  detail.positions = positions;
   if (detail.route.length < 2) {
     Object.assign(detail, recordedRoute(data.positions, data.samples));
   } else {
     const snap = routeMatcher(detail.route);
     detail.lines = matchRoute(detail.route, data.samples, snap);
-    detail.positions = matchReplay(detail.route, detail.positions, snap);
+    detail.positions = matchReplay(detail.route, positions, snap, gaps.length ? MAX_REPLAY_GAP : undefined);
   }
+  detail.estimates = estimateSpeedGaps(detail.positions, gaps);
   detail.speedPeak = measuredPeak(data.samples);
   detail.samples = timeline(data.samples, detail.lines);
   if (writeError) detail.historyError = true;
@@ -97,18 +103,21 @@ function trackDetail(trip, { readings, polyline, writeError }) {
 }
 
 export function journeyDetail(parts) {
-  const detail = { route: [], segments: [], positions: [], samples: [], lines: [] };
+  const detail = {
+    route: [], segments: [], positions: [], samples: [], lines: [], estimates: [],
+  };
   for (const part of parts) {
     const trip = tripsFrom([{ ...part, completed: true }])[0];
     if (!trip) continue;
     const track = trackDetail(trip, part);
     for (const key of ["positions", "samples"]) {
       // Nepropojujeme poslední a první bod různých jízd ani při krátké pauze.
-      const rows = track[key].filter((row) => row.time > (detail[key].at(-1)?.time ?? -Infinity));
+      const last = detail[key].at(-1)?.time ?? -Infinity;
+      const rows = track[key].filter((row) => row.time > last || (key === "positions" && row.time === last));
       if (rows.length && detail[key].length) rows[0] = { ...rows[0], breakBefore: true };
       detail[key].push(...rows);
     }
-    for (const key of ["route", "lines"]) detail[key].push(...track[key]);
+    for (const key of ["route", "lines", "estimates"]) detail[key].push(...track[key]);
     detail.segments.push(...(track.segments ?? [track.route]).filter((segment) => segment.length));
     if (Number.isFinite(track.speedPeak))
       detail.speedPeak = Math.max(detail.speedPeak ?? 0, track.speedPeak);
@@ -460,6 +469,7 @@ class Feed {
     this.playhead = null;
     this.playbackSample = null;
     this.positions = [];
+    this.estimates = [];
     this.chapters = [];
     this.segments = null;
     this.liveSamples = null;
@@ -615,7 +625,7 @@ class Feed {
     );
     this.playbackSample = pause
       ? { time, mapPoint: pause.point }
-      : playbackSampleAt(this.positions, this.samples, time);
+      : playbackSampleAt(this.positions, this.samples, time, this.estimates, true);
     this.highlight(this.playbackSample, keepVisible);
     this.updatePlayback();
   }

@@ -165,7 +165,7 @@ V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou s
 
 V YAML odpovídají nastavení volby `speed_scale: fixed` s hodnotou `speed_scale_max: 110` nebo `speed_scale: dynamic`.
 
-Značka **≈** označuje dopočítaný údaj mezi dvěma měřeními. Rychlost se mění lineárně s časem, bod postupuje podle délky zaznamenané trasy. Chybějící rychlost mezi měřeními vzdálenými přes 45 sekund znázorňuje šedá přerušovaná spojnice bez výplně. Po spojnici můžete vybírat čas stejně jako ve zbytku grafu. Po šedé trase se autíčko posune podle dostupných poloh GPS. Hodnota rychlosti zůstává neznámá. Bez spolehlivě přiřazené polohy zůstane dostupný výběr času v grafu. Dopočet slouží k prohlížení jízdy a nemění historii, průměry, spotřebu ani četnost zpráv z vozu.
+Značka **≈** označuje dopočítaný údaj mezi dvěma měřeními. Rychlost se mění lineárně s časem, bod postupuje podle délky zaznamenané trasy. Chybějící rychlost mezi měřeními vzdálenými přes 45 sekund znázorňuje šedá přerušovaná spojnice bez výplně. Po spojnici můžete vybírat čas stejně jako ve zbytku grafu. Po šedé trase se autíčko posune podle dostupných poloh GPS. Bez spolehlivě přiřazené polohy zůstane dostupný výběr času v grafu. Dopočet slouží k prohlížení jízdy a nemění historii, průměry, spotřebu ani četnost zpráv z vozu.
 
 ### Zvýraznění překročení rychlosti
 
@@ -189,9 +189,12 @@ Po dojezdu mohou být poslední hodnoty chvíli označené **Čeká na dokončen
 
 Vyberte jízdu a v pravém horním rohu mapy stiskněte tlačítko **Otevřít mapu přes celé okno**. Mapu posouvejte tažením a přibližujte kolečkem myši, dvěma prsty nebo tlačítky **+** a **−**. Tlačítkem pod nimi zobrazíte opět celou trasu. U bodů se spárovanou rychlostí uvidíte po klepnutí nebo najetí myší čas a rychlost. Mapu zavřete křížkem nebo klávesou **Esc**. Vybraná jízda zůstane zachovaná.
 
-Pod mapou můžete přehrát zaznamenanou cestu nebo se posunout po její časové ose. Kliknutím nebo klepnutím na zaznamenaný úsek nastavíte čas na mapě i na posuvníku. Spuštěné přehrávání se pozastaví. Tlačítkem **Přehrát jízdu** navážete od vybraného místa. Stejné ovládání je dostupné i v mapě přes celé okno. Ikonou auta vedle rychlosti přehrávání zapnete **Sledovat auto**. Při přehrávání i posunu po časové ose se mapa vycentruje na vozidlo a zachová přiblížení. Volba je společná pro vloženou i zvětšenou mapu. Tažením mapy nebo zobrazením celé trasy sledování vypnete. Autíčko se natočí hned při vjezdu do dalšího úseku. Pokud lze GPS body spolehlivě přiřadit k trase z Mojio, autíčko sleduje její čáru včetně vrcholů mezi měřeními. Pro ostatní úseky se použijí zaznamenané GPS body. Při stání může mapa použít uložený směr. Přes mezeru delší než 45 sekund se poloha nepřehrává. U trasy bez časově spárované rychlosti je stupnice šedá a ovládání limitu je vypnuté. Přehrávání polohy zůstává dostupné, pokud archiv obsahuje časované body trasy.
+Pod mapou můžete přehrát zaznamenanou cestu nebo se posunout po její časové ose. Kliknutím nebo klepnutím na zaznamenaný úsek nastavíte čas na mapě i na posuvníku. Spuštěné přehrávání se pozastaví. Tlačítkem **Přehrát jízdu** navážete od vybraného místa. Stejné ovládání je dostupné i v mapě přes celé okno. Ikonou auta vedle rychlosti přehrávání zapnete **Sledovat auto**. Při přehrávání i posunu po časové ose se mapa vycentruje na vozidlo a zachová přiblížení. Volba je společná pro vloženou i zvětšenou mapu. Tažením mapy nebo zobrazením celé trasy sledování vypnete. Autíčko se natočí hned při vjezdu do dalšího úseku. Pokud lze GPS body spolehlivě přiřadit k trase z Mojio, autíčko sleduje její čáru včetně vrcholů mezi měřeními. Pro ostatní úseky se použijí zaznamenané GPS body. Při stání může mapa použít uložený směr. Při výpadku polohy používá přehrávání do dalšího spolehlivého bodu poslední známou polohu a označí ji v popisku. U trasy bez časově spárované rychlosti je stupnice šedá a ovládání limitu je vypnuté. Přehrávání polohy zůstává dostupné, pokud archiv obsahuje časované body trasy.
 
 Čára odpovídá geometrii dodané Mojio nebo zaznamenaným GPS souřadnicím. Dlaždice podkladové mapy obsahují obraz silnic, takže z nich integrace neurčuje jejich skutečný průběh.
+
+Pokud jsou v mezeře mezi dvěma zaznamenanými rychlostmi dostupné časované polohy, karta odhadne rychlost z délky a doby jednotlivých úseků GPS. V grafu ji vykreslí šedou přerušovanou čarou a při přehrávání i výběru myší ji u vozidla označí jako **Odhad**. Výpočet probíhá při otevření jízdy v prohlížeči. Archiv, průměry, maxima a překročení limitu používají původní údaje.
+
 
 ### Živá mapa
 

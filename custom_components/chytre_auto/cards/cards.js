@@ -12,6 +12,7 @@ import {
 } from "./views.js";
 import {
   DEFAULT_SPEED_MAX,
+  estimateAt,
   playbackSampleAt,
   sampleAt,
   sampleColor,
@@ -616,10 +617,12 @@ class AutoCard extends VisibleCard {
   }
   bindChart(svg) {
     const { feed, chart } = this;
-    const atTime = (time) =>
-      speedGapAt(feed.samples, time)
-        ? playbackSampleAt(feed.positions, feed.samples, time)
+    const atTime = (time) => {
+      const estimates = feed.estimates ?? [];
+      return speedGapAt(feed.samples, time) || estimateAt(estimates, time)
+        ? playbackSampleAt(feed.positions, feed.samples, time, estimates, true)
         : sampleAt(feed.samples, time);
+    };
     const pick = (e) => {
       const rect = svg.getBoundingClientRect();
       const f = (((e.clientX - rect.left) * chart.w) / rect.width - chart.l) / (chart.r - chart.l);
@@ -706,7 +709,7 @@ class AutoCard extends VisibleCard {
     line.setAttribute("x1", a);
     line.setAttribute("x2", a);
     line.setAttribute("y1", 30);
-    const color = hasSpeed ? sampleColor(s.v, limit, colorMaximum) : "var(--muted)";
+    const color = hasSpeed && !s.speedEstimate ? sampleColor(s.v, limit, colorMaximum) : "var(--muted)";
     if (hasSpeed || gap) {
       let b = y(s.v);
       if (gap) {

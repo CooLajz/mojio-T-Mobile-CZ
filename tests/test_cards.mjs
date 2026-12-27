@@ -23,6 +23,8 @@ import {
   measuredPeak,
   tripsFrom,
   positionAt,
+  estimateSpeedGaps,
+  speedGaps,
 } from "../custom_components/chytre_auto/cards/measurements.js";
 import {
   subscribe,
@@ -2491,4 +2493,53 @@ test("Úpravy jízd zobrazí plná data i přes přelom roku v časovém pásmu 
     start: Date.parse("2025-12-31T23:08:00Z"),
     end: Date.parse("2025-12-31T23:12:00Z"),
   }), "1. 1. 2026 00:08 – 00:12");
+});
+
+test("Odhad vyplní pouze mezeru uvnitř naměřeného průběhu", () => {
+  const part = {
+    trip_id: "one", trip_start: iso(0), trip_end: iso(120),
+    readings: [
+      row(0, undefined, 16), row(10, 40, 16.001), row(30, undefined, 16.003),
+      row(60, undefined, 16.006), row(110, 39, 16.009), row(120, undefined, 16.010),
+    ],
+  };
+  const detail = journeyDetail([part]);
+  const { positions, samples, estimates } = detail;
+  assert.equal(estimates[0].start, start + 10_000);
+  assert.equal(estimates.at(-1).end, start + 60_000);
+  const known = playbackSampleAt(positions, samples, start + 10_000, estimates);
+  assert.equal(known.v, 40);
+  assert.equal(known.speedEstimate, undefined);
+  const inferred = playbackSampleAt(positions, samples, start + 47_000, estimates);
+  assert.ok(inferred.mapPoint[1] > 16.003 && inferred.mapPoint[1] < 16.006);
+  assert.equal(inferred.speedEstimate, true);
+  assert.match(sampleSpeed(inferred), /Odhad/);
+
+  const missing = playbackSampleAt(positions, samples, start + 75_000, estimates, true);
+  assert.deepEqual(missing.mapPoint, [50, 16.006]);
+  assert.equal(missing.lastPositionTime, start + 60_000);
+  assert.equal(missing.v, undefined);
+  assert.equal(playbackSampleAt(positions, samples, start + 5_000, estimates).v, undefined);
+  assert.equal(playbackSampleAt(positions, samples, start + 115_000, estimates).v, undefined);
+  assert.deepEqual(journeyDetail([{ ...part, readings: part.readings.map((item) =>
+    ({ ...item, attributes: { ...item.attributes, speed_kmh: undefined } })) }]).estimates, []);
+});
+
+test("Graf vyznačí GPS odhad šedou čarou a nevyhodnotí ho jako překročení limitu", () => {
+  const t = { start, end: start + 60_000 };
+  const positions = [[50, 16], [50, 16.003], [50, 16.006]]
+    .map((point, i) => ({ point, time: start + i * 30_000 }));
+  const samples = [{ time: t.start, v: 19 }, { time: t.end, v: 19 }];
+  const estimates = estimateSpeedGaps(positions, speedGaps(samples));
+  assert.deepEqual(estimates, [{ start: t.start, end: t.end, v: 25.8 }]);
+  const card = {
+    width: 420,
+    feed: { current: t, trips: [t], samples, estimates, bookLimit: 20 },
+    fmt: formatter({}),
+  };
+  const html = graph(card);
+  assert.match(html, /speed-estimate-trace/);
+  assert.match(html, /Odhad rychlosti z GPS/);
+  assert.doesNotMatch(html, /class="over-limit"/);
+  assert.doesNotMatch(html, /class="speed-gap"/);
 });
