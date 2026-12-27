@@ -233,12 +233,22 @@ export function speedGapAt(samples, time) {
   return { before, after };
 }
 
+function interpolatedSpeedAt(samples, time) {
+  const index = firstSampleAtOrAfter(samples, time);
+  const before = samples[index - 1],
+    after = samples[index];
+  if (!before || !after || time === after.time) return sampleAt(samples, time)?.v;
+  const elapsed = after.time - before.time;
+  if (elapsed > MAX_GAP) return undefined;
+  const fraction = (time - before.time) / elapsed;
+  return before.v + (after.v - before.v) * fraction;
+}
+
 export function playbackSampleAt(positions, samples, time) {
   const location = positionAt(positions, time);
-  const speed = speedGapAt(samples, time) ? null : sampleAt(samples, time);
   return {
     time,
-    v: speed?.v,
+    v: interpolatedSpeedAt(samples, time),
     mapPoint: location?.point,
     heading: location?.heading,
     interpolated: true,

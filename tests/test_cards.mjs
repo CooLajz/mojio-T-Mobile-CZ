@@ -961,6 +961,27 @@ test("Ukazatel rychlosti používá stupnici a barvu auta a při chybějícím �
   }
 });
 
+test("Ukazatel rychlosti při přehrávání postupuje i mezi sekundovými vzorky", () => {
+  const marker = { style: {} };
+  const map = Object.assign(Object.create(TripMap.prototype), {
+    card: { kind: "jizdy", feed: { colorMaximum: 101 }, speedLimit: 61 },
+    speedMarker: marker,
+  });
+  const { samples, positions } = measurements([row(0, 51, 14), row(10, 91, 14.001)], trip);
+  const values = timeline(samples, recordedRoute(positions, samples).lines);
+  for (const [offset, expected] of [
+    [2250, 60],
+    [2500, 61],
+    [2750, 62],
+  ]) {
+    const sample = playbackSampleAt(positions, values, start + offset);
+    map.updateSpeedMarker(sample);
+    assert.equal(sample.v, expected);
+    assert.equal(marker.style.left, expected - 1 + "%");
+    assert.equal(marker.style.backgroundColor, sampleColor(expected, 61, 101));
+  }
+});
+
 test("Zvětšená mapa vrací stejnou sekundu i uprostřed dlouhého úseku", () => {
   const { samples, positions } = measurements([row(0, 40, 14), row(10, 60, 14.001)], trip);
   const values = timeline(samples, recordedRoute(positions, samples).lines);
