@@ -40,7 +40,7 @@ Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou 
 
 ### Úpravy knihy jízd
 
-Jako správce Home Assistantu otevřete v **Knize jízd** tlačítko **Upravit**. Zadejte název cesty, vyberte dvě nebo více dokončených jízd stejného vozidla a zvolte **Spojit vybrané jízdy**. Po výběru spojené jízdy můžete upravit její části nebo ji rozpojit zpět na původní jízdy. Při výběru částí můžete procházet i starší stránky.
+Jako správce Home Assistantu otevřete v **Knize jízd** tlačítko **Upravit**. Zadejte název cesty, vyberte dvě nebo více dokončených jízd stejného vozidla a zvolte **Spojit vybrané jízdy**. Po výběru spojené jízdy můžete upravit její části nebo ji rozpojit zpět na původní jízdy. Při výběru částí můžete procházet i starší stránky. Počítadlo v úpravách ukazuje celkový výběr i počet zaškrtnutých jízd mimo aktuální stránku.
 
 Spojená jízda se v knize a souhrnech počítá jednou, v období odjezdu první viditelné části. Vedle doby strávené jízdou uvidíte celkovou dobu včetně zastávek. Průměrná spotřeba vychází z doložených litrů a kilometrů těch částí, které mají údaj o palivu. U neúplných záznamů karta ukáže pokrytí.
 

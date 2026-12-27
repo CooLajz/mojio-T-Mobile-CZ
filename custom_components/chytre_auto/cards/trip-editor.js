@@ -10,9 +10,11 @@ export function openTripEditor(card, { chapter } = {}) {
   const trip = feed.current?.active ? null : feed.current;
   const journey = trip?.journey_name ? trip : null;
   let tags = feed.tags ?? [];
-  const visibleParts = journey?.visible_part_ids ?? journey?.parts;
-  const focusTrip = visibleParts?.[0] ?? trip?.trip_id;
-  const checked = new Set(visibleParts ?? (focusTrip ? [focusTrip] : []));
+  const selectedIds = journey
+    ? journey.visible_part_ids ?? journey.parts ?? []
+    : trip ? [trip.trip_id] : [];
+  const checked = new Set(selectedIds);
+  const focusTrip = selectedIds.at(-1);
   const hiddenParts = journey?.parts?.filter((id) => !checked.has(id)) ?? [];
   const taggedTrips = new Map(trip ? [[trip.trip_id, trip.own_tag_ids ?? trip.tag_ids ?? []]] : []);
   const tagChanges = new Map();
@@ -49,7 +51,13 @@ export function openTripEditor(card, { chapter } = {}) {
       const row = [...dialog.querySelectorAll("input[data-trip]")]
         .find((input) => input.dataset.trip === focus);
       row?.focus({ preventScroll: true });
-      row?.closest(".edit-row").scrollIntoView({ block: "nearest" });
+      const entry = row?.closest(".edit-row");
+      const list = entry?.closest(".edit-list");
+      if (journey && list) {
+        list.scrollTop += entry.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      } else {
+        entry?.scrollIntoView({ block: "nearest" });
+      }
     }
   }
 
@@ -100,6 +108,12 @@ export function openTripEditor(card, { chapter } = {}) {
         dialog.close();
       }
     });
+  }
+
+  function selectionCount() {
+    const onPage = page?.trips.filter((trip) => checked.has(trip.trip_id)).length ?? checked.size;
+    const elsewhere = checked.size - onPage;
+    return "Vybráno " + checked.size + (elsewhere > 0 ? " · " + elsewhere + " mimo stránku" : "");
   }
 
   function canJoin() {
@@ -201,7 +215,7 @@ export function openTripEditor(card, { chapter } = {}) {
           <label>Název cesty<input data-field="name" maxlength="80" value="${escape(name)}"></label>
           ${rows()}
           <div class="edit-footer">${pagination()}
-            <div class="edit-actions edit-selection"><span class="selected-count">Vybráno ${checked.size}</span>
+            <div class="edit-actions edit-selection"><span class="selected-count">${selectionCount()}</span>
               ${button("hide", "Skrýt vybrané", checked.size ? "" : "disabled")}
               ${button("join", journey ? "Uložit spojenou jízdu" : "Spojit vybrané jízdy", canJoin() ? "" : "disabled")}</div>
           </div>
@@ -243,7 +257,7 @@ export function openTripEditor(card, { chapter } = {}) {
     if (input.dataset.trip) {
       if (input.checked) checked.add(input.dataset.trip);
       else checked.delete(input.dataset.trip);
-      dialog.querySelector(".selected-count").textContent = "Vybráno " + checked.size;
+      dialog.querySelector(".selected-count").textContent = selectionCount();
       dialog.querySelector('[data-edit="hide"]').disabled = !checked.size;
       dialog.querySelector('[data-edit="join"]').disabled = !canJoin();
       syncTagControls();
