@@ -49,13 +49,14 @@ async def _async_register_cards(hass: HomeAssistant, _component: str) -> None:
 async def async_setup(hass: HomeAssistant, config) -> bool:
     async_when_setup(hass, "frontend", _async_register_cards)
     summaries = ("get_consumption", "get_distance")
+    heatmap_actions = ("update_heatmap", "reset_heatmap")
     for action in (
         "get_trips",
         "get_activities",
         *summaries,
         "get_trip_history",
         "get_heatmap",
-        "update_heatmap",
+        *heatmap_actions,
     ):
         fields = {
             vol.Optional("limit", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=50))
@@ -103,7 +104,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
                 ),
                 vol.Optional("layer", default="routes"): vol.In(LAYER_NAMES),
             }
-        if action == "update_heatmap":
+        if action in heatmap_actions:
             fields = {}
         service.async_register_platform_entity_service(
             hass,
@@ -113,7 +114,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             func="async_" + action,
             schema=fields,
             supports_response=SupportsResponse.NONE
-            if action == "update_heatmap"
+            if action in heatmap_actions
             else SupportsResponse.ONLY,
         )
     return True

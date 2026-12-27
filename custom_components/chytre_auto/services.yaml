@@ -172,3 +172,9 @@ update_heatmap:
     entity:
       integration: chytre_auto
       domain: device_tracker
+
+reset_heatmap:
+  target:
+    entity:
+      integration: chytre_auto
+      domain: device_tracker

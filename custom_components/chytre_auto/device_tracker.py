@@ -94,6 +94,11 @@ class CarTracker(CarEntity, TrackerEntity):
             raise HomeAssistantError("Vozidlo není dostupné.")
         self.coordinator.archive.start_heatmap(self.car_id, dt_util.now())
 
+    async def async_reset_heatmap(self):
+        if not self.available:
+            raise HomeAssistantError("Vozidlo není dostupné.")
+        await self.coordinator.archive.reset_heatmap(self.car_id)
+
     async def async_get_heatmap(self, days, known_key, viewport, zoom, layer):
         if viewport is not None and (
             not all(isfinite(value) for value in viewport)

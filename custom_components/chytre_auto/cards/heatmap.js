@@ -113,6 +113,7 @@ class HeatMap extends TripMap {
     }
     this.layer = layer;
     this.maximum = maximum;
+    this.routeMeters = feed?.route_meters ?? 40;
     this.bounds = bounds;
     markLayer(this.tabs, layer);
     legend(this.legend, layer, maximum);
@@ -181,6 +182,7 @@ class HeatMap extends TripMap {
       }
       if (touches(view.box, this.visibleBox)) {
         this.points = result.points.sort((a, b) => a[2] - b[2]);
+        this.spacing = result.spacing ?? 0;
         this.window = view;
         this.paint();
       }
@@ -204,9 +206,13 @@ class HeatMap extends TripMap {
     ctx.setTransform(factor, 0, 0, factor, 0, 0);
     ctx.clearRect(0, 0, width, height);
     if (!this.maximum) return;
-    const cellPixels = (20 * this.scale * Math.cosh(Math.PI * (1 - 2 * this.center[1]))) / 40030229;
+    const cellPixels =
+      (this.routeMeters * this.scale * Math.cosh(Math.PI * (1 - 2 * this.center[1]))) / 40030229;
+    // Při oddálení se blízká políčka sloučí. Poloměr kopíruje rozteč
+    // skutečně vykreslených bodů, aby trasy nepřecházely na tečkovanou čáru.
+    const spacingPixels = (this.spacing ?? 0) * this.scale;
     const radius =
-      this.layer === "routes" ? Math.max(5.5, cellPixels * 0.78) : Math.max(9, cellPixels * 0.58);
+      this.layer === "routes" ? Math.max(5.5, cellPixels * 0.72, spacingPixels * 1.35) : 11;
     for (const [x, y, hits] of this.points) {
       const px = x * this.scale - this.left;
       const py = y * this.scale - this.top;

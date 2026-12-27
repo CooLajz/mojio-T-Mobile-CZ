@@ -395,6 +395,10 @@
       "name": "Přepočítat heatmapu jízd",
       "description": "Spustí výpočet na pozadí z uložených jízd vybraného vozidla."
     },
+    "reset_heatmap": {
+      "name": "Resetovat heatmapu jízd",
+      "description": "Smaže vypočtenou heatmapu vybraného vozidla. Archiv jízd zůstane uložený."
+    },
     "get_trip_history": {
       "name": "Načíst průběh jízdy",
       "description": "Vrátí místní záznamy rychlosti a polohy pro vybranou jízdu.",

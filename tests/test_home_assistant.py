@@ -570,6 +570,19 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                 )
             )[tracker]
             self.assertGreater(len(result["points"]), 5)
+            self.assertGreater(result["spacing"], 0)
+            await hass.services.async_call(DOMAIN, "reset_heatmap", data, blocking=True)
+            self.assertIsNone(
+                (
+                    await hass.services.async_call(
+                        DOMAIN, "get_heatmap", data, blocking=True, return_response=True
+                    )
+                )[tracker]["updated"]
+            )
+            self.assertEqual(
+                len((await archive.read(archive.store.trips, "car", 10, 0, False, True))["trips"]),
+                1,
+            )
         MojioClient.trips.assert_not_awaited()
 
     async def test_background_backfill_and_repeated_local_read(self):

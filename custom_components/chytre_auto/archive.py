@@ -54,6 +54,7 @@ class Archive:
         self.heatmap = HeatmapStore(self.store)
         self._heat_tasks = {}
         self._heat_errors = set()
+        self._heat_resetting = set()
         self._heat_slot = asyncio.Lock()
         self._active = {}
         self._checked = set()
@@ -130,6 +131,8 @@ class Archive:
     def start_heatmap(self, car, now):
         if self._closed or self.hass.is_stopping:
             raise HomeAssistantError("Archiv jízd se vypíná.")
+        if car in self._heat_resetting:
+            raise HomeAssistantError("Právě probíhá reset heatmapy.")
         if self.heatmap_running(car):
             return
         self._heat_errors.discard(car)
@@ -140,6 +143,24 @@ class Archive:
     def heatmap_running(self, car):
         task = self._heat_tasks.get(car)
         return bool(task and not task.done())
+
+    async def reset_heatmap(self, car):
+        if self._closed or self.hass.is_stopping:
+            raise HomeAssistantError("Archiv jízd se vypíná.")
+        if car in self._heat_resetting:
+            raise HomeAssistantError("Právě probíhá reset heatmapy.")
+        self._heat_resetting.add(car)
+        try:
+            if self.heatmap_running(car):
+                await asyncio.shield(self._heat_tasks[car])
+            if self._closed:
+                raise HomeAssistantError("Archiv jízd se vypíná.")
+            await self.write(self.heatmap.reset, car)
+            self._heat_errors.discard(car)
+        except STORAGE_ERRORS as err:
+            raise HomeAssistantError("Heatmapu jízd se nepodařilo resetovat.") from err
+        finally:
+            self._heat_resetting.discard(car)
 
     async def read_heatmap(self, car, *args):
         data = await self.read(self.heatmap.read, car, *args)

@@ -98,9 +98,18 @@ target:
 ```
 
 - Akce spustí výpočet na pozadí. První běh projde uložené jízdy po dávkách. Další běh aktualizuje jen nové, změněné nebo smazané záznamy. Denní součty zůstávají v SQLite a při přepočtu je k dispozici předchozí hotová mapa.
-- Počítají se dokončené jízdy podle dne odjezdu v časovém pásmu Home Assistantu. Každá jízda přidá do jednoho políčka o straně přibližně 20 m nejvýš jeden průjezd. Při oddálení se z blízkých políček vykreslí to s nejvyšším počtem, takže měřítko legendy zůstává stejné.
+- Počítají se dokončené jízdy podle dne odjezdu v časovém pásmu Home Assistantu. Každá jízda přidá do políčka o straně přibližně 40 m nejvýš jeden průjezd. Při oddálení mapa spojuje sousední oblasti a měřítko legendy zůstává stejné.
+- Blízké starty a cíle mají vlastní vrstvy. Body vzdálené do 150 m od nejčastějšího místa ve skupině se zobrazí jako jeden bod se součtem odjezdů nebo příjezdů.
 - Pro trasy se používá uložená linie Mojio nebo souvislé úseky z místních GPS záznamů. Dostupné starty a cíle se započítají i u jízdy bez trasy. Mapa uvádí čas posledního přepočtu a stav nedokončeného importu.
 - Přepočet ani načtení heatmapy neposílá dotazy do Mojio. Pro mapový podklad se používají stejné dlaždice Home Assistantu jako v Knize jízd.
+
+Akce **Resetovat heatmapu jízd** smaže vypočtenou mapu vybraného vozidla. Nový výpočet spustíte původní akcí **Přepočítat heatmapu jízd**. Archiv jízd zůstane k dispozici. Po aktualizaci na verzi 0.2.20 nejbližší přepočet vytvoří novou mřížku a seskupení míst ze stávajícího archivu.
+
+```yaml
+action: chytre_auto.reset_heatmap
+target:
+  entity_id: device_tracker.muj_vuz_poloha
+```
 
 ### Místní archiv v Home Assistantu
 

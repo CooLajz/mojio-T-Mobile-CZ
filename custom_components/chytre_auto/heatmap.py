@@ -1,18 +1,22 @@
-"""Místní součty průjezdů ve čtvercích o straně přibližně 20 m."""
+"""Místní součty průjezdů a seskupení blízkých startů a cílů."""
 
 import json
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from itertools import pairwise
-from math import asinh, ceil, cos, hypot, pi, radians, tan
+from itertools import pairwise, product
+from math import asinh, atan, ceil, cos, floor, hypot, pi, radians, sin, sinh, tan
 from zlib import compress, decompress
 
-CELL_METERS = 20
+ROUTE_METERS = 40
+ENDPOINT_RADIUS_METERS = 150
+GRID_VERSION = 2
 MAX_DAYS = 365
 LAYER_NAMES = ("routes", "starts", "ends")
 _CIRCUMFERENCE = 40_030_228.9
-_ROWS = _CIRCUMFERENCE / (2 * CELL_METERS)
+_ROWS = _CIRCUMFERENCE / (2 * ROUTE_METERS)
+_EARTH_RADIUS = _CIRCUMFERENCE / (2 * pi)
+_NEIGHBORS = tuple(product((-1, 0, 1), repeat=3))
 _MARK_DIRTY = "ON CONFLICT(car,id) DO UPDATE SET revision=revision+1"
 
 
@@ -34,7 +38,8 @@ def create_heatmap_schema(db):
             PRIMARY KEY (car,day,kind,y,x)
         ) WITHOUT ROWID""",
         """CREATE TABLE heat_state (
-            car TEXT PRIMARY KEY, zone TEXT NOT NULL, updated TEXT NOT NULL
+            car TEXT PRIMARY KEY, zone TEXT NOT NULL, updated TEXT NOT NULL,
+            grid INTEGER NOT NULL
         ) WITHOUT ROWID""",
     ):
         db.execute(statement)
@@ -105,9 +110,9 @@ def decode_polyline(encoded):
 @lru_cache(maxsize=16384)
 def columns(row):
     # Počet sloupců sleduje obvod konkrétní rovnoběžky. Šířka políčka tak
-    # zůstává kolem 20 m i mimo Česko, kde se měřítko Mercatoru liší.
+    # zůstává kolem 40 m i mimo Česko, kde se měřítko Mercatoru liší.
     lat = (row + 0.5) * 180 / _ROWS - 90
-    return round(_CIRCUMFERENCE * cos(radians(lat)) / CELL_METERS)
+    return round(_CIRCUMFERENCE * cos(radians(lat)) / ROUTE_METERS)
 
 
 def grid_cell(lat, lon):
@@ -117,9 +122,13 @@ def grid_cell(lat, lon):
     return row, col
 
 
-def center(row, col):
-    lat = (row + 0.5) * 180 / _ROWS - 90
-    x = (col + 0.5) / columns(row)
+def center(kind, row, col):
+    if kind:
+        x = ((col / 100_000 + 180) % 360) / 360
+        lat = row / 100_000
+    else:
+        x = (col + 0.5) / columns(row)
+        lat = (row + 0.5) * 180 / _ROWS - 90
     y = (1 - asinh(tan(radians(lat))) / pi) / 2
     return x, min(1.0, max(0.0, y))
 
@@ -145,20 +154,47 @@ def trip_cells(segments, start, end):
             dlat = next_lat - lat
             dlon = (next_lon - lon + 180) % 360 - 180
             length = hypot(dlat, dlon * cos(radians((lat + next_lat) / 2)))
-            steps = max(1, ceil(length * _CIRCUMFERENCE / 360 / (CELL_METERS / 3)))
+            steps = max(1, ceil(length * _CIRCUMFERENCE / 360 / (ROUTE_METERS / 3)))
             for index in range(steps):
                 fraction = index / steps
                 cells.add((0, *grid_cell(lat + fraction * dlat, lon + fraction * dlon)))
         cells.add((0, *grid_cell(*segment[-1])))
     for kind, fix in enumerate((start, end), 1):
         if fix:
-            cells.add((kind, *grid_cell(*fix)))
+            # U koncových bodů ponecháme souřadnice přesné na jednotky metrů.
+            # Shluky se sestaví z celého vybraného období bez hran mřížky.
+            cells.add((kind, round(fix[0] * 100_000), round(fix[1] * 100_000)))
     return sorted(cells)
 
 
 def endpoint(record, key):
     value = record.get(key) or {}
     return point(value.get("latitude"), value.get("longitude"))
+
+
+def cluster_endpoints(rows):
+    """Body přiřadí k nejbližšímu častému místu v okruhu 150 m."""
+    anchors, buckets = [], {}
+    for x, y, hits in rows:
+        phi = atan(sinh(pi * (1 - 2 * y)))
+        lam = 2 * pi * (x - 0.5)
+        ground = _EARTH_RADIUS * cos(phi)
+        px, py, pz = ground * cos(lam), ground * sin(lam), _EARTH_RADIUS * sin(phi)
+        ix, iy, iz = (floor(component / ENDPOINT_RADIUS_METERS) for component in (px, py, pz))
+        nearest = None
+        best = ENDPOINT_RADIUS_METERS**2
+        for dx, dy, dz in _NEIGHBORS:
+            for index in buckets.get((ix + dx, iy + dy, iz + dz), ()):
+                ax, ay, az = anchors[index][3]
+                distance = (px - ax) ** 2 + (py - ay) ** 2 + (pz - az) ** 2
+                if distance <= best:
+                    best, nearest = distance, index
+        if nearest is None:
+            buckets.setdefault((ix, iy, iz), []).append(len(anchors))
+            anchors.append([x, y, hits, (px, py, pz)])
+        else:
+            anchors[nearest][2] += hits
+    return [(x, y, hits) for x, y, hits, _ in anchors]
 
 
 class HeatmapStore:
@@ -171,8 +207,8 @@ class HeatmapStore:
         earliest = now.date() - timedelta(days=MAX_DAYS - 1)
         cutoff = datetime.combine(earliest, datetime.min.time(), now.tzinfo).timestamp()
         with self.store.connect() as db:
-            state = db.execute("SELECT zone FROM heat_state WHERE car=?", (car,)).fetchone()
-            rebuild = state is None or state[0] != str(now.tzinfo)
+            state = db.execute("SELECT zone,grid FROM heat_state WHERE car=?", (car,)).fetchone()
+            rebuild = state != (str(now.tzinfo), GRID_VERSION)
             if rebuild:
                 rows = db.execute(
                     """SELECT id FROM trips WHERE car=? AND start>=?
@@ -272,24 +308,35 @@ class HeatmapStore:
                         (car, day, kind, y, x, hits)
                         for (day, kind, row, col), hits in changes.items()
                         if hits
-                        for x, y in (center(row, col),)
+                        for x, y in (center(kind, row, col),)
                     ),
                 )
             db.execute("DELETE FROM heat_cells WHERE car=? AND hits=0", (car,))
             updated = datetime.now(UTC).isoformat()
             db.execute(
-                """INSERT INTO heat_state VALUES (?,?,?)
-                ON CONFLICT(car) DO UPDATE SET zone=excluded.zone,updated=excluded.updated""",
-                (car, str(zone), updated),
+                """INSERT INTO heat_state(car,zone,updated,grid) VALUES (?,?,?,?)
+                ON CONFLICT(car) DO UPDATE SET
+                    zone=excluded.zone,updated=excluded.updated,grid=excluded.grid""",
+                (car, str(zone), updated, GRID_VERSION),
             )
+
+    def reset(self, car):
+        """Smaže pouze odvozený výsledek pro jedno vozidlo."""
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for table in ("heat_trips", "heat_cells", "heat_state", "heat_dirty"):
+                db.execute(f"DELETE FROM {table} WHERE car=?", (car,))
 
     def read(self, car, now, days, known_key, viewport, zoom, layer):
         last = now.date()
         first = (last - timedelta(days=days - 1)).isoformat()
         last = last.isoformat()
+        dates = car, first, last
         with self.store.connect() as db:
             db.execute("BEGIN")
-            state = db.execute("SELECT zone,updated FROM heat_state WHERE car=?", (car,)).fetchone()
+            state = db.execute(
+                "SELECT zone,updated,grid FROM heat_state WHERE car=?", (car,)
+            ).fetchone()
             updated = state[1] if state else None
             key = f"{updated or ''}/{first}/{last}/{now.tzinfo}"
             result = {
@@ -297,51 +344,84 @@ class HeatmapStore:
                 "updated": updated,
                 "first": first,
                 "last": last,
+                "route_meters": ROUTE_METERS if not state or state[2] == GRID_VERSION else 20,
                 "incomplete": not self.store._status(db, car)["complete"],
-                "pending": bool(state and state[0] != str(now.tzinfo))
+                "pending": bool(state and (state[0] != str(now.tzinfo) or state[2] != GRID_VERSION))
                 or bool(
                     db.execute("SELECT 1 FROM heat_dirty WHERE car=? LIMIT 1", (car,)).fetchone()
                 ),
             }
             if viewport is not None:
-                result["points"] = (
-                    self._viewport(db, (car, first, last), viewport, zoom, layer)
-                    if updated and known_key == key
-                    else []
-                )
+                result["points"] = []
+                if updated and known_key == key:
+                    result.update(self._viewport(db, dates, viewport, zoom, layer))
             elif known_key == key:
                 result["unchanged"] = True
             else:
-                bounds, maxima = {}, {}
-                if updated:
-                    for kind, west, north, east, south, peak in db.execute(
-                        """SELECT kind,min(x),min(y),max(x),max(y),max(hits)
-                        FROM (
-                            SELECT kind,y,x,sum(hits) AS hits
-                            FROM heat_cells WHERE car=? AND day BETWEEN ? AND ?
-                            GROUP BY kind,y,x
-                        ) GROUP BY kind""",
-                        (car, first, last),
-                    ):
-                        bounds[LAYER_NAMES[kind]] = [west, north, east, south]
-                        maxima[LAYER_NAMES[kind]] = peak
+                bounds, maxima = self._summary(db, dates) if updated else ({}, {})
                 result.update(bounds=bounds, maxima=maxima)
             return result
 
     @staticmethod
-    def _viewport(db, dates, viewport, zoom, layer):
+    def _endpoints(db, dates, layer):
+        return cluster_endpoints(
+            db.execute(
+                """SELECT x,y,sum(hits) AS hits FROM heat_cells
+                WHERE car=? AND day BETWEEN ? AND ? AND kind=?
+                GROUP BY y,x ORDER BY hits DESC,y,x""",
+                (*dates, LAYER_NAMES.index(layer)),
+            )
+        )
+
+    def _summary(self, db, dates):
+        bounds, maxima = {}, {}
+        west, north, east, south, peak = db.execute(
+            """SELECT min(x),min(y),max(x),max(y),max(hits)
+            FROM (
+                SELECT y,x,sum(hits) AS hits FROM heat_cells
+                WHERE car=? AND day BETWEEN ? AND ? AND kind=0 GROUP BY y,x
+            )""",
+            dates,
+        ).fetchone()
+        if peak is not None:
+            bounds["routes"] = [west, north, east, south]
+            maxima["routes"] = peak
+        for layer in ("starts", "ends"):
+            points = self._endpoints(db, dates, layer)
+            if points:
+                x, y, counts = zip(*points, strict=True)
+                bounds[layer] = [min(x), min(y), max(x), max(y)]
+                maxima[layer] = max(counts)
+        return bounds, maxima
+
+    def _viewport(self, db, dates, viewport, zoom, layer):
         left, top, right, bottom = viewport
-        bins = min(2 ** (zoom + 6), 144 / max(right - left, bottom - top))
+        if layer != "routes":
+            return {
+                "points": [
+                    (x, y, hits)
+                    for x, y, hits in self._endpoints(db, dates, layer)
+                    if left <= x <= right and top <= y <= bottom
+                ]
+            }
+
+        # Jemnost odpovídá přiblížení. Strop drží přenos v rozumné velikosti
+        # i pro velké celoobrazovkové mapy.
+        bins = min(2 ** (zoom + 7), 384 / max(right - left, bottom - top))
         strongest = {}
         for x, y, hits in db.execute(
             """SELECT x,y,sum(hits) FROM heat_cells
-            WHERE car=? AND day BETWEEN ? AND ? AND kind=?
+            WHERE car=? AND day BETWEEN ? AND ? AND kind=0
               AND y BETWEEN ? AND ? AND x BETWEEN ? AND ?
             GROUP BY y,x""",
-            (*dates, LAYER_NAMES.index(layer), top, bottom, left, right),
+            (*dates, top, bottom, left, right),
         ):
             bucket = (int(x * bins), int(y * bins))
-            current = strongest.get(bucket)
-            if current is None or hits > current[2]:
-                strongest[bucket] = (round(x, 9), round(y, 9), hits)
-        return list(strongest.values())
+            strongest[bucket] = max(hits, strongest.get(bucket, 0))
+        return {
+            "spacing": 1 / bins,
+            "points": [
+                (round(min((x + 0.5) / bins, 1.0), 9), round(min((y + 0.5) / bins, 1.0), 9), hits)
+                for (x, y), hits in strongest.items()
+            ],
+        }

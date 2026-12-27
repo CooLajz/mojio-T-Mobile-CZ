@@ -395,6 +395,10 @@
       "name": "Update trip heatmap",
       "description": "Start a background calculation from the selected vehicle's archived trips."
     },
+    "reset_heatmap": {
+      "name": "Reset trip heatmap",
+      "description": "Clear the computed heatmap for the selected vehicle. The trip archive is preserved."
+    },
     "get_trip_history": {
       "name": "Get trip samples",
       "description": "Return locally saved speed and location samples for a trip.",
