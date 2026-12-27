@@ -161,7 +161,7 @@ export function driveClock(start, now = Date.now()) {
 export function overview(card) {
   const { hass, entity, config, feed, fmt } = card,
     tracker = hass.states[entity],
-    data = related(hass, entity);
+    data = card.overviewData ?? related(hass, entity);
   const active = data.driving?.state === "on",
     parked = data.parked?.state === "on";
   const status = active
@@ -222,7 +222,7 @@ export function graph(card) {
       ? `<span class="live-status"><i class="dot"></i>${recent}</span> · od ${fmt.time(t.start)}`
       : fmt.period(t)
   }</span></div>
-    <nav>${button("back", "Starší jízda", index >= trips.length - 1)}${button("next", "Novější jízda", index <= 0)}</nav></header>`;
+    <nav>${button("back", "Starší jízda", index >= trips.length - 1 && !feed.more)}${button("next", "Novější jízda", index <= 0 && !feed.offset)}</nav></header>`;
   const footer = `<footer><span>${t.active ? (t.finishing || t.disconnected ? "Poslední" : "Teď") : "Průměr"} <b>${speed(t.active ? t.speed : t.trip_average_speed)}</b></span>
     <span>Maximum <b>${
       feed.bookScale?.mode === "dynamic" && Number.isFinite(feed.speedPeak)
@@ -358,6 +358,14 @@ function archiveNotice(data) {
       (data.complete === false ? " Archiv zatím není úplný." : "") +
       "</div>"
     );
+  if (data.write_error)
+    return '<div class="note">Poslední měření se nepodařilo uložit. Zápis se zopakuje.</div>';
+  if (data.sync_error || data.import_error) {
+    const last = data.last_sync
+      ? " Poslední synchronizace " + new Date(data.last_sync).toLocaleString("cs-CZ") + "."
+      : "";
+    return '<div class="note">Archiv se nepodařilo aktualizovat.' + last + "</div>";
+  }
   if (data.complete === false)
     return '<div class="note">Import historie ještě není dokončen. Souhrny se mohou změnit.</div>';
   return "";

@@ -309,6 +309,10 @@
           "name": "Přeskočit jízdy",
           "description": "Přeskočí zadaný počet nejnovějších dokončených jízd v archivu."
         },
+        "known_key": {
+          "name": "Známá verze seznamu",
+          "description": "Zadejte klíč předchozí odpovědi pro stejné parametry a pouze dokončené jízdy."
+        },
         "completed_only": {
           "name": "Pouze dokončené jízdy",
           "description": "Čte místní archiv i během aktivní jízdy."
@@ -399,6 +403,16 @@
       "name": "Resetovat heatmapu jízd",
       "description": "Smaže vypočtenou heatmapu vybraného vozidla. Archiv jízd zůstane uložený."
     },
+    "resync_trips": {
+      "name": "Znovu načíst jízdy za období",
+      "description": "Naplánuje kontrolu a doplnění archivu z Mojio na pozadí.",
+      "fields": {
+        "period": {
+          "name": "Období",
+          "description": "Zadejte den ve formátu RRRR-MM-DD nebo měsíc ve formátu RRRR-MM."
+        }
+      }
+    },
     "get_trip_history": {
       "name": "Načíst průběh jízdy",
       "description": "Vrátí místní záznamy rychlosti a polohy pro vybranou jízdu.",
@@ -406,6 +420,18 @@
         "trip_start": {
           "name": "Začátek jízdy",
           "description": "Použijte čas trip_start z knihy jízd včetně časového pásma."
+        },
+        "trip_id": {
+          "name": "Identifikátor jízdy",
+          "description": "Použijte trip_id z knihy jízd pro rozlišení shodných časů odjezdu."
+        },
+        "include_polyline": {
+          "name": "Zahrnout čáru trasy",
+          "description": "Vrátí kódovanou čáru vybrané dokončené jízdy."
+        },
+        "since": {
+          "name": "Doplnit od",
+          "description": "Pro živou jízdu zadejte čas včetně časového pásma."
         },
         "live": {
           "name": "Probíhající jízda",

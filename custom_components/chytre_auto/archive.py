@@ -3,13 +3,17 @@
 import asyncio
 import logging
 import sqlite3
+from bisect import bisect_left
+from collections import OrderedDict, deque
+from datetime import UTC, datetime
 from itertools import batched
 from time import monotonic
+from uuid import uuid4
 from zlib import error as CompressionError
 
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 
-from .api import MojioError
+from .api import InvalidAuth, MojioError
 from .data import KM, measurement, number, obj, timestamp
 from .heatmap import HeatmapStore
 from .trip_store import ACTIVITIES, PAGE, ArchiveError, TripStore
@@ -65,6 +69,94 @@ class Archive:
         self._timer = None
         self._lock = asyncio.Lock()
         self._closed = False
+        self._flush_lock = asyncio.Lock()
+        self._failed = set()
+        self._live_errors = set()
+        self._last_attempt = {}
+        self._last_change = {}
+        self._write_errors = set()
+        self._revision = {}
+        self._details = {}
+
+        self.dropped = {}
+        self._page_generation = {}
+
+    def revision(self, car):
+        if car not in self._revision:
+            self._revision[car] = uuid4().hex
+        return self._revision[car]
+
+    def mark_details(self, car, trips):
+        """Krátkodobá verze detailu pro každou otevřenou jízdu, bez ukládání trasy."""
+        details = self._details.setdefault(car, OrderedDict())
+        for trip in trips:
+            key = trip["trip_id"]
+            start, end = timestamp(trip["trip_start"]), timestamp(trip["trip_end"])
+            if not start or not end:
+                continue
+            bounds = start.timestamp(), end.timestamp()
+            previous = details.pop(key, None)
+            if not previous or previous[:2] != bounds:
+                previous = (*bounds, uuid4().hex)
+            details[key] = previous
+            trip["history_key"] = previous[2]
+            if len(details) > 256:
+                details.popitem(last=False)
+
+    def _invalidate_measurements(self, car, times):
+        details = self._details.get(car)
+        if not details:
+            return
+        times.sort()
+        for key, (start, end, _) in list(details.items()):
+            i = bisect_left(times, start)
+            if i < len(times) and times[i] <= end:
+                del details[key]
+
+    def status(self, car):
+        return {
+            "sync_error": car in self._failed,
+            "live_error": car in self._live_errors,
+            "last_attempt": self._last_attempt.get(car),
+            "last_change": self._last_change.get(car),
+            "import_error": car in self._retry,
+            "write_error": car in self._write_errors,
+            "dropped_samples": self.dropped.get(car, 0),
+        }
+
+    def live_result(self, car, ok):
+        if ok:
+            self._live_errors.discard(car)
+        else:
+            self._live_errors.add(car)
+
+    def failed(self, car):
+        self._last_attempt[car] = datetime.now(UTC).isoformat()
+        self._failed.add(car)
+
+    async def resync(self, car, bounds):
+        if self._closed or self.hass.is_stopping:
+            raise HomeAssistantError("Archiv jízd se vypíná.")
+        try:
+            await self.write(self.store.resync, car, bounds)
+        except STORAGE_ERRORS as err:
+            raise HomeAssistantError("Kontrolu historie nelze naplánovat.") from err
+        self._invalidate_cursor(car)
+        self.resume(car)
+
+    def _invalidate_cursor(self, car):
+        self._checked.discard(car)
+        self._page_generation[car] = self._page_generation.get(car, 0) + 1
+
+    async def _page(self, car, rows, cursor=None):
+        changed_ids = set()
+        changed = await self.write(self.store.save_page, car, rows, cursor, changed_ids)
+        if details := self._details.get(car):
+            for key in changed_ids:
+                details.pop(key, None)
+        if changed:
+            self._last_change[car] = datetime.now(UTC).isoformat()
+            self._revision[car] = uuid4().hex
 
     async def prepare(self):
         try:
@@ -77,6 +169,8 @@ class Archive:
     async def read(self, func, *args):
         try:
             return await self.hass.async_add_executor_job(func, *args)
+        except ArchiveError as err:
+            raise HomeAssistantError(str(err)) from err
         except STORAGE_ERRORS as err:
             raise HomeAssistantError("Místní archiv jízd nelze přečíst.") from err
 
@@ -93,14 +187,23 @@ class Archive:
 
     async def head(self, car, rows):
         try:
-            await self.write(self.store.save_page, car, rows)
+            await self._page(car, rows)
         except (MojioError, *STORAGE_ERRORS):
+            self.failed(car)
             _LOGGER.warning(
                 "Poslední záznamy nebylo možné uložit do archivu. Uložená data zůstala zachována."
             )
             return False
-        self._checked.discard(car)
+        self._last_attempt[car] = datetime.now(UTC).isoformat()
+        self._failed.discard(car)
+        self._invalidate_cursor(car)
         return True
+
+    async def pause(self, car):
+        """Bez potvrzeného přístupu už nestahujte další stránky."""
+        if (task := self._active.get(car)) and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     def resume(self, car):
         if self._closed or car in self._checked or monotonic() < self._retry.get(car, 0):
@@ -111,21 +214,36 @@ class Archive:
             )
 
     async def _backfill(self, car):
+        recent = deque(maxlen=8)
         try:
             while not self._closed and not self.hass.is_stopping:
+                generation = self._page_generation.get(car)
                 cursor = await self.hass.async_add_executor_job(self.store.cursor, car)
                 if cursor is None:
+                    if generation != self._page_generation.get(car):
+                        continue
+                    self._retry.pop(car, None)
                     self._checked.add(car)
                     return
+                # Jedno opakování po posunu událostí je očekávané. Opakující se
+                # cyklus nesmí udržovat účet v nekonečné smyčce požadavků.
+                if recent.count(cursor[1:]) >= 2:
+                    raise MojioError("Nelze ověřit návaznost historie.")
+                recent.append(cursor[1:])
                 async with self._slots:
                     await asyncio.sleep(1)
                     if car == ACTIVITIES:
                         rows = await self.client.activities(PAGE, skip=cursor[2])
                     else:
                         rows = await self.client.trips(car, PAGE, before=cursor[1], skip=cursor[2])
-                    await self.write(self.store.save_page, car, rows, cursor)
+                    await self._page(car, rows, cursor)
+                    self._retry.pop(car, None)
+        except InvalidAuth:
+            self.entry.async_start_reauth(self.hass)
         except (MojioError, *STORAGE_ERRORS):
-            _LOGGER.warning("Import historie se přerušil. Další pokus proběhne za pět minut.")
+            _LOGGER.warning(
+                "Import historie se přerušil. Další pokus proběhne při první kontrole po pěti minutách."
+            )
             self._retry[car] = monotonic() + 300
 
     def start_heatmap(self, car, now):
@@ -189,27 +307,64 @@ class Archive:
     def capture(self, car, data):
         if self._closed:
             return
-        batch = tuple(samples(data))
-        if not batch or self._last.get(car) == batch:
-            return
-        self._last[car] = batch
-        self._buffer.setdefault(car, []).extend(batch)
-        if self._timer is None:
+        last = self._last.setdefault(car, {})
+        for row in samples(data):
+            # Čas a hodnota jen dané veličiny, GPS je jedna dvojice.
+            kind = next(i for i, value in enumerate(row[1:]) if value is not None)
+            if last.get(kind) == row:
+                continue
+            last[kind] = row
+            self._buffer.setdefault(car, []).append(row)
+        if self._buffer:
+            self._schedule_flush()
+
+    def _schedule_flush(self):
+        if self._timer is None and not self._closed:
             self._timer = self.hass.loop.call_later(30, self._start_flush)
 
     def _start_flush(self):
         self._timer = None
-        if not self._closed:
+        if not self._closed and self._buffer:
             self.entry.async_create_task(self.hass, self.flush(), "Uložení průběhu jízdy")
 
     async def flush(self):
-        groups, self._buffer = self._buffer, {}
+        # I druhý čtenář musí počkat na již vyjmutou dávku. Zrušení volajícího
+        # (např. přepočtu) nesmí zrušit práci s ostatními vozy v dávce.
+        async with self._flush_lock:
+            if not self._buffer:
+                return
+            if self._timer:
+                self._timer.cancel()
+                self._timer = None
+            groups, self._buffer = self._buffer, {}
+            task = asyncio.create_task(self._commit(groups))
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
+
+    async def _commit(self, groups):
         for car, batch in groups.items():
             try:
-                await self.write(self.store.save_samples, car, batch)
+                times = []
+                if await self.write(self.store.save_samples, car, batch, times):
+                    self._invalidate_measurements(car, times)
+                    self._revision[car] = uuid4().hex
             except STORAGE_ERRORS:
-                _LOGGER.warning("Měření nebylo možné zapsat do archivu.")
-                self._buffer[car] = (batch + self._buffer.get(car, []))[-10000:]
+                pending = batch + self._buffer.get(car, [])
+                lost = max(0, len(pending) - 10000)
+                self._buffer[car] = pending[-10000:]
+                if lost:
+                    self.dropped[car] = self.dropped.get(car, 0) + lost
+                    _LOGGER.error("Fronta archivu je plná. Počet vyřazených měření: %d", lost)
+                    self._last.pop(car, None)
+                if not self._closed and car not in self._write_errors:
+                    _LOGGER.warning("Zápis měření selhal. Další pokus proběhne za 30 sekund.")
+                self._write_errors.add(car)
+                self._schedule_flush()
+            else:
+                self._write_errors.discard(car)
 
     async def close(self, _event=None):
         self._closed = True
@@ -220,3 +375,7 @@ class Archive:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await self.flush()
+        if self._buffer:
+            _LOGGER.error(
+                "Při ukončení se nepodařilo uložit %d měření.", sum(map(len, self._buffer.values()))
+            )

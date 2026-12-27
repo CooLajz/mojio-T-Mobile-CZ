@@ -17,7 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.chytre_auto import DOMAIN
-from custom_components.chytre_auto.api import MojioClient, MojioError
+from custom_components.chytre_auto.api import MojioClient, MojioError, Page
 from custom_components.chytre_auto.state import state_store
 
 
@@ -53,17 +53,21 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                 vehicles=AsyncMock(return_value=[self.vehicle]),
                 devices=AsyncMock(return_value=[]),
                 activities=AsyncMock(
-                    return_value=[
-                        {
-                            "Id": "test",
-                            "Published": "2026-01-01T10:01:00Z",
-                            "Target": {"Id": "car"},
-                            "Type": "Trip",
-                            "NameMap": {"cs": "Jízda"},
-                        }
-                    ]
+                    return_value=Page(
+                        [
+                            {
+                                "Id": "test",
+                                "Published": "2026-01-01T10:01:00Z",
+                                "Target": {"Id": "car"},
+                                "Type": "Trip",
+                                "NameMap": {"cs": "Jízda"},
+                            }
+                        ],
+                        1,
+                        0,
+                    )
                 ),
-                trips=AsyncMock(return_value=[trip]),
+                trips=AsyncMock(return_value=Page([trip], 1, 0)),
                 connect=AsyncMock(side_effect=MojioError),
             )
         )
@@ -223,6 +227,9 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                     "Lng": 15,
                 },
                 "CurrentTrip": "active",
+                "LastContactTime": when.isoformat(),
+                "ParkedState": {"Value": False},
+                "VehicleStatus": {"Value": "Driving"},
                 "VirtualFuelConsumption": {
                     "Unit": "Liter",
                     "Value": 50.123,
@@ -303,7 +310,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         coordinator = self.entry.runtime_data
         coordinator._set_connected(True)
         await coordinator.async_refresh()
-        self.assertEqual(coordinator.update_interval, timedelta(seconds=30))
+        self.assertEqual(coordinator.update_interval, timedelta(minutes=10))
         coordinator._handle_message({"Id": "car", "Battery": {"Value": 13.5}})
         battery = self._id("battery")
         push = self._value("push_time")
@@ -361,6 +368,8 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         MojioClient.vehicles.return_value = []
         await self.entry.runtime_data.async_refresh()
         self.assertEqual(self._value("battery"), "unavailable")
+        self.assertIn("car", self.entry.runtime_data.data)
+        await self.entry.runtime_data.async_refresh()
         self.assertTrue(await self.hass.config_entries.async_unload(self.entry.entry_id))
         data = await state_store(self.hass, self.entry).async_load()
         self.assertEqual(data["cars"], {})
@@ -628,7 +637,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         MojioClient.trips.reset_mock()
         MojioClient.trips.side_effect = [
             [trip(n) for n in range(12)],
-            [trip(n) for n in range(12, 65)],
+            Page([trip(n) for n in range(12, 65)], 54, 1),
         ]
         archive = self.entry.runtime_data.archive
         await self.entry.runtime_data.async_refresh()
@@ -652,3 +661,345 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             self.assertEqual(result[tracker]["trips"][0]["polyline"], "route-50")
             self.assertTrue(result[tracker]["complete"])
         self.assertEqual(MojioClient.trips.await_count, 2)
+
+    async def test_polling_intervals_start_finish_and_outage(self):
+        c, sockets = await self._open_socket()
+        self.assertEqual(c.update_interval, timedelta(minutes=10))
+        self.assertTrue(c.connected)
+        MojioClient.activities.reset_mock()
+        MojioClient.devices.reset_mock()
+        await sockets[0].send_json({"Id": "car"})
+        await sockets[0].send_json({"Id": "car", "LastContactTime": "0001-01-01T00:00:00+01:00"})
+        await sockets[0].send_json({"Id": "car", "Battery": {"Value": 13}})
+        await self._wait_for(lambda: self._value("battery") == "13")
+        self.assertTrue(c.connected)
+        self.clock.return_value += 599
+        await c.async_refresh()
+        self.assertEqual(MojioClient.devices.await_count, 1)
+        self.assertEqual(MojioClient.activities.await_count, 1)
+        self.vehicle = self.vehicle.copy()
+        self._drive()
+        MojioClient.vehicles.return_value = [self.vehicle]
+        before = MojioClient.vehicles.await_count
+        await sockets[0].send_json(self.vehicle)
+        await self._wait_for(lambda: MojioClient.vehicles.await_count > before)
+        await self.hass.async_block_till_done()
+        self.assertEqual(c.update_interval, timedelta(minutes=1))
+        self.assertEqual(self._value("driving", "binary_sensor"), "on")
+        self.vehicle = {
+            **self.vehicle,
+            "ParkedState": {"Value": True},
+            "VehicleStatus": {"Value": "Stopped"},
+            "IgnitionState": {"Value": False},
+        }
+        MojioClient.vehicles.return_value = [self.vehicle]
+        MojioClient.trips.reset_mock()
+        await c.async_refresh()
+        MojioClient.trips.assert_awaited_once()
+        self.assertIn("car", c._finishing)
+        self.assertEqual(c.update_interval, timedelta(minutes=1))
+        for seconds in (60, 120, 300):
+            self.clock.return_value += seconds
+            await c.async_refresh()
+        self.assertNotIn("car", c._finishing)
+        self.assertEqual(c.update_interval, timedelta(minutes=10))
+        c._set_connected(False)
+        self.assertEqual(c.update_interval, timedelta(minutes=1))
+        MojioClient.vehicles.side_effect = MojioError
+        with self.assertLogs("custom_components.chytre_auto.coordinator", level="WARNING"):
+            for seconds in (60, 120, 240, 300):
+                await c.async_refresh()
+                self.assertEqual(c.update_interval, timedelta(seconds=seconds))
+        MojioClient.vehicles.side_effect = None
+        await c.async_refresh()
+        self.assertTrue(c._retry_socket.is_set())
+        self.assertEqual(c.update_interval, timedelta(minutes=1))
+
+    async def test_silence_despite_empty_messages(self):
+        c, sockets = await self._open_socket()
+        self._drive()
+        self.clock.return_value = 1029
+        await c.async_refresh()
+        await sockets[0].send_json({"Id": "car"})
+        await sockets[0].send_json({"Id": "car", "LastModified": datetime.now(UTC).isoformat()})
+        await asyncio.sleep(0.03)
+        self.assertNotIn("car", c._last_live)
+        self.clock.return_value = 1030
+        await c.async_refresh()
+        await self._wait_for(lambda: len(sockets) == 2)
+        self.assertEqual(len(c.last_silence_reconnect), 1)
+
+    async def test_disconnect_does_not_wait_for_rest(self):
+        c, sockets = await self._open_socket()
+        waiting = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow():
+            waiting.set()
+            await release.wait()
+            return [self.vehicle]
+
+        MojioClient.vehicles.side_effect = slow
+        try:
+            await sockets[0].close()
+            await asyncio.wait_for(waiting.wait(), timeout=3)
+            c._retry_socket.set()
+            await self._wait_for(lambda: len(sockets) == 2 and c.connected)
+        finally:
+            release.set()
+            await self.hass.async_block_till_done()
+
+    async def test_live_requests_share_one_fetch_and_keep_route_private(self):
+        c = self.entry.runtime_data
+        self.vehicle = self.vehicle.copy()
+        self._drive()
+        self.vehicle["CurrentTrip"] = "active"
+        MojioClient.vehicles.return_value = [self.vehicle]
+        await c.async_refresh()
+        tracker = self._id("location", "device_tracker")
+
+        async def get(**kwargs):
+            result = await self.hass.services.async_call(
+                DOMAIN,
+                "get_trips",
+                {"entity_id": tracker, "limit": 3, **kwargs},
+                blocking=True,
+                return_response=True,
+            )
+            return result[tracker]
+
+        c._invalidate_trips("car")
+        MojioClient.trips.reset_mock()
+        results = await asyncio.gather(*(get(include_polyline=i == 0) for i in range(5)))
+        self.assertEqual(MojioClient.trips.await_count, 1)
+        self.assertIn("polyline", results[0]["trips"][0])
+        self.assertNotIn("polyline", results[1]["trips"][0])
+        await get()
+        self.assertEqual(MojioClient.trips.await_count, 1)
+        c._invalidate_trips("car")
+        MojioClient.trips.return_value = [
+            {**MojioClient.trips.return_value[0], "VehicleId": "other", "Polyline": "other"}
+        ]
+        fallback = await get(include_polyline=True)
+        self.assertTrue(fallback["live_error"])
+        self.assertEqual(fallback["trips"][0]["polyline"], "test")
+        c._trip_check["car"] = 0
+        await c.async_refresh()
+        self.assertTrue(c.rest_available)
+        self.assertEqual(c.data["car"].trip["Id"], "last")
+        self.assertTrue((await get(completed_only=True))["sync_error"])
+
+    async def test_archive_revision_detail_and_corrected_event(self):
+        c = self.entry.runtime_data
+        tracker = self._id("location", "device_tracker")
+
+        async def service(name, **kwargs):
+            result = await self.hass.services.async_call(
+                DOMAIN, name, {"entity_id": tracker, **kwargs}, blocking=True, return_response=True
+            )
+            return result[tracker]
+
+        await c.archive.flush()
+        book = await service("get_trips", completed_only=True)
+        item = book["trips"][0]
+        self.assertNotIn("polyline", item)
+        self.assertEqual(item["trip_id"], "last")
+        same = await service("get_trips", completed_only=True, known_key=book["key"])
+        self.assertTrue(same["unchanged"])
+        detail = await service(
+            "get_trip_history",
+            trip_start=item["trip_start"],
+            trip_id=item["trip_id"],
+            include_polyline=True,
+        )
+        self.assertEqual(detail["polyline"], "test")
+        c._handle_message(
+            {
+                "Id": "car",
+                "Speed": {
+                    "Value": 15,
+                    "Unit": "KilometersPerHour",
+                    "Timestamp": "2026-01-01T10:00:15Z",
+                },
+            }
+        )
+        await c.archive.flush()
+        changed = await service("get_trips", completed_only=True, known_key=book["key"])
+        self.assertNotEqual(book["key"], changed["key"])
+        self.assertNotEqual(item["history_key"], changed["trips"][0]["history_key"])
+        c._next_details = 0
+        MojioClient.activities.return_value = [
+            {**MojioClient.activities.return_value[0], "NameMap": {"cs": "Opraveno"}}
+        ]
+        await c.async_refresh()
+        self.assertEqual((await service("get_activities"))["activities"][0]["activity"], "Opraveno")
+
+    async def test_detail_key_follows_only_relevant_samples_and_trip_changes(self):
+        archive = self.entry.runtime_data.archive
+        tracker = self._id("location", "device_tracker")
+
+        async def keys():
+            result = await self.hass.services.async_call(
+                DOMAIN,
+                "get_trips",
+                {"entity_id": tracker, "completed_only": True},
+                blocking=True,
+                return_response=True,
+            )
+            return {t["trip_id"]: t["history_key"] for t in result[tracker]["trips"]}
+
+        await archive.flush()
+        trip = MojioClient.trips.return_value[0]
+        older = {
+            **trip,
+            "Id": "older",
+            "StartTimestamp": "2025-12-01T10:00:00Z",
+            "EndTimestamp": "2025-12-01T10:02:00Z",
+        }
+        await archive.head("car", [trip, older])
+        original = await keys()
+        stamp = datetime(2026, 1, 1, 10, 1, tzinfo=UTC).timestamp()
+        sample = (stamp, 20, None, None, None, None, None, None)
+        await archive._commit({"car": [sample]})
+        after = await keys()
+        self.assertEqual(original["older"], after["older"])
+        self.assertNotEqual(original["last"], after["last"])
+        outside = (stamp + 3600, *sample[1:])
+        await archive._commit({"car": [sample, outside]})
+        self.assertEqual(after, await keys())
+        await archive.head("car", [trip, {**older, "Polyline": "updated"}])
+        corrected = await keys()
+        self.assertEqual(after["last"], corrected["last"])
+        self.assertNotEqual(after["older"], corrected["older"])
+
+    async def test_concurrent_trip_correction_does_not_tag_stale_details(self):
+        archive = self.entry.runtime_data.archive
+        tracker = self._id("location", "device_tracker")
+        read = archive.read
+
+        async def page(**params):
+            result = await self.hass.services.async_call(
+                DOMAIN,
+                "get_trips",
+                {"entity_id": tracker, "completed_only": True, **params},
+                blocking=True,
+                return_response=True,
+            )
+            return result[tracker]
+
+        async def read_then_correct(*args):
+            result = await read(*args)
+            trip = MojioClient.trips.return_value[0]
+            await archive.head("car", [{**trip, "Polyline": "updated"}])
+            return result
+
+        await archive.flush()
+        with patch.object(archive, "read", read_then_correct):
+            first = await page()
+        second = await page(known_key=first["key"])
+        self.assertNotEqual(first["key"], second["key"])
+        self.assertNotEqual(first["trips"][0].get("history_key"), second["trips"][0]["history_key"])
+
+    async def test_missing_vehicle_recovers_then_explicit_deletion(self):
+        c = self.entry.runtime_data
+        MojioClient.vehicles.return_value = []
+        await c.async_refresh()
+        self.assertEqual(self._value("battery"), "unavailable")
+        self.assertIn("car", c.data)
+        MojioClient.vehicles.return_value = [self.vehicle]
+        await c.async_refresh()
+        self.assertEqual(float(self._value("battery")), 12)
+        c.client.deleted_vehicles = {"car"}
+        MojioClient.vehicles.return_value = []
+        await c.async_refresh()
+        self.assertFalse(c.data)
+
+    async def test_resync_trips_respects_local_month_and_preserves_older_data(self):
+        c = self.entry.runtime_data
+        tracker = self._id("location", "device_tracker")
+
+        async def resync(period):
+            await self.hass.services.async_call(
+                DOMAIN, "resync_trips", {"entity_id": tracker, "period": period}, blocking=True
+            )
+
+        with self.assertRaises(HomeAssistantError):
+            await resync("2026-02-31")
+        base = MojioClient.trips.return_value[0]
+        march = {
+            **base,
+            "Id": "march",
+            "StartTimestamp": "2026-03-29T02:00:00Z",
+            "EndTimestamp": "2026-03-29T02:02:00Z",
+        }
+        MojioClient.trips.reset_mock()
+        MojioClient.trips.return_value = Page([march, {**base, "Deleted": True}], 2, 0)
+        await resync("2026-03")
+        await c.archive._active["car"]
+        MojioClient.trips.assert_awaited_once()
+        self.assertEqual(
+            MojioClient.trips.await_args.kwargs["before"], "2026-03-31T21:59:59.999999+00:00"
+        )
+        book = await c.archive.read(c.archive.store.trips, "car", 10, 0, False, False)
+        self.assertEqual([x["trip_id"] for x in book["trips"]], ["march", "last"])
+        self.assertTrue(book["complete"])
+
+    async def test_missing_vehicle_stays_unavailable_until_verified_after_reload(self):
+        MojioClient.vehicles.return_value = []
+        await self.entry.runtime_data.async_refresh()
+        MojioClient.vehicles.side_effect = MojioError
+        self.assertTrue(await self.hass.config_entries.async_reload(self.entry.entry_id))
+        await self.hass.async_block_till_done()
+        self.assertEqual(self._value("battery"), "unavailable")
+        self.assertIn("car", self.entry.runtime_data.missing)
+        MojioClient.vehicles.side_effect = None
+        MojioClient.vehicles.return_value = [self.vehicle]
+        await self.entry.runtime_data.async_refresh()
+        self.assertEqual(float(self._value("battery")), 12)
+
+    async def test_parked_day_check_count(self):
+        c, _ = await self._open_socket()
+        for request in (
+            MojioClient.vehicles,
+            MojioClient.devices,
+            MojioClient.activities,
+            MojioClient.trips,
+        ):
+            request.reset_mock()
+        for _ in range(144):
+            self.assertEqual(c.update_interval, timedelta(minutes=10))
+            self.clock.return_value += c.update_interval.total_seconds()
+            c.data = await c._async_update_data()
+        self.assertEqual(MojioClient.vehicles.await_count, 144)
+        self.assertEqual(MojioClient.devices.await_count, 144)
+        self.assertEqual(MojioClient.activities.await_count, 144)
+        self.assertEqual(MojioClient.trips.await_count, 4)
+
+    async def test_current_trip_id_prompts_check_once_and_older_details_do_not_replace_latest(self):
+        c = self.entry.runtime_data
+        with patch.object(c, "_request_refresh") as refresh:
+            c._handle_message({"Id": "car", "CurrentTrip": {"Id": "new"}})
+            c._handle_message({"Id": "car", "CurrentTrip": {"Id": "new", "Distance": 7}})
+            c._handle_message({"Id": "car", "Battery": {"Value": 13}})
+            refresh.assert_called_once()
+        last = MojioClient.trips.return_value[0]
+        self.vehicle["LastTripId"] = "new"
+        MojioClient.trips.return_value = Page(
+            [
+                {
+                    **last,
+                    "Id": "earlier",
+                    "StartTimestamp": "2025-12-30T10:00:00Z",
+                    "EndTimestamp": "2025-12-30T10:02:00Z",
+                }
+            ],
+            1,
+            0,
+        )
+        await c.async_refresh()
+        self.assertTrue(c.archive.status("car")["sync_error"])
+        self.assertEqual(c.data["car"].trip["Id"], "last")
+        self.vehicle["LastTripId"] = "last"
+        MojioClient.trips.return_value = Page([last], 1, 0)
+        await c.async_refresh()
+        self.assertFalse(c.archive.status("car")["sync_error"])

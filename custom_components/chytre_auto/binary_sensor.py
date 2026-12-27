@@ -10,6 +10,7 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.const import EntityCategory
 
 from .entity import CarEntity, setup_entities
+from .trip_store import ACTIVITIES
 
 PARALLEL_UPDATES = 0
 DIAGNOSTIC = EntityCategory.DIAGNOSTIC
@@ -54,6 +55,14 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class CarBinarySensor(CarEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self):
+        if self.key == "rest":
+            archive = self.coordinator.archive
+            return {
+                "poll_interval_seconds": round(self.coordinator.update_interval.total_seconds()),
+                "device_error": self.coordinator.device_error,
+                "activities_error": archive.status(ACTIVITIES)["sync_error"],
+                **archive.status(self.car_id),
+            }
         if self.key == "websocket":
             when = self.coordinator.last_silence_reconnect.get(self.car_id)
             return {"last_silence_reconnect_at": when.isoformat()} if when else None

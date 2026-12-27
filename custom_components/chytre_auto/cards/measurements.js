@@ -259,10 +259,10 @@ function counter(rows, field, clock, start, end, lower, initial) {
   const values = new Map();
   for (const row of rows) {
     if (row.state === "unavailable") continue;
-    const time = Date.parse(row.attributes?.[clock]);
     const value = row.attributes?.[field];
-    if (time >= lower && time <= end && Number.isFinite(value) && value >= 0)
-      values.set(time, value);
+    if (!Number.isFinite(value) || value < 0) continue;
+    const time = Date.parse(row.attributes[clock]);
+    if (time >= lower && time <= end) values.set(time, value);
   }
   let base = initial,
     last,

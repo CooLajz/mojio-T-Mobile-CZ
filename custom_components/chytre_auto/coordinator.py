@@ -13,15 +13,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import JSON, InvalidAuth, MojioClient, MojioError
+from .api import JSON, InvalidAuth, MojioClient, MojioError, validate_trips
 from .archive import Archive
-from .data import Car, activities_by_car, obj, timestamp
+from .data import Car, activities_by_car, coordinates, driving, number, obj, timestamp
 from .state import restore, snapshot, state_store
 from .trip_store import ACTIVITIES, HEAD
 
 DOMAIN = "chytre_auto"
 _LOGGER = logging.getLogger(__name__)
-POLL_INTERVAL = timedelta(seconds=30)
+POLL_INTERVAL = timedelta(minutes=1)
+PARKED_INTERVAL = timedelta(minutes=10)
 DETAILS_INTERVAL = timedelta(minutes=2)
 PUSH_SILENCE_SECONDS = 30
 RECONNECT_COOLDOWN_SECONDS = 300
@@ -55,6 +56,34 @@ def merge_vehicle(previous: JSON, incoming: JSON, *, partial: bool) -> JSON:
     merged = {**previous, **incoming} if partial else incoming.copy()
     for key, value in incoming.items():
         old = previous.get(key)
+        if key in ("LastModified", "LastContactTime") and timestamp(value) is None:
+            if key in previous:
+                merged[key] = old
+            else:
+                merged.pop(key, None)
+            continue
+        if partial and key in (
+            "Speed",
+            "Location",
+            "Odometer",
+            "VirtualFuelConsumption",
+            "Heading",
+        ):
+            timed = obj(value)
+            complete = (
+                coordinates(timed)[0] is not None
+                if key == "Location"
+                else (
+                    number(timed.get("Value")) is not None
+                    or number(timed.get("BaseValue")) is not None
+                )
+            )
+            if not complete or not timestamp(timed.get("Timestamp")):
+                if key in previous:
+                    merged[key] = old
+                else:
+                    merged.pop(key, None)
+                continue
         if isinstance(value, dict) and isinstance(old, dict):
             if older(value, old, "Timestamp"):
                 merged[key] = old
@@ -63,12 +92,8 @@ def merge_vehicle(previous: JSON, incoming: JSON, *, partial: bool) -> JSON:
                 field = {**old, **value}
                 if "Value" in value and "BaseValue" not in value:
                     field.pop("BaseValue", None)
-                if (
-                    key == "Heading"
-                    and "Timestamp" not in value
-                    and ("Value" in value or "BaseValue" in value)
-                ):
-                    field.pop("Timestamp", None)
+                if "BaseValue" in value and "Value" not in value:
+                    field.pop("Value", None)
                 if (
                     key == "Location"
                     and "Heading" not in value
@@ -81,12 +106,53 @@ def merge_vehicle(previous: JSON, incoming: JSON, *, partial: bool) -> JSON:
         partial
         and "CurrentTrip" not in incoming
         and (
-            obj(merged.get("ParkedState")).get("Value") is True
-            or obj(merged.get("VehicleStatus")).get("Value") == "Stopped"
+            ("ParkedState" in incoming and obj(merged.get("ParkedState")).get("Value") is True)
+            or (
+                "VehicleStatus" in incoming
+                and obj(merged.get("VehicleStatus")).get("Value") in ("Stopped", "Parked")
+            )
         )
     ):
         merged.pop("CurrentTrip", None)
     return merged
+
+
+def concurrent_snapshot(initial, latest, response):
+    """Snímku REST přidá jen pole změněná během jeho zpracování."""
+    merged = merge_vehicle(initial, response, partial=False)
+    if merged is initial:
+        return latest
+    for key in initial.keys() | latest.keys():
+        if initial.get(key) == latest.get(key):
+            continue
+        if key in ("LastModified", "LastContactTime"):
+            newer = older(latest, response, key)
+        else:
+            live, rest = obj(latest.get(key)), obj(response.get(key))
+            if timestamp(live.get("Timestamp")) and timestamp(rest.get("Timestamp")):
+                newer = older(live, rest, "Timestamp")
+            else:
+                newer = older(latest, response, "LastModified")
+        if not newer:
+            if key in latest:
+                merged[key] = latest[key]
+            else:
+                merged.pop(key, None)
+    return merged
+
+
+def current_trip_id(vehicle):
+    trip = vehicle.get("CurrentTrip")
+    return trip.get("Id") if isinstance(trip, dict) else trip
+
+
+def parked(fleet):
+    return bool(fleet) and all(
+        car.values["driving"] is False
+        and car.values["ignition"] is not True
+        and car.values["moving"] is not True
+        for car in fleet.values()
+    )
 
 
 class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
@@ -119,7 +185,74 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self.archive = Archive(hass, entry, client)
         self._trip_check = {}
         self._trip_requested = {}
-        self._activity_ids = None
+        self._finishing = {}
+        self._mismatches = {}
+        self._trip_tasks = {}
+        self._trip_cache = {}
+        self._retry_socket = asyncio.Event()
+        self._failures = 0
+        self.missing = set()
+        self.device_error = False
+
+    def _interval(self, fleet):
+        if self._failures:
+            return timedelta(
+                seconds=min(300, max(60 * 2 ** (self._failures - 1), self.client.retry_after()))
+            )
+        if not self.connected or self.missing or not parked(fleet):
+            return POLL_INTERVAL
+        # Po dojezdu se čeká jen na dokončení konkrétní jízdy.
+        upcoming = [self._trip_check.get(car, 0) - monotonic() for car in self._finishing]
+        if upcoming:
+            return timedelta(seconds=min(600, max(60, min(upcoming))))
+        return PARKED_INTERVAL
+
+    def _reschedule(self):
+        interval = self._interval(self.data)
+        if self.update_interval != interval:
+            self.update_interval = interval
+            if not self._closed and not self.hass.is_stopping and self._listeners:
+                self._schedule_refresh()
+
+    def _invalidate_trips(self, car):
+        self.archive.live_result(car, True)
+        self._trip_cache.pop(car, None)
+        self._trip_tasks.pop(car, None)
+
+    def _finish_trip(self, car, last):
+        self._finishing[car] = (last.get("Id"), 0)
+        self._trip_check[car] = 0
+        self._invalidate_trips(car)
+
+    async def recent_trips(self, car, count, *, fresh=False):
+        """Dotazy karet a koordinátoru sdílejí jen surová data jednoho vozu."""
+        if not fresh and (cached := self._trip_cache.get(car)):
+            size, expires, rows = cached
+            if expires > monotonic() and size >= count:
+                return rows[:count]
+        running = self._trip_tasks.get(car)
+        if not running or running[0] < count:
+
+            async def fetch():
+                try:
+                    async with self._trip_slots:
+                        rows = await self.client.trips(car, count)
+                        validate_trips(car, rows)
+                    if self._trip_tasks.get(car, (None, None))[1] is asyncio.current_task():
+                        self._trip_cache[car] = (count, monotonic() + 8, rows)
+                    return rows
+                finally:
+                    if self._trip_tasks.get(car, (None, None))[1] is asyncio.current_task():
+                        self._trip_tasks.pop(car, None)
+
+            task = self.config_entry.async_create_background_task(
+                self.hass, fetch(), "Načtení jízd Mojio", eager_start=False
+            )
+            self._trip_tasks[car] = (count, task)
+        else:
+            task = running[1]
+        rows = await asyncio.shield(task)
+        return rows if len(rows) <= count else rows[:count]
 
     async def async_prepare(self) -> None:
         """Při další aktivaci vystaví entity ještě před připojením k Mojio."""
@@ -128,13 +261,19 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         if stored is not None:
             fleet, self.push_times = restore(stored, self.config_entry.unique_id)
             if fleet:
+                self.missing = {
+                    car for car in fleet if stored["cars"][car].get("pending_confirmation")
+                }
                 self.async_set_updated_data(fleet)
                 return
         await self.async_config_entry_first_refresh()
 
     def _snapshot(self) -> JSON:
         self._save_pending = False
-        return snapshot(self.config_entry.unique_id, self.data, self.push_times)
+        saved = snapshot(self.config_entry.unique_id, self.data, self.push_times)
+        for car in self.missing & saved["cars"].keys():
+            saved["cars"][car]["pending_confirmation"] = True
+        return saved
 
     def _schedule_save(self) -> None:
         # Zprávy za jízdy nezapisujeme jednotlivě ani neodsouváme zápis donekonečna.
@@ -151,22 +290,47 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
     async def _last_trip(self, vehicle: JSON, previous: JSON) -> JSON:
         car = vehicle["Id"]
         self._trip_requested[car] = vehicle.get("LastTripId")
-        self._trip_check[car] = monotonic() + 120
-        async with self._trip_slots:
-            try:
-                trips = await self.client.trips(car, HEAD)
-            except InvalidAuth:
-                raise
-            except MojioError:
-                return previous
-        trip = next((t for t in trips if t.get("Completed") and not t.get("Deleted")), {})
-        if await self.archive.head(car, trips):
-            # Po dojezdu se někdy ještě doplní spotřeba nebo trasa.
-            changed = trip.get("Id") != previous.get("Id")
-            if not vehicle.get("LastTripId") or vehicle["LastTripId"] == trip.get("Id"):
-                self._trip_check[car] = monotonic() + (
-                    300 if changed or not vehicle.get("LastTripId") else 21600
-                )
+        try:
+            trips = await self.recent_trips(car, HEAD, fresh=True)
+        except InvalidAuth:
+            raise
+        except MojioError:
+            self.archive.failed(car)
+            trips = None
+        ok = trips is not None and await self.archive.head(car, trips)
+        trip = next(
+            (t for t in trips or [] if t.get("Completed") is True and not t.get("Deleted")), {}
+        )
+        changed = trip.get("Id") != previous.get("Id")
+        expected = vehicle.get("LastTripId")
+        mismatch = expected and expected != trip.get("Id")
+        if ok and mismatch and driving(vehicle, datetime.now(UTC)) is False:
+            self.archive.failed(car)
+        if not ok or mismatch:
+            failures = self._mismatches[car] = min(self._mismatches.get(car, 0) + 1, 5)
+            delay = min(1800, 120 * 2 ** (failures - 1))
+        else:
+            self._mismatches.pop(car, None)
+            delay = 300 if changed else 21600 if expected else 1800
+        if car in self._finishing:
+            last, attempts = self._finishing[car]
+            if (ok and trip and trip.get("Id") != last) or attempts >= 3:
+                self._finishing.pop(car, None)
+            else:
+                delay = (60, 120, 300)[attempts]
+                self._finishing[car] = (last, attempts + 1)
+        self._trip_check[car] = monotonic() + delay
+        if not ok:
+            return previous
+        previous_removed = any(
+            t.get("Deleted") and t.get("Id") == previous.get("Id") for t in trips
+        )
+        if not previous_removed and (
+            not trip or (changed and older(trip, previous, "StartTimestamp"))
+        ):
+            return previous
+        if not changed:
+            trip = {**previous, **trip}
         # Trasa a adresy patří jen do výslovně vyžádané odpovědi knihy jízd.
         return {
             key: value
@@ -183,18 +347,27 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
                 raise ConfigEntryAuthFailed("Přihlášený účet se změnil.")
             fleet = await self._refresh_fleet()
         except InvalidAuth:
+            self.rest_available = False
             raise ConfigEntryAuthFailed from None
         except MojioError as err:
-            if not self.data:
-                raise UpdateFailed(str(err)) from None
-            if self.rest_available:
+            if self.data and self.rest_available:
                 _LOGGER.warning("Mojio není dostupné, ponechávám poslední známá měření.")
             self.rest_available = False
+            self._failures = min(self._failures + 1, 4)
+            self.update_interval = self._interval(self.data)
+            if not self.data:
+                raise UpdateFailed(str(err)) from None
             return {key: car.expire_motion() for key, car in self.data.items()}
 
+        if self.ready.is_set() and not self.rest_available:
+            self._retry_socket.set()
         self.ready.set()
         self.rest_available = True
+        self._failures = 0
+        self.update_interval = self._interval(fleet)
         for car_id, car in fleet.items():
+            if car_id in self.missing:
+                continue
             self.archive.capture(car_id, car)
             self.archive.resume(car_id)
         self.archive.resume(ACTIVITIES)
@@ -205,9 +378,11 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
     async def _devices(self) -> dict[str, JSON] | None:
         try:
             devices = await self.client.devices()
+            self.device_error = False
         except InvalidAuth:
             raise
         except MojioError:
+            self.device_error = True
             _LOGGER.debug("Údaje adaptérů se nepodařilo obnovit.")
             return None
         return {
@@ -219,20 +394,43 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
     async def _activities(self) -> dict[str, list[JSON]] | None:
         try:
             rows = await self.client.activities(HEAD)
-            ids = tuple((a.get("Id"), a.get("Published")) for a in rows)
-            if ids != self._activity_ids and await self.archive.head(ACTIVITIES, rows):
-                self._activity_ids = ids
+            if not await self.archive.head(ACTIVITIES, rows):
+                return None
             return activities_by_car(rows)
         except InvalidAuth:
             raise
         except MojioError:
+            self.archive.failed(ACTIVITIES)
             _LOGGER.debug("Události se nepodařilo obnovit.")
             return None
 
     async def _refresh_fleet(self) -> dict[str, Car]:
         previous = self.data or {}
         vehicles = await self.client.vehicles()
-        details_due = monotonic() >= self._next_details
+        absent = previous.keys() - {v["Id"] for v in vehicles}
+        # Neočekávanou absenci ověřit při druhém úspěšném načtení.
+        deleted = getattr(self.client, "deleted_vehicles", set())
+        missing = absent - deleted - self.missing
+        if missing != self.missing:
+            self._schedule_save()
+        self.missing = missing
+        for key in absent:
+            self._invalidate_trips(key)
+            await self.archive.pause(key)
+        for v in vehicles:
+            key = v["Id"]
+            if old := previous.get(key):
+                state = merge_vehicle(old.vehicle, v, partial=False)
+                if old.values["driving"] is True and driving(state, datetime.now(UTC)) is False:
+                    self._finish_trip(key, old.trip)
+                if v.get("LastTripId") != self._trip_requested.get(key):
+                    self._mismatches.pop(key, None)
+                    self._invalidate_trips(key)
+                elif current_trip_id(state) != current_trip_id(old.vehicle) or (
+                    driving(state, datetime.now(UTC)) != old.values["driving"]
+                ):
+                    self._invalidate_trips(key)
+        details_due = monotonic() + 1 >= self._next_details
         trips = {key: car.trip for key, car in previous.items()}
         changed = [
             v
@@ -240,7 +438,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             if not self.ready.is_set()
             or v["Id"] not in previous
             or (v.get("LastTripId") and v["LastTripId"] != self._trip_requested.get(v["Id"]))
-            or monotonic() >= self._trip_check.get(v["Id"], 0)
+            or monotonic() + 1 >= self._trip_check.get(v["Id"], 0)
         ]
         devices = None
         activities = None
@@ -249,7 +447,6 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             or v.get("LastTripId") != previous[v["Id"]].vehicle.get("LastTripId")
             for v in changed
         ):
-            self._next_details = monotonic() + DETAILS_INTERVAL.total_seconds()
             devices, activities = await asyncio.gather(self._devices(), self._activities())
         if changed:
             results = await asyncio.gather(
@@ -258,16 +455,14 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             trips.update((v["Id"], t) for v, t in zip(changed, results, strict=True))
 
         # Zpráva WebSocketu mohla dorazit i během načítání doplňkových údajů.
-        fleet = {}
+        fleet = {key: previous[key].expire_motion() for key in self.missing}
         driving_ids: set[str] = set()
         for vehicle in vehicles:
             car_id = vehicle["Id"]
             old = (self.data or {}).get(car_id)
             if old:
-                if old is not previous.get(car_id) and not older(
-                    old.vehicle, vehicle, "LastModified"
-                ):
-                    vehicle = old.vehicle
+                if old is not previous.get(car_id) and car_id in previous:
+                    vehicle = concurrent_snapshot(previous[car_id].vehicle, old.vehicle, vehicle)
                 else:
                     vehicle = merge_vehicle(old.vehicle, vehicle, partial=False)
             device = old.device if old else {}
@@ -283,6 +478,24 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             if old:
                 car.keep_readings(old, source="rest")
             fleet[car_id] = old if old == car else car
+        if details_due or devices is not None or activities is not None:
+            self._next_details = (
+                monotonic()
+                + (PARKED_INTERVAL if parked(fleet) else DETAILS_INTERVAL).total_seconds()
+            )
+        if not parked(fleet):
+            self._next_details = min(
+                self._next_details, monotonic() + DETAILS_INTERVAL.total_seconds()
+            )
+        for removed in previous.keys() - fleet.keys():
+            self._invalidate_trips(removed)
+            for mapping in (
+                self._trip_requested,
+                self._trip_check,
+                self._finishing,
+                self._mismatches,
+            ):
+                mapping.pop(removed, None)
         self.push_times = {k: t for k, t in self.push_times.items() if k in fleet}
         self._last_live = {k: t for k, t in self._last_live.items() if k in fleet}
         self.last_silence_reconnect = {
@@ -325,6 +538,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
     def _set_connected(self, connected: bool) -> None:
         if self.connected != connected:
             self.connected = connected
+            self._reschedule()
             self.async_update_listeners()
 
     def _request_refresh(self) -> None:
@@ -337,25 +551,53 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         if not isinstance(car_id, str):
             return
         old = self.data.get(car_id)
-        if not old or message.get("Deleted") or not self.last_update_success:
+        if self._closed:
+            return
+        if car_id in self.missing or not self.last_update_success:
+            return
+        if not old or message.get("Deleted"):
             self._request_refresh()
             return
         vehicle = merge_vehicle(old.vehicle, message, partial=True)
-        if vehicle is old.vehicle:
+        if vehicle is old.vehicle or not any(
+            key not in ("Id", "LastModified") and vehicle.get(key) != old.vehicle.get(key)
+            for key in message
+        ):
             return
-        self.push_times[car_id] = datetime.now(UTC)
-        self._last_live[car_id] = monotonic()
         car = replace(old, vehicle=vehicle)
         car.keep_readings(old, source="websocket")
+        self.push_times[car_id] = datetime.now(UTC)
+        if any(
+            car.values[key] != old.values[key]
+            for key in (
+                "last_contact",
+                "position_time",
+                "speed_time",
+                "heading_time",
+                "status",
+                "ignition",
+                "parked",
+                "driving",
+                "odometer",
+                "rpm",
+            )
+        ):
+            self._last_live[car_id] = monotonic()
         self.archive.capture(car_id, car)
         self.data = {**self.data, car_id: car}
         self._schedule_save()
         # Zachovat termín společné kontroly i při nepřetržité jízdě jednoho auta.
         self.async_update_listeners()
-        if vehicle.get("LastTripId") != old.vehicle.get("LastTripId"):
+        changed_trip = vehicle.get("LastTripId") != old.vehicle.get("LastTripId")
+        transition = any(car.values[key] != old.values[key] for key in ("driving", "ignition"))
+        current_changed = current_trip_id(vehicle) != current_trip_id(old.vehicle)
+        if changed_trip or transition or current_changed:
+            self._invalidate_trips(car_id)
+        if old.values["driving"] is True and car.values["driving"] is False:
+            self._finish_trip(car_id, old.trip)
+        if changed_trip or transition or current_changed:
             self._next_details = 0
-            self._request_refresh()
-        elif car.values["driving"] != old.values["driving"]:
+            self._reschedule()
             self._request_refresh()
 
     async def _listen(self) -> None:
@@ -369,11 +611,14 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
                     continue
                 try:
                     data = json.loads(msg.data)
-                except ValueError:
+                except ValueError, RecursionError:
                     continue
                 for item in data if isinstance(data, list) else [data]:
                     if isinstance(item, dict):
-                        self._handle_message(item)
+                        try:
+                            self._handle_message(item)
+                        except ValueError, TypeError, OverflowError, RecursionError:
+                            _LOGGER.debug("Neplatná zpráva vozidla byla přeskočena.")
 
     async def run_socket(self) -> None:
         if not self.ready.is_set():
@@ -381,13 +626,13 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             await self.ready.wait()
         delay = 5
         while not self._closed and not self.hass.is_stopping:
-            start = monotonic()
+            self._retry_socket.clear()
             try:
                 await self._listen()
             except InvalidAuth:
                 self.config_entry.async_start_reauth(self.hass)
                 return
-            except (MojioError, aiohttp.ClientError, OSError, ValueError):
+            except MojioError, aiohttp.ClientError, OSError, ValueError:
                 _LOGGER.debug("WebSocket není dostupný, pokračuje pravidelné načítání.")
             finally:
                 was_connected = self.connected
@@ -401,11 +646,15 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
                 delay = 5
                 continue
             if was_connected:
-                await self.async_request_refresh()
-            if monotonic() - start > 60:
+                self._request_refresh()
+                if monotonic() - self._socket_opened > 60:
+                    delay = 5
+            try:
+                async with asyncio.timeout(max(delay, self.client.retry_after("socket"))):
+                    await self._retry_socket.wait()
                 delay = 5
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, 300)
+            except TimeoutError:
+                delay = min(delay * 2, 300)
 
 
 type ChytreAutoEntry = ConfigEntry[ChytreAutoCoordinator]

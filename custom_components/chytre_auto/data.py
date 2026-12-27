@@ -17,7 +17,9 @@ def obj(value: Any) -> JSON:
 
 
 def number(value: Any) -> float | None:
-    if type(value) in (float, int) and isfinite(value):
+    if (type(value) is int and value.bit_length() <= 63) or (
+        type(value) is float and isfinite(value)
+    ):
         return value
     return None
 
@@ -30,10 +32,10 @@ def timestamp(value: Any) -> datetime | None:
     if isinstance(value, str):
         try:
             parsed = datetime.fromisoformat(value)
-        except ValueError:
+            if parsed.tzinfo:
+                return parsed.astimezone(UTC)
+        except ValueError, OverflowError:
             return None
-        if parsed.tzinfo:
-            return parsed.astimezone(UTC)
     return None
 
 
@@ -45,7 +47,7 @@ def _raw_measurement(field: Any, units: dict[str, float]) -> float | None:
         unit = field.get(prefix + "Unit")
         factor = units.get(unit) if isinstance(unit, str) else None
         if value is not None and factor is not None:
-            return value * factor
+            return number(value * factor)
     return None
 
 
@@ -107,7 +109,7 @@ def trip_litres(trip: JSON) -> float | None:
 
 def duration(value: Any) -> float | None:
     """Mojio používá formát TimeSpan, u delších jízd včetně počtu dnů."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > 40:
         return None
     match = re.fullmatch(r"(?:(\d+)\.)?(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)", value)
     if not match:
@@ -260,7 +262,7 @@ class Car:
     def __post_init__(self) -> None:
         self.values = self.readings(datetime.now(UTC))
 
-    def expire_motion(self) -> "Car":
+    def expire_motion(self) -> Car:
         """Při výpadku služby nesmí starý kladný stav udržovat auto v pohybu."""
         now = datetime.now(UTC)
         expired = {}
@@ -274,7 +276,7 @@ class Car:
         car.values = {**self.values, **expired}
         return car
 
-    def keep_readings(self, previous: "Car", *, source: str) -> None:
+    def keep_readings(self, previous: Car, *, source: str) -> None:
         """Doplní chybějící údaje, ale nesmíchá různé jízdy ani časy měření."""
         old, new = previous.expire_motion().values, self.values
 
@@ -282,7 +284,11 @@ class Car:
         def older_measurement(key: str) -> bool:
             return new[key] is not None and old[key] is not None and new[key] < old[key]
 
-        if new["latitude"] is None or older_measurement("position_time"):
+        if (
+            new["latitude"] is None
+            or older_measurement("position_time")
+            or (new["position_time"] is None and old["position_time"] is not None)
+        ):
             for key in ("latitude", "longitude", "position_time", "accuracy", "altitude"):
                 new[key] = old[key]
         if (

@@ -9,14 +9,14 @@ from homeassistant.components.device_tracker import (
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
-from .api import MojioError
+from .api import InvalidAuth, MojioError
 from .archive import counters
 from .data import (
     timestamp,
     trip_details,
 )
 from .entity import CarEntity, setup_entities
-from .trip_store import period_bounds
+from .trip_store import ACTIVITIES, period_bounds
 
 PARALLEL_UPDATES = 0
 
@@ -76,7 +76,12 @@ class CarTracker(CarEntity, TrackerEntity):
             raise HomeAssistantError("Vozidlo není dostupné.")
         archive = self.coordinator.archive
         result = await archive.read(method, self.car_id, *args)
+        if not self.available:
+            raise HomeAssistantError("Vozidlo není dostupné.")
         result["online"] = self.coordinator.rest_available
+        result.update(
+            archive.status(ACTIVITIES if method == archive.store.activities else self.car_id)
+        )
         return result
 
     async def async_get_consumption(self, limit, offset, period, min_km):
@@ -112,12 +117,31 @@ class CarTracker(CarEntity, TrackerEntity):
             self.car_id, dt_util.now(), days, known_key, viewport, zoom, layer
         )
 
-    async def async_get_trip_history(self, trip_start, live=False):
+    async def async_resync_trips(self, period):
+        self._check_account()
+        try:
+            bounds = period_bounds(period, dt_util.now().tzinfo)
+        except ValueError, OverflowError:
+            raise HomeAssistantError(
+                "Zadejte den ve formátu RRRR-MM-DD nebo měsíc ve formátu RRRR-MM."
+            ) from None
+        await self.coordinator.archive.resync(self.car_id, bounds)
+
+    async def async_get_trip_history(
+        self, trip_start, live=False, trip_id=None, include_polyline=False, since=None
+    ):
         when = timestamp(trip_start)
         if not when:
             raise HomeAssistantError("Zadejte čas zahájení jízdy včetně časového pásma.")
+        after = timestamp(since)
+        if since is not None and (not live or after is None):
+            raise HomeAssistantError(
+                "Čas doplnění zadejte včetně časového pásma pouze pro živou jízdu."
+            )
         await self.coordinator.archive.flush()
-        return await self._read(self.coordinator.archive.store.history, when, live)
+        return await self._read(
+            self.coordinator.archive.store.history, when, live, trip_id, include_polyline, after
+        )
 
     async def async_get_trips(
         self,
@@ -129,26 +153,41 @@ class CarTracker(CarEntity, TrackerEntity):
         period=None,
         consumption_min_km=None,
         min_km=None,
+        known_key=None,
     ):
         try:
             bounds = period_bounds(period, dt_util.now().tzinfo) if period is not None else None
-        except (ValueError, OverflowError):
+        except ValueError, OverflowError:
             raise HomeAssistantError(
                 "Zadejte den ve formátu RRRR-MM-DD nebo měsíc ve formátu RRRR-MM."
             ) from None
         car = self.coordinator.data.get(self.car_id)
         current = car.vehicle.get("CurrentTrip") if car else None
-        if (
+        local = (
             completed_only
             or bounds is not None
             or consumption_min_km is not None
             or min_km is not None
             or offset
             or not self.coordinator.rest_available
-            or not (current or self.values.get("driving"))
-        ):
-            return await self._read(
-                self.coordinator.archive.store.trips,
+            or not car
+            or car.expire_motion().values.get("driving") is not True
+        )
+        if not local:
+            self._check_account()
+            try:
+                trips = await self.coordinator.recent_trips(self.car_id, limit)
+                self._check_account()
+                self.coordinator.archive.live_result(self.car_id, True)
+            except InvalidAuth:
+                self.coordinator.config_entry.async_start_reauth(self.hass)
+                raise HomeAssistantError("Obnovte přihlášení k Mojio.") from None
+            except MojioError:
+                local = True
+                self.coordinator.archive.live_result(self.car_id, False)
+        if local:
+            archive = self.coordinator.archive
+            query = (
                 limit,
                 offset,
                 include_route,
@@ -157,11 +196,31 @@ class CarTracker(CarEntity, TrackerEntity):
                 consumption_min_km,
                 min_km,
             )
-        self._check_account()
-        try:
-            trips = await self.coordinator.client.trips(self.car_id, limit)
-        except MojioError as err:
-            raise HomeAssistantError("Knihu jízd se nepodařilo načíst.") from err
+            revision = archive.revision(self.car_id)
+            key = f"{revision}/{query}"
+            if completed_only and known_key == key:
+                return {**await self._read(archive.store.status), "key": key, "unchanged": True}
+            result = await self._read(
+                archive.store.trips,
+                limit,
+                offset,
+                include_route,
+                include_polyline,
+                bounds,
+                consumption_min_km,
+                min_km,
+            )
+            result["key"] = key
+            # Souběžný zápis mohl změnit jízdu mezi čtením SQLite a návratem
+            # do smyčky HA. Starší stránce nesmíme přiřadit klíč nové trasy.
+            if (
+                completed_only
+                and not include_route
+                and not include_polyline
+                and revision == archive.revision(self.car_id)
+            ):
+                archive.mark_details(self.car_id, result["trips"])
+            return result
         if isinstance(current, dict):
             current = current.get("Id")
         records = []
@@ -169,6 +228,7 @@ class CarTracker(CarEntity, TrackerEntity):
             if trip.get("Deleted"):
                 continue
             record = trip_details(trip, include_route, include_polyline=include_polyline)
+            record["trip_id"] = trip.get("Id")
             if current and current == trip.get("Id") and not record["completed"]:
                 record["active"] = True
             records.append(record)

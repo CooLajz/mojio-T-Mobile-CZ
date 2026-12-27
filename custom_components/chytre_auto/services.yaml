@@ -37,6 +37,9 @@ get_trips:
           step: 0.1
           mode: box
           unit_of_measurement: km
+    known_key:
+      selector:
+        text:
     completed_only:
       default: false
       selector:
@@ -138,6 +141,17 @@ get_distance:
           max: 12000
           mode: box
 
+resync_trips:
+  target:
+    entity:
+      integration: chytre_auto
+      domain: device_tracker
+  fields:
+    period:
+      required: true
+      selector:
+        text:
+
 get_trip_history:
   target:
     entity:
@@ -146,6 +160,16 @@ get_trip_history:
   fields:
     trip_start:
       required: true
+      selector:
+        text:
+    trip_id:
+      selector:
+        text:
+    include_polyline:
+      default: false
+      selector:
+        boolean:
+    since:
       selector:
         text:
     live:

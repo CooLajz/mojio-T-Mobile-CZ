@@ -23,7 +23,13 @@ import {
   tripsFrom,
   positionAt,
 } from "../custom_components/chytre_auto/cards/measurements.js";
-import { subscribe, related, PeriodFeed } from "../custom_components/chytre_auto/cards/feed.js";
+import {
+  subscribe,
+  related,
+  PeriodFeed,
+  checkTripEnd,
+  available,
+} from "../custom_components/chytre_auto/cards/feed.js";
 import {
   litres,
   fuelSummary,
@@ -181,8 +187,7 @@ test("Sdílení jedné žádosti pro karty vozu, stará odpověď nepřepíše n
     await feed.load();
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].service_data, {
-      limit: 50,
-      include_polyline: true,
+      limit: 10,
       completed_only: true,
       offset: 0,
     });
@@ -711,7 +716,10 @@ test("Graf využije přidělenou výšku a zachová vodorovnou osu i rychlostní
     feed: {
       current: trip,
       trips: [trip],
-      samples: [{ time: start, v: 50 }, { time: start + 10000, v: 100 }],
+      samples: [
+        { time: start, v: 50 },
+        { time: start + 10000, v: 100 },
+      ],
     },
     speedLimit: 80,
   };
@@ -1000,7 +1008,14 @@ test("Kliknutí nastaví čas na trase přehrávání i bez rychlosti a nepřemo
     {
       time: start,
       point: [0, 0],
-      path: { points: [[0, 0], [100, 0], [100, 100]], fractions: [0, 0.4, 1] },
+      path: {
+        points: [
+          [0, 0],
+          [100, 0],
+          [100, 100],
+        ],
+        fractions: [0, 0.4, 1],
+      },
     },
     { time: start + 10000, point: [100, 100] },
     { time: start + 61000, point: [250, 100] },
@@ -1050,7 +1065,10 @@ test("Pohyb po šedém úseku zachová průběžný čas z GPS a ponechá rychlo
   assert.ok(speedGapAt(samples, start + 500));
   assert.equal(speedGapAt(samples, start + 80000), null);
   assert.equal(playbackSampleAt(positions, samples, start + 500).v, undefined);
-  assert.equal(playbackSampleAt([positions[0], positions.at(-1)], samples, start + 40000).mapPoint, undefined);
+  assert.equal(
+    playbackSampleAt([positions[0], positions.at(-1)], samples, start + 40000).mapPoint,
+    undefined,
+  );
 
   let hover;
   const map = Object.assign(Object.create(TripMap.prototype), {
@@ -1404,10 +1422,9 @@ test("Sloupec spotřeby předá knize stejného vozu jen období", async () => {
     await feed.load();
     assert.deepEqual(calls.at(-1), {
       entity: id,
-      limit: 50,
+      limit: 10,
       offset: 0,
       completed_only: true,
-      include_polyline: true,
       period: "2026-03-29",
       min_km: 0.1,
     });
@@ -1728,4 +1745,688 @@ test("Kniha, graf a živá karta sdílejí jízdu a po dojezdu navážou na arch
     feed.detach(chart);
     dedicated.feed?.detach?.(dedicated);
   }
+});
+
+test("Kniha stáhne pouze viditelný seznam a trasu vybrané jízdy, při shodě jen stav", async () => {
+  const id = "device_tracker.auto",
+    calls = [];
+  const hass = {
+    callWS: async (q) => {
+      calls.push(q);
+      const data =
+        q.service === "get_trip_history"
+          ? { samples: [], polyline: "_p~iF~ps|U_ulLnnqC_mqNvxq`@" }
+          : q.service_data.known_key
+            ? { key: "a", unchanged: true, sync_error: true }
+            : { key: "a", trips: [{ ...record(0, 10, 6), trip_id: "jizda" }] };
+      return { response: { [id]: data } };
+    },
+  };
+  const card = { kind: "jizdy", count: 5, hass, render() {} };
+  const feed = subscribe(card, id);
+  try {
+    await feed.load();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls[0].service_data, { limit: 5, completed_only: true, offset: 0 });
+    assert.equal(calls[1].service_data.trip_id, "jizda");
+    assert.equal(calls[1].service_data.include_polyline, true);
+    assert.equal(feed.route.length, 3);
+    const route = feed.route;
+    await feed.load();
+    assert.equal(calls[2].service_data.known_key, "a");
+    assert.equal(calls.length, 3);
+    assert.equal(feed.route, route);
+    assert.equal(feed.sync_error, true);
+  } finally {
+    feed.detach(card);
+  }
+});
+
+test("Živá karta opraví chybu archivu i bez další zprávy a po probuzení doplní jen mezeru", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const id = "device_tracker.auto",
+    requests = [];
+  const hass = {
+    states: { [id]: row(90, 20, 14.01) },
+    callWS: async (q) => {
+      if (q.service === "get_trips")
+        return { response: { [id]: { trips: [{ active: true, trip_start: iso(0) }] } } };
+      requests.push(q.service_data);
+      if (requests.length === 1) throw Error();
+      return stored(id, requests.length === 2 ? [row(1, 10, 14)] : [row(135, 25, 14.02)]);
+    },
+  };
+  const live = new LiveTrack(hass, id, { last_changed: iso(0) });
+  try {
+    await live.open();
+    assert.equal(live.partial, false);
+    assert.equal(live.historyError, true);
+    t.mock.timers.tick(30000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(live.historyError, false);
+    assert.equal(requests.length, 2);
+    hass.states[id] = row(180, 30, 14.03);
+    live.update();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(requests[2].since, iso(45));
+    assert.deepEqual(
+      live.samples.map((s) => s.v),
+      [10, 20, 25, 30],
+    );
+  } finally {
+    live.detach();
+  }
+  t.mock.timers.tick(120000);
+  assert.equal(requests.length, 3);
+});
+
+test("Průběžný výpočet dlouhé jízdy zachová stejná měření i po zpětné opravě", () => {
+  const live = new LiveTrack({}, "auto", { last_changed: iso(0) });
+  const rows = Array.from({ length: 300 }, (_, i) => row(i, i % 75, 14 + i / 10000));
+  const end = start + 400000;
+  const check = () => {
+    const actual = live.measure(rows, end, rows.at(-1)),
+      expected = measurements(rows, { start, end });
+    assert.deepEqual(actual.positions, expected.positions);
+    assert.deepEqual(actual.samples, expected.samples);
+  };
+  check();
+  const cached = live.prefix;
+  assert.ok(cached);
+  rows.push(row(300, 45, 14.03));
+  check();
+  assert.equal(live.prefix, cached);
+  rows.push(row(2, 89, 14.0003));
+  check();
+  assert.notEqual(live.prefix, cached);
+});
+
+test("Neúspěšná dlaždice se obnovuje jen dokud zůstává viditelná", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const before = globalThis.Image;
+  globalThis.Image = class {
+    remove() {}
+  };
+  let calls = 0;
+  const view = Object.assign(Object.create(TripMap.prototype), {
+    card: {
+      hass: {
+        fetchWithAuth: async () => {
+          calls++;
+          return { ok: false };
+        },
+      },
+    },
+    error: { hidden: true },
+    images: new Map(),
+    draw() {},
+  });
+  const key = "9/1/1";
+  try {
+    await view.load(key);
+    t.mock.timers.tick(500);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(view.error.hidden, false);
+    t.mock.timers.tick(5000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls, 3);
+    view.drop(key);
+    t.mock.timers.tick(120000);
+    assert.equal(calls, 3);
+    assert.equal(view.error.hidden, true);
+  } finally {
+    if (before === undefined) delete globalThis.Image;
+    else globalThis.Image = before;
+  }
+});
+
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+test("Nedostupný senzor a stejné časy v různých zónách nejsou další dojezd", () => {
+  let calls = 0;
+  const feed = {
+    refreshList() {
+      calls++;
+    },
+  };
+  for (const value of [undefined, iso(0), "unavailable", "unknown", "2026-03-29T01:58:00+01:00"])
+    checkTripEnd(feed, value);
+  assert.equal(calls, 0);
+  checkTripEnd(feed, iso(120));
+  checkTripEnd(feed, iso(120));
+  assert.equal(calls, 1);
+});
+
+test("Souhrn čte jen konec jízdy a cizí tracker odmítne i heatmapa", () => {
+  const { hass, entity } = liveCard();
+  hass.entities.end = { ...hass.entities.trip, entity_id: "end", translation_key: "trip_end" };
+  hass.states.end = { state: iso(0) };
+  const reads = [];
+  hass.states = new Proxy(hass.states, {
+    get(o, k) {
+      reads.push(k);
+      return o[k];
+    },
+  });
+  assert.equal(related(hass, entity, ["trip_end"]).trip_end.state, iso(0));
+  assert.deepEqual(reads, ["end"]);
+  assert.ok(available(hass, entity));
+  hass.entities[entity].platform = "other";
+  assert.equal(available(hass, entity), false);
+});
+
+test("Náhled nemění filtr, limit ani časovač ostatních karet a pozdní odpověď nepřidá obnovu", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start });
+  const id = "device_tracker.poloha";
+  const calls = [];
+  const hass = {
+    connection: {},
+    callWS: async ({ service_data }) => {
+      calls.push(service_data);
+      await settled();
+      return { response: { [id]: { trips: [], complete: true } } };
+    },
+  };
+  const book = { kind: "jizdy", hass, count: 10, minimum: 0, render() {} };
+  const feed = subscribe(book, id);
+  await feed.load();
+  for (let i = 0; i < 3; i++) {
+    const preview = { ...book, preview: true, minimum: 1, speedLimit: 90 };
+    const temp = subscribe(preview, id);
+    assert.notEqual(temp, feed);
+    assert.equal(feed.minimum, 0);
+    assert.equal(feed.bookLimit, null);
+    temp.detach(preview);
+    const second = { ...book, minimum: 0.1 };
+    subscribe(second, id);
+    t.mock.timers.tick(1);
+    await settled();
+    feed.detach(second);
+    await settled();
+  }
+  const before = calls.length;
+  t.mock.timers.tick(120001);
+  await settled();
+  assert.equal(calls.length, before + 1);
+  feed.detach(book);
+  t.mock.timers.tick(240000);
+  assert.equal(calls.length, before + 1);
+});
+
+test("Skrytí poslední karty zachová filtr a výběr, návrat sloučí obnovu", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start + 100000 });
+  const id = "device_tracker.poloha",
+    calls = [];
+  const hass = {
+    connection: {},
+    callWS: async ({ service, service_data: p }) => {
+      calls.push(service);
+      const data =
+        service === "get_distance"
+          ? { periods: [{ start: "2026-03-29" }], complete: true }
+          : service === "get_trip_history"
+            ? { samples: [] }
+            : p.known_key
+              ? { key: "one", unchanged: true, complete: true }
+              : {
+                  trips: [{ ...record(0, 42, 6), history_key: "trip" }],
+                  complete: true,
+                  key: "one",
+                };
+      return { response: { [id]: data } };
+    },
+  };
+  const book = { kind: "jizdy", hass, entity: id, minimum: 1, active: true, render() {} };
+  const chart = { kind: "rychlost", hass, entity: id, active: true, render() {} };
+  const km = { kind: "kilometry", period: "day", hass, entity: id, active: true, render() {} };
+  const feed = subscribe(book, id);
+  subscribe(chart, id);
+  const summary = subscribe(km, id);
+  await summary.load();
+  summary.togglePeriod("2026-03-29");
+  await settled();
+  const current = feed.current;
+  calls.length = 0;
+  km.active = false;
+  summary.suspend();
+  book.active = false;
+  feed.suspend();
+  assert.equal(feed.filter.key, "2026-03-29");
+  assert.equal(feed.minimum, 1);
+  assert.ok(feed.active);
+  chart.active = false;
+  feed.suspend();
+  t.mock.timers.tick(240000);
+  assert.deepEqual(calls, []);
+  book.active = chart.active = km.active = true;
+  feed.resume();
+  feed.resume();
+  summary.resume();
+  t.mock.timers.tick(1);
+  await settled();
+  assert.deepEqual(calls.sort(), ["get_distance", "get_trips"]);
+  assert.equal(feed.current, current);
+  assert.equal(summary.selectedPeriod, "2026-03-29");
+  feed.detach(chart);
+  feed.detach(book);
+  summary.detach();
+});
+
+test("Samostatná rychlost má funkční přechod na další i předchozí stránku", async () => {
+  const id = "device_tracker.poloha",
+    calls = [];
+  const hass = {
+    callWS: async ({ service, service_data: p }) => {
+      if (service === "get_trip_history") return stored(id, []);
+      calls.push([p.offset, p.limit]);
+      return {
+        response: {
+          [id]: { trips: [record(p.offset ? 0 : 120, 1, 6)], more: !p.offset, complete: true },
+        },
+      };
+    },
+  };
+  const chart = { kind: "rychlost", hass, fmt: formatter(hass), render() {} };
+  const feed = (chart.feed = subscribe(chart, id));
+  try {
+    await feed.load();
+    await settled();
+    assert.doesNotMatch(graph(chart), /data-action="back" disabled/);
+    await feed.load(1);
+    await settled();
+    assert.doesNotMatch(graph(chart), /data-action="next" disabled/);
+    assert.match(graph(chart), /data-action="back" disabled/);
+    assert.deepEqual(calls, [
+      [0, 1],
+      [1, 1],
+    ]);
+  } finally {
+    feed.detach(chart);
+  }
+});
+
+test("Změna jiného záznamu nepřeruší přehrávání, oprava detailu se načte", async () => {
+  let historyKey = "detail-a",
+    requests = 0,
+    revision = 0;
+  const id = "device_tracker.car";
+  const card = {
+    kind: "jizdy",
+    render() {},
+    highlight() {},
+    hass: {
+      callWS: async ({ service }) => {
+        if (service === "get_trip_history") {
+          requests++;
+          return stored(id, [row(1, 10, 14), row(10, 20, 14.01)]);
+        }
+        return {
+          response: {
+            [id]: {
+              trips: [{ ...record(0, 5, 6), trip_id: "a", history_key: historyKey }],
+              key: String(++revision),
+            },
+          },
+        };
+      },
+    },
+  };
+  const feed = subscribe(card, id);
+  try {
+    await feed.load();
+    await settled();
+    feed.seek(start + 5000);
+    await feed.load();
+    await settled();
+    assert.equal(requests, 1);
+    assert.equal(feed.playhead, start + 5000);
+    historyKey = "detail-b";
+    await feed.load();
+    await settled();
+    assert.equal(requests, 2);
+  } finally {
+    feed.detach(card);
+  }
+});
+
+test("Dlouhá trasa zachová návaznost na hranici, mezeru GPS i opravu vzorku", () => {
+  const live = new LiveTrack({}, "auto", { last_changed: iso(0) });
+  const rows = Array.from({ length: 400 }, (_, i) => row(i, i % 100, 14 + i / 10000));
+  for (let i = 100; i < 168; i++) delete rows[i].attributes.latitude;
+  for (let i = 302; i < 310; i++) delete rows[i].attributes.speed_kmh;
+  const check = () => {
+    const options = { start, end: start + 600000 };
+    const data = live.measure(rows, options.end, rows.at(-1)),
+      all = measurements(rows, options);
+    const actual = live.recorded(data.positions, data.samples),
+      expected = recordedRoute(all.positions, all.samples);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(timeline(data.samples, actual.lines), timeline(all.samples, expected.lines));
+    return actual;
+  };
+  const a = check();
+  rows.push(row(400, 42, 14.04));
+  const b = check();
+  assert.equal(b.lines[0], a.lines[0]);
+  rows.push(row(3, 77, 14.0003));
+  assert.notEqual(check().lines[0], b.lines[0]);
+});
+
+test("Živá trasa se uspí až po posledním odběrateli a nedopočítává geometrii při změně spotřeby", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start + 120000 });
+  const card = liveCard();
+  const { hass, entity } = card;
+  const second = { ...card };
+  let calls = 0;
+  hass.states.trip = { state: "on", last_changed: iso(0) };
+  hass.states[entity] = row(30, 40, 14.01);
+  hass.callWS = async ({ service }) => {
+    calls++;
+    return service === "get_trips"
+      ? { response: { [entity]: { trips: [{ active: true, trip_start: iso(0) }] } } }
+      : stored(entity, [row(10, 20, 14)]);
+  };
+  updateLive(card);
+  updateLive(second);
+  await settled();
+  const live = card.feed,
+    route = live.route;
+  assert.equal(second.feed, live);
+  assert.equal(calls, 2);
+  live.sync(hass, 6);
+  assert.equal(live.route, route);
+  card.active = false;
+  live.suspendIfIdle();
+  assert.ok(!live.suspended);
+  second.active = false;
+  live.suspendIfIdle();
+  t.mock.timers.tick(240000);
+  await settled();
+  assert.equal(calls, 2);
+  hass.states[entity] = row(350, 62, 14.05);
+  card.active = true;
+  updateLive(card);
+  t.mock.timers.tick(1);
+  await settled();
+  assert.equal(live.v, 62);
+  assert.equal(calls, 4);
+  live.detach(card);
+  live.detach(second);
+});
+
+test("Náhled sdílí pouze živá měření, zprávy GPS nepřekreslí sloupce spotřeby", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start + 120000 });
+  const { hass, entity } = liveCard();
+  const driving = (hass.states.trip = { state: "on", last_changed: iso(0) });
+  hass.states[entity] = row(30, 40, 14.01);
+  const calls = [];
+  hass.callWS = async ({ service }) => {
+    calls.push(service);
+    return service === "get_trips"
+      ? { response: { [entity]: { trips: [{ active: true, trip_start: iso(0) }] } } }
+      : stored(entity, [row(10, 20, 14)]);
+  };
+  let columns = 0;
+  const book = { kind: "jizdy", hass, render() {} };
+  const preview = { ...book, preview: true, speedLimit: 50 };
+  const consumption = {
+    kind: "spotreba",
+    period: "trip",
+    hass,
+    render() {
+      columns++;
+    },
+  };
+  const feed = subscribe(book, entity);
+  const demo = subscribe(preview, entity);
+  subscribe(consumption, entity);
+  try {
+    feed.syncLive(driving, NaN);
+    demo.syncLive(driving, NaN);
+    await settled();
+    assert.deepEqual(calls, ["get_trips", "get_trip_history"]);
+    assert.notEqual(demo, feed);
+    assert.equal(demo.liveEntry.track, feed.liveEntry.track);
+    await feed.select(feed.liveEntry);
+    assert.equal(columns, 1);
+    assert.equal(demo.current, null);
+    hass.states[entity] = row(40, 45, 14.02);
+    demo.syncLive(driving, NaN);
+    feed.syncLive(driving, NaN);
+    assert.equal(feed.current.speed, 45);
+    assert.equal(columns, 1);
+  } finally {
+    demo.detach(preview);
+    feed.detach(book);
+    feed.detach(consumption);
+  }
+});
+
+test("Opožděná odpověď souhrnu po uspání nemění obsah a nenastaví časovač", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const entity = "device_tracker.car";
+  let resolve,
+    calls = 0;
+  const card = {
+    kind: "spotreba",
+    period: "day",
+    entity,
+    hass: {
+      callWS: () => {
+        calls++;
+        return new Promise((done) => (resolve = done));
+      },
+    },
+    render() {
+      assert.fail("skrytý souhrn");
+    },
+  };
+  const summary = subscribe(card, entity);
+  const first = summary.load();
+  card.active = false;
+  summary.suspend();
+  resolve({ response: { [entity]: { periods: [{ start: "2026-03-29" }], complete: true } } });
+  await first;
+  t.mock.timers.tick(240000);
+  assert.equal(calls, 1);
+  assert.equal(summary.current, undefined);
+  summary.detach();
+});
+
+test("Při přechodu na starší stránku se zastaví živé dotazy, po návratu pokračují", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start + 120000 });
+  const card = liveCard();
+  card.kind = "jizdy";
+  card.render = () => {};
+  const { hass, entity } = card;
+  let liveCalls = 0;
+  hass.callWS = async ({ service, service_data: p }) => {
+    if (service === "get_trip_history") return stored(entity, []);
+    if (!p.completed_only) liveCalls++;
+    return {
+      response: {
+        [entity]: p.completed_only
+          ? { trips: [record(p.offset ? -600 : -300, 2, 6)], complete: true }
+          : { trips: [{ active: true, trip_start: iso(0) }] },
+      },
+    };
+  };
+  const feed = subscribe(card, entity);
+  try {
+    feed.syncLive({ state: "on", last_changed: iso(0) }, NaN);
+    await feed.load();
+    await settled();
+    assert.equal(liveCalls, 1);
+    await feed.load(10);
+    await settled();
+    t.mock.timers.tick(180000);
+    await settled();
+    assert.equal(liveCalls, 1);
+    await feed.load(0);
+    await settled();
+    t.mock.timers.tick(1);
+    await settled();
+    assert.equal(liveCalls, 2);
+  } finally {
+    feed.detach(card);
+  }
+});
+
+test("Odpojení mapy během přehrávání ponechá Spotřebě výběr bez dalších snímků", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const before = globalThis.cancelAnimationFrame;
+  let cancelled;
+  globalThis.cancelAnimationFrame = (id) => (cancelled = id);
+  const hass = { connection: {} };
+  const book = { kind: "jizdy", hass, render() {} };
+  const gas = { kind: "spotreba", period: "trip", hass, render() {} };
+  const feed = subscribe(book, "car");
+  subscribe(gas, "car");
+  try {
+    feed.current = record(0, 20, 4);
+    feed.playing = true;
+    feed.frame = 47;
+    feed.playhead = start + 1000;
+    feed.detach(book);
+    assert.equal(cancelled, 47);
+    assert.equal(feed.playing, false);
+    assert.equal(feed.current.trip_distance, 20);
+    assert.equal(feed.playhead, start + 1000);
+  } finally {
+    feed.detach(gas);
+    if (before === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = before;
+  }
+});
+
+test("Skrytí sekce, záložky a dialog zastavují práci jen dotčených karet", async (t) => {
+  const previous = {};
+  for (const key of ["HTMLElement", "document", "IntersectionObserver"])
+    previous[key] = globalThis[key];
+  const doc = (globalThis.document = Object.assign(new EventTarget(), { hidden: false }));
+  globalThis.HTMLElement = class {
+    isConnected = true;
+  };
+  globalThis.IntersectionObserver = class {
+    constructor(onChange) {
+      this.notify = onChange;
+    }
+    observe() {}
+    disconnect() {}
+    set(visible) {
+      this.notify(
+        [
+          {
+            isIntersecting: visible,
+            intersectionRatio: visible ? 1 : 0,
+            boundingClientRect: { width: 300 },
+          },
+        ],
+        this,
+      );
+    }
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  const { VisibleCard } = await import("../custom_components/chytre_auto/cards/activity.js");
+  class Demo extends VisibleCard {
+    events = [];
+    suspend() {
+      this.events.push("sleep");
+    }
+    resume() {
+      this.events.push("wake");
+    }
+    release() {
+      this.events.push("release");
+    }
+  }
+  const main = new Demo(),
+    map = new Demo();
+  for (const card of [main, map]) {
+    card.connectedCallback();
+    card.intersection.set(false);
+    assert.deepEqual(card.events, []);
+    card.intersection.set(true);
+    card.intersection.set(true);
+  }
+  map.setDialog(true);
+  assert.deepEqual(main.events, ["wake", "sleep"]);
+  assert.deepEqual(map.events, ["wake"]);
+  doc.hidden = true;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(map.events, ["wake", "sleep"]);
+  map.setDialog(false);
+  main.intersection.set(false);
+  doc.hidden = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(main.events, ["wake", "sleep"]);
+  assert.deepEqual(map.events, ["wake", "sleep", "wake"]);
+  const old = main.intersection;
+  for (const card of [main, map]) {
+    card.isConnected = false;
+    card.disconnectedCallback();
+  }
+  old.set(true);
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(main.events, ["wake", "sleep", "release"]);
+  assert.deepEqual(map.events, ["wake", "sleep", "wake", "release"]);
+});
+
+test("Skrytá heatmapa odmítne opožděný výsledek, beze změny klíče nekreslí znovu", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start });
+  if (!globalThis.HTMLElement) {
+    globalThis.HTMLElement = class {};
+    t.after(() => {
+      delete globalThis.HTMLElement;
+    });
+  }
+  const { HeatmapCard } = await import("../custom_components/chytre_auto/cards/heatmap.js");
+  const { hass, entity } = liveCard();
+  let resolve,
+    renders = 0,
+    calls = 0;
+  hass.callWS = () => {
+    calls++;
+    return new Promise((done) => (resolve = done));
+  };
+  const heat = Object.assign(Object.create(HeatmapCard.prototype), {
+    _hass: hass,
+    entity,
+    days: 30,
+    active: true,
+    status: {},
+    render() {
+      renders++;
+    },
+  });
+  const reply = (data) =>
+    resolve({ response: { [entity]: { key: "one", updated: iso(0), ...data } } });
+  const first = heat.refresh();
+  heat.active = false;
+  heat.suspend();
+  reply({});
+  await first;
+  t.mock.timers.tick(120000);
+  assert.equal(heat.feed, undefined);
+  assert.equal(calls, 1);
+  assert.equal(renders, 0);
+  heat.active = true;
+  const next = heat.refresh();
+  reply({ bounds: { routes: [0, 0, 1, 1] } });
+  await next;
+  const again = heat.refresh();
+  reply({ unchanged: true });
+  await again;
+  assert.equal(renders, 1);
+  assert.ok(heat.feed.bounds.routes);
+  const updated = heat.refresh();
+  reply({ unchanged: true, pending: true });
+  await updated;
+  assert.equal(renders, 2);
+  heat.suspend();
 });

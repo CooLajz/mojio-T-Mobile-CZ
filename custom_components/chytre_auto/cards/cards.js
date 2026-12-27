@@ -1,4 +1,4 @@
-import { subscribe, related, vehicles } from "./feed.js";
+import { subscribe, related, vehicles, available, checkTripEnd } from "./feed.js";
 import {
   overview,
   graph,
@@ -17,7 +17,7 @@ import {
   speedGapAt,
 } from "./measurements.js";
 import { styles } from "./styles.js";
-import { TripMap } from "./map.js";
+import { VisibleCard } from "./activity.js";
 import { HeatmapCard } from "./heatmap.js";
 import { liveView, syncDrive, updateLive } from "./live.js";
 
@@ -79,6 +79,9 @@ class Editor extends HTMLElement {
       });
       this.append(this.form);
     }
+    this.form.hass = this._hass;
+    if (this.formConfig === this.config) return;
+    this.formConfig = this.config;
     const kind = this.config.type.split("-").at(-1);
     const scaleMode = this.config.speed_scale ?? "fixed";
     const limitDays = kind === "heatmap" && this.config.limit_days !== false;
@@ -141,7 +144,6 @@ class Editor extends HTMLElement {
         name: "min_km",
         selector: { number: { min: 0, max: 10000, step: 0.1, mode: "box" } },
       });
-    this.form.hass = this._hass;
     if (this.kind !== kind || this.scaleMode !== scaleMode || this.limitDays !== limitDays) {
       this.kind = kind;
       this.scaleMode = scaleMode;
@@ -162,7 +164,17 @@ class Editor extends HTMLElement {
   }
 }
 
-class AutoCard extends HTMLElement {
+const overviewKeys = [
+  "driving",
+  "parked",
+  "parked_since",
+  "trip_end",
+  "ignition",
+  "battery",
+  "virtual_consumption",
+];
+
+class AutoCard extends VisibleCard {
   static getConfigElement() {
     return document.createElement("chytre-auto-editor");
   }
@@ -181,7 +193,7 @@ class AutoCard extends HTMLElement {
     root.innerHTML = `<style>${styles}</style><ha-card><div class="content ${this.kind}"></div></ha-card>`;
     this.content = root.querySelector(".content");
     this.resize = new ResizeObserver(() => {
-      if (!this.clientWidth) return;
+      if (!this.active || !this.clientWidth || this.map?.large) return;
       const graph = this.content.querySelector(".chart");
       if (
         this.width !== this.clientWidth ||
@@ -195,6 +207,8 @@ class AutoCard extends HTMLElement {
       if (key === "minimum" || key === "count") {
         this[key] = Number(e.target.value);
         if (key === "minimum" && this.period !== "trip") this.feed?.load();
+        else if (key === "count" && this.feed?.pageSize > this.feed?.requestedSize)
+          this.feed.load();
         else this.render();
       }
     });
@@ -242,10 +256,22 @@ class AutoCard extends HTMLElement {
         throw new Error("Zadejte maximum stupnice od 1 do 999 km/h.");
     }
     const summary = isSummaryCard(this.kind);
-    const period = config.period ?? "day";
+    const period =
+      summary &&
+      this.config &&
+      this.config.entity === config.entity &&
+      this.config?.period === config.period
+        ? this.period
+        : (config.period ?? "day");
     if (this.entity !== config.entity || (summary && this.period !== period)) this.release();
-    this.speedLimit = config.speed_limit ?? null;
-    if (this.kind === "jizdy") this.feed?.useBookLimit(this);
+    if (
+      !this.config ||
+      this.entity !== config.entity ||
+      this.config.speed_limit !== config.speed_limit
+    ) {
+      this.speedLimit = config.speed_limit ?? null;
+      if (this.kind === "jizdy") this.feed?.useBookLimit(this);
+    }
     this.period = period;
     this.entity = config.entity;
     this.config = config;
@@ -257,6 +283,7 @@ class AutoCard extends HTMLElement {
     const changedCount = this.count !== count;
     this.count = count;
     if (summary && period !== "trip" && (changedCount || changedMinimum)) this.feed?.load();
+    if (changedCount && this.feed?.pageSize > this.feed?.requestedSize) this.feed.load();
     if (this.kind === "jizdy" || this.kind === "zive") {
       const mode = config.speed_scale ?? "fixed";
       const maximum = config.speed_scale_max ?? DEFAULT_SPEED_MAX;
@@ -264,26 +291,63 @@ class AutoCard extends HTMLElement {
       this.speedScale = { mode, maximum };
       if (changed && this.kind === "jizdy") this.feed?.useBookScale(this);
     }
+    this.prepareBook();
     this.refresh(true);
   }
   set hass(value) {
     if (this._hass?.connection !== value.connection || this._hass?.user?.id !== value.user?.id)
       this.release();
     this._hass = value;
+    if (!this.active) {
+      this.prepareBook();
+      return;
+    }
     this.refresh();
   }
   get hass() {
     return this._hass;
   }
   connectedCallback() {
+    super.connectedCallback();
+    this.prepareBook();
+  }
+  prepareBook() {
+    // I pod spodním okrajem obrazovky určuje kniha filtr a stupnici
+    // viditelného grafu. Připojení samotné skryté knihy nic nenačte.
+    if (
+      !this.active &&
+      this.kind === "jizdy" &&
+      this.isConnected &&
+      !this.feed &&
+      this.hass &&
+      this.entity &&
+      available(this.hass, this.entity)
+    ) {
+      this.feed = subscribe(this, this.entity);
+    }
+  }
+  resume() {
     this.resize.observe(this);
+    const chart = this.content.querySelector(".chart");
+    if (chart) this.resize.observe(chart);
+    if (this.feed?.resume && this.hass && available(this.hass, this.entity)) {
+      this.feed.hass = this.hass;
+      this.feed.resume();
+    }
     this.refresh(true);
   }
-  disconnectedCallback() {
+  suspend() {
+    this.cancelRender();
     this.resize.disconnect();
-    this.release();
+    clearInterval(this.driveTimer);
+    this.driveTimer = null;
+    this.feed?.suspend?.();
+    this.feed?.suspendIfIdle?.();
   }
   release() {
+    this.cancelRender();
+    this.resize.disconnect();
+    if (this.active) this.resize.observe(this);
     clearInterval(this.driveTimer);
     this.driveTimer = null;
     this.feed?.detach?.(this);
@@ -292,6 +356,8 @@ class AutoCard extends HTMLElement {
     this.map = null;
     this.last = null;
     this.lastBody = null;
+    this.overviewData = this.previousTracker = null;
+    this.message = null;
     const graph = this.content.querySelector(".chart");
     if (graph) this.resize.unobserve(graph);
     this.content.replaceChildren();
@@ -309,8 +375,7 @@ class AutoCard extends HTMLElement {
     };
   }
   refresh(force = false) {
-    if (!this.isConnected || !this.hass || !this.config) return;
-    const tracker = this.hass.states[this.entity];
+    if (!this.active || !this.hass || !this.config) return;
     const dark = this.hass.themes?.darkMode ?? matchMedia("(prefers-color-scheme: dark)").matches;
     this.toggleAttribute("light", !dark);
     const tz = this.hass.locale?.time_zone + "/" + this.hass.config?.time_zone;
@@ -319,32 +384,32 @@ class AutoCard extends HTMLElement {
       this.fmt = formatter(this.hass);
       force = true;
     }
-    if (
-      !tracker ||
-      tracker.state === "unavailable" ||
-      (this.hass.entities?.[this.entity] &&
-        this.hass.entities[this.entity].platform !== "chytre_auto")
-    ) {
-      if (this.feed) this.release();
-      this.content.textContent = this.entity
-        ? "Poloha vozu není dostupná."
-        : "V nastavení vyberte vozidlo.";
+    if (!available(this.hass, this.entity)) {
+      const message = this.entity ? "Poloha vozu není dostupná." : "V nastavení vyberte vozidlo.";
+      if (this.feed || this.message !== message) {
+        this.release();
+        this.content.textContent = this.message = message;
+      }
       return;
     }
+    this.message = null;
     if (this.kind === "zive") {
       updateLive(this, force);
       return;
     }
     if (this.kind === "prehled") {
-      const data = related(this.hass, this.entity);
+      const tracker = this.hass.states[this.entity];
+      const data = (this.overviewData = related(this.hass, this.entity, overviewKeys));
       const observed = [
-        tracker,
-        data.driving,
-        data.parked,
-        data.parked_since,
-        data.trip_end,
-        data.ignition,
-        data.battery,
+        tracker.state,
+        tracker.attributes?.speed_kmh,
+        tracker.attributes?.friendly_name,
+        data.driving?.state,
+        data.parked?.state,
+        data.parked_since?.state,
+        data.trip_end?.state,
+        data.ignition?.state,
+        data.battery?.state,
         this.hass.devices?.[this.hass.entities?.[this.entity]?.device_id],
       ];
       const changed = force || observed.some((v, i) => v !== this.last?.[i]);
@@ -354,13 +419,14 @@ class AutoCard extends HTMLElement {
           data.driving,
           Number(data.virtual_consumption?.state),
           changed,
-          this.last?.[0],
+          this.previousTracker,
         );
         this.driveTimer ??= setInterval(() => {
           const clock = this.content.querySelector(".drive-clock");
           if (clock) clock.textContent = driveClock(this.feed?.start);
         }, 1000);
       } else {
+        this.previousTracker = tracker;
         this.feed?.detach(this);
         this.feed = null;
         clearInterval(this.driveTimer);
@@ -375,21 +441,42 @@ class AutoCard extends HTMLElement {
       force = true;
     }
     this.feed.hass = this.hass;
-    const { driving, virtual_consumption, trip_end } = related(this.hass, this.entity);
+    const { driving, virtual_consumption, trip_end } = related(
+      this.hass,
+      this.entity,
+      this.feed.detailActive ? ["driving", "virtual_consumption", "trip_end"] : ["trip_end"],
+    );
     this.feed.syncLive?.(driving, Number(virtual_consumption?.state));
-    const end = trip_end?.state;
-    if (end && this.feed.lastEnd && this.feed.lastEnd !== end) this.feed.load();
-    if (end) this.feed.lastEnd = end;
+    checkTripEnd(this.feed, trip_end?.state);
     if (force) this.render();
   }
+  // V jedné aktualizaci HA se může ozvat sdílená trasa i vlastní
+  // senzor karty. Před vykreslením necháme doběhnout oba zdroje.
+  requestRender() {
+    if (!this.active || this.renderFrame != null) return;
+    this.renderFrame = requestAnimationFrame(() => {
+      this.renderFrame = null;
+      this.render();
+    });
+  }
+  cancelRender() {
+    if (this.renderFrame != null) cancelAnimationFrame(this.renderFrame);
+    this.renderFrame = null;
+  }
   render() {
-    if (!this.hass || !this.config || !this.isConnected) return;
-    if (!this.hass.states[this.entity] || (this.kind !== "prehled" && !this.feed)) return;
+    this.cancelRender();
+    if (!this.active || !this.hass || !this.config || this.message) return;
+    if (!available(this.hass, this.entity) || (this.kind !== "prehled" && !this.feed)) return;
+    if (this.map?.large && this.feed?.route?.length) {
+      this.map.update(this.feed);
+      return;
+    }
     this.width = this.clientWidth || 380;
     const previousChart = this.content.querySelector(".chart");
     if (this.kind === "rychlost") {
       const { paddingLeft, paddingRight } = getComputedStyle(this.content);
-      this.plotWidth = this.content.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+      this.plotWidth =
+        this.content.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
       this.plotHeight = previousChart?.clientHeight;
     }
     const feed = this.feed,
@@ -401,7 +488,7 @@ class AutoCard extends HTMLElement {
       !feed.current &&
       !(this.kind === "jizdy" && (feed.filter || feed.liveEntry))
     )
-      body = '<div class="empty">Načítání jízd…</div>';
+      body = '<div class="empty loading">Načítání jízd…</div>';
     else {
       body =
         feed.current || isSummaryCard(this.kind) || this.kind === "jizdy"
@@ -422,7 +509,9 @@ class AutoCard extends HTMLElement {
       }
     }
     if (this.lastBody === body) {
-      this.map?.update(feed);
+      const slot = !this.map && this.content.querySelector(".map-slot");
+      if (slot) this.mountMap(slot);
+      else this.map?.update(feed);
       if (this.kind === "rychlost") this.highlight(feed.hover);
       return;
     }
@@ -441,14 +530,7 @@ class AutoCard extends HTMLElement {
       this.content.querySelector(`[data-index="${focused.index}"]`)?.focus({ preventScroll: true });
     const slot = this.content.querySelector(".map-slot");
     if (slot) {
-      if (!this.map) {
-        const node = document.createElement("div");
-        node.className = "map";
-        node.setAttribute("aria-label", "Mapa trasy vozidla");
-        this.map = new TripMap(node, this);
-      }
-      slot.replaceWith(this.map.node, this.map.key);
-      this.map.update(feed);
+      this.mountMap(slot);
     } else if (this.map && !this.content.contains(this.map.node)) {
       this.map.destroy();
       this.map = null;
@@ -478,6 +560,20 @@ class AutoCard extends HTMLElement {
       if (active?.classList.contains("chart")) graph.focus({ preventScroll: true });
     }
     if (feed?.hover) this.highlight(feed.hover);
+  }
+  mountMap(slot) {
+    if (!this.mapClass) {
+      this.loadMap(slot);
+      return;
+    }
+    if (!this.map) {
+      const node = document.createElement("div");
+      node.className = "map";
+      node.setAttribute("aria-label", "Mapa trasy vozidla");
+      this.map = new this.mapClass(node, this);
+    }
+    slot.replaceWith(this.map.node, this.map.key);
+    this.map.update(this.feed);
   }
   updateContent(body) {
     if (!this.map) {
@@ -579,7 +675,8 @@ class AutoCard extends HTMLElement {
     };
   }
   highlight(s, follow = false) {
-    if (this.map) this.map.highlight(s, follow);
+    if (!this.active) return;
+    if (this.map) return this.map.highlight(s, follow);
     const g = this.content.querySelector(".cursor");
     if (!g) return;
     const visible = Number.isFinite(s?.time);
@@ -666,7 +763,13 @@ class AutoCard extends HTMLElement {
               feed.graphTrips.indexOf(feed.pendingTrip ?? feed.current) +
                 (action === "back" ? 1 : -1)
             ];
-      if (!t) return;
+      if (!t) {
+        if (index !== undefined) return;
+        const size = feed.pageSize;
+        if (action === "back" && feed.more) feed.load(feed.offset + size);
+        if (action === "next" && feed.offset) feed.load(Math.max(0, feed.offset - size), true);
+        return;
+      }
       feed.select(t);
       const note = this.content.querySelector(".chosen");
       if (note)

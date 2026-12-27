@@ -52,6 +52,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
     heatmap_actions = ("update_heatmap", "reset_heatmap")
     for action in (
         "get_trips",
+        "resync_trips",
         "get_activities",
         *summaries,
         "get_trip_history",
@@ -76,8 +77,14 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             fields = {
                 vol.Required("trip_start"): cv.string,
                 vol.Optional("live", default=False): cv.boolean,
+                vol.Optional("trip_id"): cv.string,
+                vol.Optional("include_polyline", default=False): cv.boolean,
+                vol.Optional("since"): cv.string,
             }
+        if action == "resync_trips":
+            fields = {vol.Required("period"): cv.string}
         if action == "get_trips":
+            fields[vol.Optional("known_key")] = cv.string
             fields[vol.Optional("period")] = cv.string
             for distance_filter in ("min_km", "consumption_min_km"):
                 fields[vol.Optional(distance_filter)] = vol.All(
@@ -114,7 +121,7 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             func="async_" + action,
             schema=fields,
             supports_response=SupportsResponse.NONE
-            if action in heatmap_actions
+            if action in (*heatmap_actions, "resync_trips")
             else SupportsResponse.ONLY,
         )
     return True

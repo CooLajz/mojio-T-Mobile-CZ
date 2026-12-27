@@ -200,6 +200,8 @@ class TripStoreTest(TestCase):
         self.assertEqual(s.cursor("a"), cursor)
         s.save_page("a", [row(i) for i in range(HEAD, HEAD + PAGE)], cursor)
         s.save_page("a", [row(HEAD + PAGE)], s.cursor("a"))
+        self.assertIsNotNone(s.cursor("a"))
+        s.save_page("a", [], s.cursor("a"))
         self.assertIsNone(s.cursor("a"))
         s.save_page("a", [row(i) for i in range(-20, -20 + HEAD)])
         self.assertIsNotNone(s.cursor("a"))
@@ -309,6 +311,105 @@ class TripStoreTest(TestCase):
         cursor = self.store.cursor("")
         self.assertEqual(cursor[2], HEAD - 1)
         self.store.save_page("", [event(i) for i in range(HEAD - 1, 31)], cursor)
+        self.assertFalse(self.store.activities("a", 10, 0)["complete"])
+        self.store.save_page("", [event(30)], self.store.cursor(""))
         self.assertTrue(self.store.activities("a", 10, 0)["complete"])
         self.assertEqual(len(self.store.activities("a", 50, 0)["activities"]), 15)
         self.assertEqual(self.store.activities("b", 1, 2)["activities"][0]["activity"], "4")
+
+    def test_incomplete_update_cannot_erase_details(self):
+        s = self.store
+        full = row(1)
+        s.save_page("a", [full])
+        small = {
+            k: v
+            for k, v in full.items()
+            if k not in ("Distance", "FuelEfficiency", "StartLocation", "Polyline")
+        }
+        s.save_page("a", [small])
+        rec = s.trips("a", 1, 0, True, True)["trips"][0]
+        self.assertEqual(rec["trip_distance"], 10)
+        self.assertEqual(rec["trip_fuel_used"], 0.5)
+        self.assertEqual(rec["start"]["address"], "test")
+        self.assertEqual(rec["polyline"], "coded")
+        with self.assertRaises(MojioError):
+            s.save_page("a", [{**small, "EndTimestamp": None}])
+        s.save_page(
+            "a", [{**small, "Distance": {"Value": 20, "Unit": "Kilometers"}, "Polyline": None}]
+        )
+        rec = s.trips("a", 1, 0, True, True)["trips"][0]
+        self.assertEqual(rec["trip_fuel_used"], 1)
+        self.assertIsNone(rec["polyline"])
+
+    def test_short_pages_keep_cursor_and_old_boundary(self):
+        s = self.store
+        s.save_page("a", [row(i) for i in range(22, 25)])
+        s.save_page("a", [], s.cursor("a"))
+        s.save_page("a", [row(0), row(1)])
+        c = s.cursor("a")
+        self.assertTrue(c)
+        s.save_page("a", [row(i) for i in range(12)])
+        self.assertEqual(c, s.cursor("a"))
+        s.save_page("a", [row(i) for i in range(2, 25)], c)
+        self.assertTrue(s.status("a")["complete"])
+        self.assertEqual(len(s.trips("a", 50, 0, False, False)["trips"]), 25)
+        s.save_page("b", [row(i) for i in range(12)])
+        s.save_page("b", [row(i) for i in range(12, 62)], s.cursor("b"))
+        self.assertFalse(s.status("b")["complete"])
+
+    def test_shifted_event_page_rewinds(self):
+        s = self.store
+        events = [
+            {
+                "Id": str(i),
+                "Target": {"Id": "car"},
+                "Published": (NOW - timedelta(seconds=i)).isoformat(),
+                "Name": str(i),
+            }
+            for i in range(32)
+        ]
+        s.save_page("", events[:HEAD])
+        s.save_page("", events[HEAD + 1 :], s.cursor(""))
+        self.assertEqual(s.cursor("")[2], 0)
+        s.save_page("", events[2:], s.cursor(""))
+        s.save_page("", events[-1:], s.cursor(""))
+        self.assertIn("12", [a["activity"] for a in s.activities("car", 50, 0)["activities"]])
+        self.assertTrue(s.status("")["complete"])
+
+    def test_trip_id_and_gps_change_detection(self):
+        s = self.store
+        s.save_page(
+            "a",
+            [
+                row(0),
+                {**row(1, start=NOW), "EndTimestamp": (NOW + timedelta(seconds=80)).isoformat()},
+            ],
+        )
+        points = [(NOW.timestamp() + dt, 42, 50, 16, 5, None, None, None) for dt in (0, 60)]
+        s.save_samples("a", points)
+        with self.assertRaises(ArchiveError):
+            s.history("a", NOW)
+        self.assertEqual(len(s.history("a", NOW, trip_id="0")["samples"]), 1)
+        self.assertEqual(len(s.history("a", NOW, trip_id="1")["samples"]), 2)
+        with s.connect() as db:
+            db.execute("DELETE FROM heat_dirty")
+        self.assertEqual(s.save_samples("a", points), 0)
+        with s.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM heat_dirty").fetchone()[0], 0)
+
+    def test_single_activity_without_total_is_verified(self):
+        first = {"Id": "1", "Target": {"Id": "a"}, "Published": NOW.isoformat()}
+        self.store.save_page("", [first])
+        cursor = self.store.cursor("")
+        self.assertEqual(cursor[2], 0)
+        with self.assertRaises(MojioError):
+            self.store.save_page("", [], cursor)
+        self.assertFalse(self.store.status("")["complete"])
+        self.store.save_page("", [first], cursor)
+        self.assertTrue(self.store.status("")["complete"])
+
+    def test_ambiguous_deletion_cannot_erase_a_trip(self):
+        self.store.save_page("a", [row(0)])
+        with self.assertRaises(MojioError):
+            self.store.save_page("a", [{**row(0), "Deleted": "false"}])
+        self.assertEqual(len(self.store.trips("a", 1, 0, False, False)["trips"]), 1)

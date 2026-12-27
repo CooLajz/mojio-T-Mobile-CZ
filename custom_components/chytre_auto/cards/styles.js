@@ -50,6 +50,31 @@ ha-card {
 .content > * {
   flex-shrink: 0;
 }
+/* V automatické výšce nenecháme dosud neviděné karty sbalit
+   do jediného řádku a tím předčasně spustit všechny mapy. */
+.content:empty,
+.content:has(> .loading) {
+  min-height: var(--placeholder-height, 200px);
+}
+.rychlost {
+  --placeholder-height: 255px;
+}
+.jizdy {
+  --placeholder-height: 440px;
+}
+.spotreba,
+.kilometry {
+  --placeholder-height: 380px;
+}
+.content.zive:empty,
+.heatmap:has(.heat-body:empty):has(.heat-status:is(:empty, [aria-busy="true"])) {
+  min-height: 320px;
+}
+.map-slot {
+  min-height: 124px;
+  height: clamp(215px, 45cqw, 390px);
+  flex-shrink: 1;
+}
 button,
 select {
   font: inherit;
@@ -540,6 +565,7 @@ footer b {
   cursor: grabbing;
 }
 .zive .map,
+.zive .map-slot,
 .heatmap .map {
   height: clamp(250px, 65cqw, 500px);
 }

@@ -27,7 +27,7 @@ export function vehicles(hass) {
 
 // Registr se mění mnohem méně často než stavy v HA. Index drží jen ID, nikdy hodnoty.
 const registries = new WeakMap();
-export function related(hass, entity) {
+export function related(hass, entity, keys) {
   const registry = hass.entities;
   const device = registry?.[entity]?.device_id;
   if (!device) return {};
@@ -35,14 +35,36 @@ export function related(hass, entity) {
     const devices = new Map();
     for (const e of Object.values(registry)) {
       if (e.platform !== "chytre_auto" || !e.device_id || !e.translation_key) continue;
-      if (!devices.has(e.device_id)) devices.set(e.device_id, []);
-      devices.get(e.device_id).push([e.translation_key, e.entity_id]);
+      if (!devices.has(e.device_id)) devices.set(e.device_id, new Map());
+      devices.get(e.device_id).set(e.translation_key, e.entity_id);
     }
     registries.set(registry, devices);
   }
+  const ids = registries.get(registry).get(device);
   const byKey = {};
-  for (const [k, id] of registries.get(registry).get(device) ?? []) byKey[k] = hass.states[id];
+  if (ids)
+    for (const key of keys ?? ids.keys()) {
+      const id = ids.get(key);
+      if (id) byKey[key] = hass.states[id];
+    }
   return byKey;
+}
+
+export function available(hass, entity) {
+  const tracker = hass.states[entity];
+  const entry = hass.entities?.[entity];
+  return (
+    !!tracker && tracker.state !== "unavailable" && (!entry || entry.platform === "chytre_auto")
+  );
+}
+
+// Přechod do unknown/unavailable ani jiný zápis stejného času není dojezd.
+export function checkTripEnd(feed, value) {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time) || time === feed.lastEnd) return;
+  const previous = feed.lastEnd;
+  feed.lastEnd = time;
+  if (previous != null) feed.refreshList();
 }
 
 // Souhrny si ponechají vlastní stránku. Pouze výběr sloupce se sdílí s knihou vozu.
@@ -55,7 +77,19 @@ export class PeriodFeed {
     this.offset = 0;
     this.request = 0;
     this.pending = true;
-    this.timer = setTimeout(() => this.load(), 0);
+    this.resume();
+  }
+  suspend() {
+    clearTimeout(this.timer);
+    this.request++;
+  }
+  resume() {
+    clearTimeout(this.timer);
+    if (this.card && this.card.active !== false)
+      this.timer = setTimeout(() => this.load(), Math.max(0, (this.due ?? 0) - Date.now()));
+  }
+  refreshList() {
+    this.load();
   }
   get selectedPeriod() {
     return this.book.filter?.source === this ? this.book.filter.key : null;
@@ -69,8 +103,7 @@ export class PeriodFeed {
     this.book.setFilter({ source: this, key, period: this.card.period });
   }
   detach() {
-    clearTimeout(this.timer);
-    this.request++;
+    this.suspend();
     this.book.summaries.delete(this);
     if (this.selectedPeriod) this.book.setFilter(null);
     this.book.cleanup();
@@ -78,8 +111,11 @@ export class PeriodFeed {
   }
   async load(offset = this.offset) {
     clearTimeout(this.timer);
-    const card = this.card,
-      request = ++this.request;
+    const card = this.card;
+    this.due = null;
+    if (!card || card.active === false) return;
+    const request = ++this.request;
+    let changed = this.pending || this.error || offset !== this.offset;
     const { entity, kind, period, minimum, count } = card;
     const service_data = { period, limit: count, offset };
     if (kind === "spotreba") service_data.min_km = minimum;
@@ -97,28 +133,48 @@ export class PeriodFeed {
       if (!Array.isArray(data?.periods) || !data.periods.length) throw Error();
       if (this.selectedPeriod && !data.periods.some((row) => row.start === this.selectedPeriod))
         this.book.setFilter(null);
+      const signature = JSON.stringify([
+        data.periods,
+        data.more,
+        data.complete,
+        data.online,
+        data.sync_error,
+        data.import_error,
+        data.write_error,
+        (data.sync_error || data.import_error) && data.last_sync,
+      ]);
+      changed ||= this.signature !== signature;
+      this.signature = signature;
       this.offset = offset;
       this.current = data;
       this.error = false;
     } catch {
       if (request !== this.request) return;
+      changed = !this.error;
       this.error = true;
     }
     this.pending = false;
-    card.render();
-    this.timer = setTimeout(
-      () => this.load(),
-      this.error ? 30000 : this.current?.complete ? 120000 : 10000,
-    );
+    if (changed) renderCard(card);
+    const delay = this.error
+      ? 30000
+      : this.current?.complete || this.current?.import_error
+        ? 120000
+        : 10000;
+    this.due = Date.now() + delay;
+    this.timer = setTimeout(() => this.load(), delay);
   }
 }
 
 const connections = new WeakMap();
 
+function renderCard(card) {
+  if (card.active !== false) (card.requestRender ?? card.render).call(card);
+}
+
 // Karty historie jednoho vozu sdílejí výběr, dotazy i pozici v grafu pouze v tomto okně.
 export function subscribe(card, entity) {
   const hass = card.hass,
-    key = hass.connection ?? hass;
+    key = card.preview ? card : (hass.connection ?? hass);
   if (!connections.has(key)) connections.set(key, new Map());
   const feeds = connections.get(key);
   if (!feeds.has(entity)) feeds.set(entity, new Feed(entity, () => feeds.delete(entity)));
@@ -151,6 +207,18 @@ class Feed {
     this.historyId = 0;
     this.invalidate();
   }
+  get active() {
+    for (const card of this.cards) if (card.active !== false) return true;
+    return false;
+  }
+  get liveActive() {
+    return !this.shownFilter && !this.offset && this.detailActive;
+  }
+  get detailActive() {
+    for (const card of this.cards)
+      if (card.active !== false && (card.kind === "jizdy" || card.kind === "rychlost")) return true;
+    return false;
+  }
   get colorMaximum() {
     return speedScaleMaximum(this.bookScale, this.speedPeak ?? this.current?.trip_max_speed);
   }
@@ -161,7 +229,7 @@ class Feed {
     this.bookScale = next;
     if (previous?.mode === next?.mode && previous?.maximum === next?.maximum) return;
     for (const card of this.cards) {
-      if (card.kind === "rychlost" || card.kind === "jizdy") card.render();
+      if (card.kind === "rychlost" || card.kind === "jizdy") renderCard(card);
     }
   }
   liveForPage(filter, offset, minimum) {
@@ -175,7 +243,9 @@ class Feed {
     return this.liveEntry ? [this.liveEntry, ...this.trips] : this.trips;
   }
   syncLive(driving, average) {
-    if (!this.map && !this.chart) return;
+    this.driving = driving;
+    this.average = average;
+    if (!this.liveActive) return;
     if (driving?.state === "on") {
       const current = this.liveItem;
       const fresh =
@@ -202,7 +272,9 @@ class Feed {
         if (current && this.current === current)
           this.select(current.disconnected ? this.liveEntry : (this.trips[0] ?? this.liveEntry));
       }
-      this.liveItem.track.sync(this.hass, average, fresh);
+      const item = this.liveItem;
+      item.track.sync(this.hass, average);
+      if (item.revision !== item.track.revision) this.updateLiveEntry();
     } else {
       this.previousTracker = this.hass.states?.[this.entity];
       if (!this.liveItem || this.liveItem.finishing) return;
@@ -210,15 +282,15 @@ class Feed {
         if (this.liveItem.disconnected) return;
         this.liveItem.disconnected = true;
         this.liveItem.track.detach(this);
-        if (this.liveEntry) this.notify();
+        if (this.liveEntry) this.notify(true);
         return;
       }
       this.liveItem.disconnected = false;
       this.liveItem.finishing = true;
       this.liveItem.finishedAt = Date.parse(driving.last_changed) || Date.now();
       this.liveItem.track.detach(this);
-      if (this.liveEntry) this.notify();
-      if (!this.filter && this.offset === 0) this.load();
+      if (this.liveEntry) this.notify(true);
+      if (!this.filter && this.offset === 0) this.refreshList();
     }
   }
   updateLiveEntry() {
@@ -226,6 +298,7 @@ class Feed {
     if (!item || item.finishing) return;
     const { track } = item;
     Object.assign(item, {
+      revision: track.revision,
       start: track.start,
       end: track.end,
       trip_distance: track.distance,
@@ -236,10 +309,21 @@ class Feed {
       speed: track.v,
     });
     if (this.current === item) {
-      if (this.liveEntry) this.showLiveEntry(item);
-      else if (!this.pageChanging) this.select(this.trips[0] ?? null);
+      if (this.liveEntry) {
+        this.showLiveEntry(item);
+        this.notify(true);
+      } else if (!this.pageChanging) this.select(this.trips[0] ?? null);
     } else if (!this.current && this.loaded && this.liveEntry) this.select(item);
-    else if (this.liveEntry) this.notify();
+    else if (this.liveEntry) {
+      // Nový živý vzorek nemění graf ani mapu vybrané historické jízdy.
+      for (const card of this.cards)
+        if (
+          card.active !== false &&
+          (card.kind === "jizdy" || (card.kind === "rychlost" && !item.listed))
+        )
+          renderCard(card);
+    }
+    item.listed = !!this.liveEntry;
   }
   showLiveEntry(item) {
     const { track } = item;
@@ -247,7 +331,10 @@ class Feed {
     this.segments = track.segments;
     this.lines = track.lines;
     this.speedPeak = track.speedPeak;
-    this.samples = timeline(track.samples, track.lines);
+    if (this.liveSamples !== track.samples) {
+      this.liveSamples = track.samples;
+      this.samples = timeline(track.samples, track.lines);
+    }
     this.positions = track.positions ?? [];
     this.heading = track.heading;
     this.livePoint = track.point;
@@ -257,12 +344,12 @@ class Feed {
         ? playbackSampleAt(this.positions, this.samples, time)
         : sampleAt(this.samples, time);
     }
-    this.notify();
   }
   completedLiveTrip(trips) {
     const item = this.liveItem;
     if (!item?.finishing) return null;
     return trips.find((trip) => {
+      if (item.track.trip?.trip_id && trip.trip_id) return trip.trip_id === item.track.trip.trip_id;
       if (Math.abs(trip.start - item.start) < 2000) return true;
       // Pokud čas odjezdu poskytl jen HA, přiřadíme nejnovější archivovanou
       // jízdu podle překryvu. Starší dokončená jízda do výběru nepatří.
@@ -273,6 +360,12 @@ class Feed {
         Math.abs(trip.end - item.finishedAt) < 180000
       );
     });
+  }
+  get pageSize() {
+    return Math.max(
+      1,
+      ...[...this.cards].map((c) => (c.kind === "rychlost" ? 1 : (c.count ?? 10))),
+    );
   }
   get map() {
     return [...this.cards].some((c) => c.kind === "jizdy");
@@ -288,7 +381,7 @@ class Feed {
     if (this.bookLimit === limit) return;
     this.bookLimit = limit;
     for (const card of this.cards) {
-      if (card.kind === "rychlost") card.render();
+      if (card.kind === "rychlost") renderCard(card);
     }
   }
   useBookMinimum(book) {
@@ -311,6 +404,7 @@ class Feed {
     this.playbackSample = null;
     this.positions = [];
     this.segments = null;
+    this.liveSamples = null;
     this.samples = [];
     this.speedPeak = undefined;
     this.route = [];
@@ -338,7 +432,33 @@ class Feed {
       }
       this.liveItem = null;
     }
+    this.suspend();
     this.cleanup();
+  }
+  suspend() {
+    if (!this.detailActive) {
+      this.pause();
+      this.liveItem?.track.suspendIfIdle();
+      if (this.pendingTrip) {
+        this.resumeTrip = this.pendingTrip;
+        this.cancelSelection();
+        this.dirty = true;
+        this.pageChanging = false;
+        this.schedule();
+      }
+    }
+    if (this.active) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.listId++;
+    this.busy = false;
+    this.pageChanging = false;
+    this.cancelSelection();
+  }
+  resume() {
+    if (!this.timer && !this.busy && this.due > Date.now() && !this.dirty)
+      this.plan(this.due - Date.now());
+    this.schedule();
   }
   cleanup() {
     if (this.cards.size) return;
@@ -348,6 +468,10 @@ class Feed {
   invalidate() {
     clearTimeout(this.timer);
     this.listId++;
+    this.timer = null;
+    this.dirty = false;
+    this.historyRequested = false;
+    this.resumeTrip = this.due = null;
     this.busy = false;
     this.loaded = false;
     this.pending = true;
@@ -360,14 +484,17 @@ class Feed {
     this.trips = [];
     this.current = null;
     this.total = null;
+    this.pageKey = null;
+    this.requestedSize = 0;
     this.more = false;
     this.clearHistory();
   }
   setFilter(next) {
     const previous = this.filter;
+    if (previous === next) return;
     this.filter = next;
     for (const summary of this.summaries) {
-      if (summary === previous?.source || summary === next?.source) summary.card.render();
+      if (summary === previous?.source || summary === next?.source) renderCard(summary.card);
     }
     this.reloadFirstPage();
   }
@@ -376,25 +503,35 @@ class Feed {
     this.listId++;
     this.busy = false;
     this.cancelSelection();
-    if (this.cards.size) this.load(0);
+    this.requestedOffset = 0;
+    this.resumeTrip = null;
+    this.dirty = true;
+    if (this.active) this.load(0);
+  }
+  refreshList() {
+    this.dirty = true;
+    this.schedule();
   }
   schedule() {
-    // Počkejme na ostatní karty ve stejném cyklu vykreslení HA.
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      if (!this.cards.size) return;
-      if (!this.loaded || (this.map && !this.hasRoutes)) {
-        this.load();
-        return;
-      }
-      this.timer = setTimeout(() => this.load(), 120000);
-      if ((this.map || this.chart) && !this.historyRequested && this.current) {
-        this.select(this.current);
-      }
-    }, 0);
+    // Nový odběratel nesmí přepsat časovač právě načítané stránky.
+    if (!this.active || this.busy) return;
+    if (!this.loaded || this.dirty || this.pageSize > this.requestedSize || !this.timer) {
+      this.plan(0);
+    } else if (this.detailActive && !this.historyRequested && this.current && !this.loading) {
+      this.select(this.current);
+    }
   }
-  notify() {
-    for (const c of this.cards) c.render();
+  plan(delay) {
+    clearTimeout(this.timer);
+    this.due = Date.now() + delay;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.load();
+    }, delay);
+  }
+  notify(liveOnly = false) {
+    // Sloupce spotřeby zobrazují pouze dokončené jízdy.
+    for (const c of this.cards) if (!liveOnly || c.kind !== "spotreba") renderCard(c);
   }
   seek(time, keepVisible = false) {
     if (!this.positions.length) return;
@@ -404,7 +541,8 @@ class Feed {
     this.updatePlayback();
   }
   play(rate) {
-    if (this.positions.length < 2) return;
+    if (this.positions.length < 2 || !this.detailActive) return;
+    if (this.playing) cancelAnimationFrame(this.frame);
     const begin = this.positions[0].time,
       end = this.positions.at(-1).time;
     if (this.playhead == null || this.playhead >= end) this.seek(begin);
@@ -427,19 +565,22 @@ class Feed {
     this.updatePlayback();
   }
   updatePlayback() {
-    for (const card of this.cards) card.map?.updatePlayback();
+    for (const card of this.cards) if (card.active !== false) card.map?.updatePlayback();
   }
   highlight(sample, follow = false) {
     if (this.hover === sample && !follow) return;
     this.hover = sample;
-    for (const c of this.cards) c.highlight(sample, follow);
+    for (const c of this.cards)
+      if (c.active !== false && c.kind !== "spotreba") c.highlight(sample, follow);
   }
-  async load(offset = this.requestedOffset ?? this.offset) {
-    if (this.busy || !this.cards.size) return;
+  async load(offset = this.requestedOffset ?? this.offset, selectLast = false) {
+    if (this.busy || !this.active) return;
     clearTimeout(this.timer);
+    this.timer = this.due = null;
+    this.dirty = false;
     this.busy = true;
     const id = ++this.listId;
-    const include = this.map;
+    const size = this.pageSize;
     const { filter, minimum } = this;
     const pageChanging =
       filter !== this.shownFilter || offset !== this.offset || minimum !== this.shownMinimum;
@@ -447,7 +588,17 @@ class Feed {
     this.requestedOffset = offset;
     if (pageChanging) this.cancelSelection();
     let complete = this.complete;
-    const params = { limit: 50, include_polyline: include, completed_only: true, offset };
+    const params = { limit: size, completed_only: true, offset };
+    if (
+      !pageChanging &&
+      size === this.requestedSize &&
+      this.pageKey &&
+      !this.historyError &&
+      !this.pendingTrip &&
+      !this.resumeTrip &&
+      !this.liveItem?.finishing
+    )
+      params.known_key = this.pageKey;
     if (minimum) params.min_km = minimum;
     if (filter) params.period = filter.period === "month" ? filter.key.slice(0, 7) : filter.key;
     try {
@@ -460,10 +611,44 @@ class Feed {
         return_response: true,
       });
       if (id !== this.listId || !this.cards.size) return;
-      const records = result.response?.[this.entity]?.trips;
-      if (!Array.isArray(records)) throw new Error("Chybí odpověď služby");
-      const page = result.response[this.entity];
+      const page = result.response?.[this.entity];
+      if (!page) throw new Error("Chybí odpověď služby");
       complete = page.complete;
+      const status = {
+        complete,
+        online: page.online,
+        sync_error: page.sync_error,
+        import_error: page.import_error,
+        write_error: page.write_error,
+        last_sync: page.last_sync,
+        error: false,
+        pending: false,
+        requestedOffset: null,
+      };
+      const statusChanged = Object.keys(status).some(
+        (k) =>
+          k !== "requestedOffset" &&
+          (k !== "last_sync" || status.sync_error || status.import_error) &&
+          this[k] !== status[k],
+      );
+      const records = page.trips;
+      // Zápis jiného měření změní revizi vozu, ale zobrazená stránka
+      // se svými detaily může zůstat úplně stejná.
+      const identical =
+        params.known_key &&
+        Array.isArray(records) &&
+        records.length === this.trips.length &&
+        page.more === this.more &&
+        page.total === this.total &&
+        records.every((t, i) => t.history_key && t.history_key === this.trips[i].history_key);
+      if ((params.known_key && page.unchanged && page.key === params.known_key) || identical) {
+        Object.assign(this, status);
+        this.pageKey = page.key;
+        if (this.detailActive && !this.historyRequested && this.current) this.select(this.current);
+        else if (statusChanged) this.notify();
+        return;
+      }
+      if (!Array.isArray(records)) throw new Error("Chybí seznam jízd");
       const next = tripsFrom(records);
       const liveItem = this.liveItem;
       const liveEntry = this.liveForPage(filter, offset, minimum);
@@ -476,30 +661,47 @@ class Feed {
           shownMinimum: minimum,
           more: page.more,
           total: page.total,
-          complete: page.complete,
-          online: page.online,
-          error: false,
+          ...status,
           loaded: true,
-          hasRoutes: include,
-          pending: false,
+          requestedSize: size,
+          pageKey: page.key,
           pageChanging: false,
-          requestedOffset: null,
         });
         if (finished && this.liveItem === liveItem) this.liveItem = null;
+        // Na starších stránkách ani ve filtru období se živý řádek
+        // nezobrazuje. Samostatná živá karta si drží svůj odběr.
+        if (filter || offset) this.liveItem?.track.suspendIfIdle();
+        else if (pageChanging && this.detailActive) {
+          queueMicrotask(() => {
+            if (this.liveActive && this.listId === id) this.syncLive(this.driving, this.average);
+          });
+        }
       };
-      const target = this.pendingTrip ?? this.current;
-      const matching = target && next.find((t) => t.start === target.start);
-      const retain = !pageChanging && (this.pendingTrip || liveEntry || target !== this.trips[0]);
+      const target = this.pendingTrip ?? this.resumeTrip ?? this.current;
+      const matching =
+        target &&
+        next.find((t) =>
+          target.trip_id ? t.trip_id === target.trip_id : t.start === target.start,
+        );
+      const retain =
+        this.resumeTrip ||
+        (!pageChanging &&
+          (this.pendingTrip || this.playhead != null || liveEntry || target !== this.trips[0]));
       const selected =
         !pageChanging && target === liveEntry && liveEntry
           ? finished || liveEntry
-          : (retain && matching) || next[0] || (!finished && liveEntry) || null;
+          : (retain && matching) ||
+            (selectLast ? next.at(-1) : next[0]) ||
+            (!finished && liveEntry) ||
+            null;
       const same =
         selected &&
         target &&
+        selected.trip_id === target.trip_id &&
         selected.start === target.start &&
         selected.end === target.end &&
-        selected.polyline === target.polyline;
+        selected.polyline === target.polyline &&
+        selected.history_key === target.history_key;
       if (!pageChanging && this.pendingTrip && same && !selected.active) {
         next[next.indexOf(selected)] = Object.assign(this.pendingTrip, selected);
         acceptPage();
@@ -512,7 +714,8 @@ class Feed {
         target === this.current &&
         this.historyRequested &&
         !this.historyError &&
-        Date.now() - selected.end > 360000
+        (selected.history_key ||
+          ((!page.key || page.key === this.pageKey) && Date.now() - selected.end > 360000))
       ) {
         // Krátce po dojezdu může archiv ještě doplnit zpožděné vzorky.
         next[next.indexOf(selected)] = Object.assign(this.current, selected);
@@ -531,31 +734,32 @@ class Feed {
     } finally {
       if (id === this.listId) this.busy = false;
       if (id === this.listId && this.cards.size) {
-        const wait = this.error
-          ? 30000
-          : this.map && !include
-            ? 0
-            : complete === false ||
-                (this.liveEntry?.finishing && Date.now() - this.liveEntry.finishedAt < 300000)
-              ? 10000
-              : 120000;
-        this.timer = setTimeout(() => this.load(), wait);
+        const wait = this.dirty
+          ? 0
+          : this.error
+            ? 30000
+            : this.pageSize > size
+              ? 0
+              : (complete === false && !this.import_error) ||
+                  (this.liveEntry?.finishing && Date.now() - this.liveEntry.finishedAt < 300000)
+                ? 10000
+                : 120000;
+        if (this.active) this.plan(wait);
       }
     }
   }
   async select(trip, acceptPage) {
     this.cancelSelection();
-    const requested = Boolean(trip && (this.map || this.chart));
+    this.resumeTrip = null;
+    const requested = Boolean(trip && this.detailActive);
     const show = (detail) => {
       acceptPage?.();
       this.clearHistory();
       this.current = trip;
       this.historyRequested = requested;
       if (trip?.active) this.showLiveEntry(trip);
-      else {
-        Object.assign(this, detail);
-        this.notify();
-      }
+      else Object.assign(this, detail);
+      this.notify();
     };
     if (!requested || trip.active) {
       show();
@@ -566,9 +770,19 @@ class Feed {
     this.loading = true;
     const detail = { route: decodeRoute(trip.polyline) };
     try {
-      const raw = await history(this.hass, this.entity, trip);
+      const result = await history(
+        this.hass,
+        this.entity,
+        trip,
+        false,
+        undefined,
+        () => id === this.historyId,
+      );
       if (id !== this.historyId) return;
-      const data = measurements(raw, trip);
+      const { readings, polyline, writeError } = result;
+      if (polyline) detail.route = decodeRoute(polyline);
+      if (writeError) detail.historyError = true;
+      const data = measurements(readings, trip);
       detail.approximate = data.approximate;
       detail.positions = data.positions.filter((p) => !(p.accuracy > 50));
       if (detail.route.length < 2) {

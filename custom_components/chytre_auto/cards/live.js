@@ -5,16 +5,24 @@ import { speed, vehicleName, zoneButton, fuelSummary } from "./views.js";
 
 export function syncDrive(card, driving, average, force, previous) {
   const { hass, entity, feed } = card;
+  const render = () => (card.requestRender ?? card.render).call(card);
   if (!(feed instanceof LiveTrack) || feed.driveSince !== driving.last_changed) {
     if (feed instanceof LiveTrack) feed.detach(card);
-    card.feed = liveTrack(hass, entity, driving, card, () => card.render(), previous);
+    card.feed = liveTrack(hass, entity, driving, card, render, previous);
   }
-  card.feed.sync(hass, average, force || card.feed !== feed);
+  const track = card.feed;
+  const before = track.revision;
+  track.sync(hass, average);
+  if (track.revision === before && (force || track !== feed)) render();
 }
 
 export function updateLive(card, force = false) {
   const { hass, entity, feed } = card;
-  const { driving, parked, virtual_consumption } = related(hass, entity);
+  const { driving, parked, virtual_consumption } = related(hass, entity, [
+    "driving",
+    "parked",
+    "virtual_consumption",
+  ]);
   if (driving?.state === "on") {
     syncDrive(card, driving, Number(virtual_consumption?.state), force, feed?.tracker);
     return;
@@ -79,6 +87,9 @@ export function liveView(card) {
       ? '<div class="map-slot"></div>'
       : '<div class="empty">Čeká se na polohu z této jízdy…</div>') +
     fuelSummary(feed.fuel) +
+    (feed.remoteError && !feed.busy
+      ? '<div class="note">Údaje jízdy z Mojio se nepodařilo doplnit. Zobrazují se poslední dostupná měření.</div>'
+      : "") +
     ((feed.partial || feed.historyError) && !feed.busy
       ? '<div class="note">Začátek trasy nemusí být v místním archivu úplný.</div>'
       : "")

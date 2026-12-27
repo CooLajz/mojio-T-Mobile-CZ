@@ -61,7 +61,11 @@ class CarEntity(CoordinatorEntity[ChytreAutoCoordinator]):
 
     @property
     def available(self) -> bool:
-        return super().available and self.car_id in self.coordinator.data
+        return (
+            super().available
+            and self.car_id in self.coordinator.data
+            and self.car_id not in self.coordinator.missing
+        )
 
     @property
     def values(self):

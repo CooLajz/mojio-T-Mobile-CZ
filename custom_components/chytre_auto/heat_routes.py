@@ -262,12 +262,19 @@ def compile_edges(trips):
         network.add(_align_trip(network, payload))
 
     # Dříve zpracované cesty znovu porovnáme s celou už potvrzenou sítí.
+    # Ve druhém průchodu se síť už nemění. Stejnou geometrii lze znovu
+    # použít i jiný den, ale průjezd je nutné započítat pokaždé.
+    @lru_cache(maxsize=32)
+    def aligned(payload):
+        return _align_trip(network, payload)
+
     recorded = []
     votes = Counter()
     for day, payload in ordered:
-        edges = _align_trip(network, payload)
+        edges = aligned(payload)
         votes.update(edges)
         recorded.append((day, _pack(edges)))
+    aligned.cache_clear()
     _, alternatives = _connections(votes)
     if alternatives:
         adjusted = []

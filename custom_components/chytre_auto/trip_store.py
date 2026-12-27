@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from .api import JSON, MojioError
 from .data import (
@@ -28,6 +29,62 @@ HEAD = 12
 
 class ArchiveError(Exception):
     """Databázi nelze bezpečně použít."""
+
+
+def stored_details(trip, previous):
+    """Při neúplné aktualizaci stejné jízdy zachová hodnoty vynechaných polí."""
+    info = trip_details(trip, True)
+    km, fuel = trip_distance(trip), trip_litres(trip)
+    if not previous:
+        return info, km, fuel
+    old_km, old_fuel, raw = previous
+    old = json.loads(raw)
+    for field, key in (
+        ("Duration", "trip_duration"),
+        ("Distance", "trip_distance"),
+        ("MaxSpeed", "trip_max_speed"),
+        ("MaxRPM", "trip_max_rpm"),
+        ("MaxAcceleration", "trip_acceleration"),
+        ("MaxDeceleration", "trip_deceleration"),
+        ("FuelEfficiency", "trip_consumption"),
+        ("Polyline", "polyline"),
+        ("StartOdometer", "start_odometer_km"),
+        ("EndOdometer", "end_odometer_km"),
+        ("IdleEvents", "trip_idle_duration"),
+        ("HarshEvents", "trip_harsh_turns"),
+    ):
+        if field not in trip and key in old:
+            info[key] = old[key]
+    for key in ("trip_harsh_accelerations", "trip_harsh_brakes", "trip_idling"):
+        if info.get(key) is None:
+            info[key] = old.get(key)
+    for side in ("start", "end"):
+        field = side.title() + "Location"
+        if field not in trip:
+            info[side] = old.get(side)
+        elif isinstance(trip[field], dict):
+            location = trip[field]
+            if "Address" not in location:
+                info[side]["address"] = obj(old.get(side)).get("address")
+            if "Lat" not in location or "Lng" not in location:
+                for key in ("latitude", "longitude"):
+                    info[side][key] = obj(old.get(side)).get(key)
+    if "Distance" not in trip:
+        km = old_km
+        if km is not None:
+            fuel = trip_litres({**trip, "Distance": {"Unit": "Kilometers", "Value": km}})
+    if "FuelEfficiency" not in trip:
+        if km == old_km:
+            fuel = old_fuel
+        elif km and km > 0 and old_km and old_km > 0 and old_fuel is not None:
+            fuel = old_fuel * km / old_km
+        elif km and km > 0 and info.get("trip_consumption") is not None:
+            fuel = km * info["trip_consumption"] / 100
+    info["trip_fuel_used"] = round(fuel, 5) if fuel is not None else None
+    distance, seconds = info["trip_distance"], info["trip_duration"]
+    if seconds and distance is not None:
+        info["trip_average_speed"] = round(distance * 3600 / seconds, 2)
+    return info, km, fuel
 
 
 def periods(today: date, monthly: bool, limit: int, offset: int) -> list[date]:
@@ -70,13 +127,23 @@ class TripStore:
 
     def prepare(self):
         self.path.parent.mkdir(exist_ok=True, parents=True)
-        try:
-            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
+        if self.path.exists():
             with self.connect(upgrade=True):
                 return
-        os.close(fd)
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with NamedTemporaryFile(
+            dir=self.path.parent, prefix=".chytre_auto-", delete_on_close=False
+        ) as tmp:
+            tmp.close()
+            self._create(tmp.name)
+            try:
+                # Publikovat jen hotovou databázi, nikdy nepřepsat existující.
+                os.link(tmp.name, self.path)
+            except FileExistsError:
+                with self.connect(upgrade=True):
+                    pass
+
+    def _create(self, path):
+        with closing(sqlite3.connect(path)) as db, db:
             db.executescript("""
                 BEGIN;
                 CREATE TABLE owner (account TEXT NOT NULL);
@@ -133,7 +200,7 @@ class TripStore:
                 pass
             self.path.unlink()
 
-    def save_page(self, car: str, rows: list[JSON], cursor=None):
+    def save_page(self, car: str, rows: list[JSON], cursor=None, changed_ids=None):
         """Stránka a pozice pro pokračování se uloží jednou transakcí."""
         events = car == ACTIVITIES
         field = "Published" if events else "StartTimestamp"
@@ -152,12 +219,36 @@ class TripStore:
                 rowid, boundary, skipped, stop = cursor
                 if not events and stamps and stamps[0] > timestamp(boundary):
                     raise MojioError("Mojio nedodrželo časovou hranici stránky.")
-                db.execute("DELETE FROM pending WHERE rowid=? AND car=?", (rowid, car))
+                if not db.execute(
+                    "DELETE FROM pending WHERE rowid=? AND car=? AND stamp=? AND skipped=? AND stop IS ?",
+                    (rowid, car, boundary, skipped, stop),
+                ).rowcount:
+                    raise MojioError("Pozice importu se změnila.")
+                if events and not skipped and not rows:
+                    raise MojioError("Neočekávaně prázdná stránka událostí.")
+                if events and skipped:
+                    anchor = timestamp(boundary).timestamp()
+                    known = {
+                        r[0]
+                        for r in db.execute("SELECT id FROM activities WHERE stamp=?", (anchor,))
+                    }
+                    if not any(
+                        t["Id"] in known and stamp.timestamp() == anchor
+                        for t, stamp in zip(rows, stamps, strict=True)
+                    ):
+                        # Změnil se začátek číslovaného seznamu. Znovu ověřit překryv.
+                        db.execute(
+                            "INSERT INTO pending VALUES (?,?,?,?)",
+                            (car, boundary, max(0, skipped - PAGE + 1), stop),
+                        )
+                        return 0
             else:
                 boundary, skipped = None, 0
                 prev = db.execute("SELECT newest FROM heads WHERE car=?", (car,)).fetchone()
                 stop = prev[0] if prev else None
                 newest = stamps[0].timestamp() if stamps else 0
+                if prev and stop and not stamps:
+                    raise MojioError("Mojio vrátilo neočekávaně prázdný seznam.")
                 db.execute(
                     """INSERT INTO heads VALUES(?,?,?) ON CONFLICT(car) DO UPDATE SET
                     newest=max(newest,excluded.newest),synced=excluded.synced""",
@@ -165,8 +256,12 @@ class TripStore:
                 )
             added = 0
             for trip, start in zip(rows, stamps, strict=True):
+                if cursor and not events and stop is not None and start.timestamp() < stop:
+                    continue
                 if events:
                     target = obj(trip.get("Target")).get("Id")
+                    if not isinstance(trip.get("Type"), (str, type(None))):
+                        raise MojioError("Neznámý typ události.")
                     if isinstance(target, str) and target:
                         added += db.execute(
                             """INSERT INTO activities VALUES (?,?,?,?,?)
@@ -183,13 +278,23 @@ class TripStore:
                         ).rowcount
                     continue
                 key = (car, trip["Id"])
+                if trip.get("Deleted") is not None and type(trip["Deleted"]) is not bool:
+                    raise MojioError("Neplatný příznak smazání jízdy.")
                 if trip.get("Deleted"):
-                    db.execute("DELETE FROM trips WHERE car=? AND id=?", key)
+                    removed = db.execute("DELETE FROM trips WHERE car=? AND id=?", key).rowcount
+                    if removed and changed_ids is not None:
+                        changed_ids.add(trip["Id"])
+                    added += removed
                     continue
                 end = timestamp(trip.get("EndTimestamp"))
-                if trip.get("Completed") is not True or not end or end <= start:
+                if trip.get("Completed") is False:
                     continue
-                info = trip_details(trip, True)
+                if trip.get("Completed") is not True or not end or end <= start:
+                    raise MojioError("Neúplný čas dokončené jízdy.")
+                previous = db.execute(
+                    "SELECT km,fuel,info FROM trips WHERE car=? AND id=?", key
+                ).fetchone()
+                info, km, fuel = stored_details(trip, previous)
                 encoded = json.dumps(
                     info, ensure_ascii=False, allow_nan=False, separators=(",", ":")
                 )
@@ -202,26 +307,58 @@ class TripStore:
                         *key,
                         start.timestamp(),
                         end.timestamp(),
-                        trip_distance(trip),
-                        trip_litres(trip),
+                        km,
+                        fuel,
                         encoded,
                     ),
                 )
                 added += changed.rowcount
-            if len(rows) >= (PAGE if cursor else HEAD) and (
-                stop is None or stamps[-1].timestamp() > stop
+                if changed.rowcount and changed_ids is not None:
+                    changed_ids.add(trip["Id"])
+            # Krátká stránka sama nedokazuje konec. Bez celkového počtu
+            # ověříme návaznost až prázdnou stránkou (u událostí zbude překryv).
+            more = getattr(rows, "more", None)
+            if more and not rows:
+                raise MojioError("Chybí očekávaná stránka historie.")
+            overlap_only = events and cursor and skipped and len(rows) == 1
+            if more and overlap_only:
+                raise MojioError("Mojio nevrátilo pokračování událostí.")
+            if (
+                rows
+                and more is not False
+                and not overlap_only
+                and (stop is None or stamps[-1].timestamp() > stop)
             ):
                 oldest = rows[-1][field]
                 count = stamps.count(stamps[-1])
-                if boundary and stamps[-1] == timestamp(boundary):
+                if boundary and skipped and stamps[-1] == timestamp(boundary):
                     if not added:
                         raise MojioError("Mojio opakuje stejnou stránku.")
                     count += skipped
                 if events:
                     # U událostí server podporuje jen číselné stránkování. Překryv
                     # ověřuje návaznost, když mezitím přibyla další událost.
+                    # Pro překryv musí existovat skutečný uložený řádek.
+                    if not obj(rows[-1].get("Target")).get("Id"):
+                        raise MojioError("Chybí identifikátor cíle na hranici stránky.")
+                    if len(rows) == 1 and cursor:
+                        if more:
+                            raise MojioError(
+                                "Mojio vrátilo jen jednu událost bez možnosti překryvu."
+                            )
+                        return added
                     count = skipped + len(rows) - 1
                 db.execute("INSERT INTO pending VALUES (?,?,?,?)", (car, oldest, count, stop))
+            return added
+
+    def resync(self, car, bounds):
+        begin, end = bounds
+        boundary = datetime.fromtimestamp(end - 0.000001, UTC).isoformat()
+        with self.connect() as db:
+            if not db.execute(
+                "SELECT 1 FROM pending WHERE car=? AND stop=? AND stamp=?", (car, begin, boundary)
+            ).fetchone():
+                db.execute("INSERT INTO pending VALUES (?,?,0,?)", (car, boundary, begin))
 
     def cursor(self, car):
         with self.connect() as db:
@@ -238,6 +375,10 @@ class TripStore:
             "complete": bool(head and not pending),
             "last_sync": datetime.fromtimestamp(head[0], UTC).isoformat() if head else None,
         }
+
+    def status(self, car):
+        with self.connect() as db:
+            return self._status(db, car)
 
     def activities(self, car, limit, offset):
         with self.connect() as db:
@@ -289,12 +430,13 @@ class TripStore:
                 else None
             )
             rows = db.execute(
-                f"SELECT info FROM trips WHERE {where} ORDER BY start DESC,id LIMIT ? OFFSET ?",
+                f"SELECT id,info FROM trips WHERE {where} ORDER BY start DESC,id LIMIT ? OFFSET ?",
                 (*args, limit + 1, offset),
             ).fetchall()
             result = []
-            for (info,) in rows[:limit]:
+            for trip_id, info in rows[:limit]:
                 record = json.loads(info)
+                record["trip_id"] = trip_id
                 if not include_route:
                     record.pop("start", None)
                     record.pop("end", None)
@@ -356,32 +498,65 @@ class TripStore:
 
         return self._period_summary(car, now, period, limit, offset, summarize)
 
-    def save_samples(self, car, samples):
-        samples = tuple(samples)
-        fixes = [row[0] for row in samples if row[2] is not None and row[3] is not None]
+    def save_samples(self, car, samples, changed_times=None):
+        combined = {}
+        for stamp, *fields in samples:
+            row = combined.setdefault(stamp, [None] * 7)
+            for i, value in enumerate(fields):
+                if value is not None:
+                    row[i] = value
         with self.connect() as db:
-            db.executemany(
-                """INSERT INTO samples(car,time,speed,lat,lon,accuracy,fuel,km,heading)
-                VALUES(?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(car,time) DO UPDATE SET speed=coalesce(excluded.speed,speed),
-                    lat=coalesce(excluded.lat,lat),lon=coalesce(excluded.lon,lon),
-                    accuracy=coalesce(excluded.accuracy,accuracy),fuel=coalesce(excluded.fuel,fuel),
-                    km=coalesce(excluded.km,km),heading=coalesce(excluded.heading,heading)""",
-                ((car, *row) for row in samples),
-            )
+            changed = 0
+            fixes = []
+            for stamp, fields in combined.items():
+                if fields[1] is not None:
+                    old = db.execute(
+                        "SELECT lat,lon,accuracy FROM samples WHERE car=? AND time=?", (car, stamp)
+                    ).fetchone()
+                    if (
+                        not old
+                        or old[:2] != tuple(fields[1:3])
+                        or (fields[3] is not None and old[2] != fields[3])
+                    ):
+                        fixes.append(stamp)
+                written = db.execute(
+                    """INSERT INTO samples(car,time,speed,lat,lon,accuracy,fuel,km,heading)
+                    VALUES(?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(car,time) DO UPDATE SET speed=coalesce(excluded.speed,speed),
+                        lat=coalesce(excluded.lat,lat),lon=coalesce(excluded.lon,lon),
+                        accuracy=coalesce(excluded.accuracy,accuracy),fuel=coalesce(excluded.fuel,fuel),
+                        km=coalesce(excluded.km,km),heading=coalesce(excluded.heading,heading)
+                    WHERE coalesce(excluded.speed,speed) IS NOT speed
+                       OR coalesce(excluded.lat,lat) IS NOT lat OR coalesce(excluded.lon,lon) IS NOT lon
+                       OR coalesce(excluded.accuracy,accuracy) IS NOT accuracy
+                       OR coalesce(excluded.fuel,fuel) IS NOT fuel OR coalesce(excluded.km,km) IS NOT km
+                       OR coalesce(excluded.heading,heading) IS NOT heading""",
+                    (car, stamp, *fields),
+                ).rowcount
+                changed += written
+                if (
+                    written
+                    and changed_times is not None
+                    and (fields[0] is not None or fields[1] is not None or fields[6] is not None)
+                ):
+                    changed_times.append(stamp)
             if fixes:
                 queue_gps_changes(db, car, min(fixes), max(fixes))
+            return changed
 
-    def history(self, car, start, live=False):
+    def history(self, car, start, live=False, trip_id=None, include_polyline=False, since=None):
         begin = start.timestamp()
         with self.connect() as db:
             result = []
             headings = []
+            detail = {}
             if live:
                 end = datetime.now(UTC).timestamp()
                 if not 0 <= end - begin <= 48 * 3600:
                     return {"samples": []}
-                for column in ("fuel", "km"):
+                if since and since > start:
+                    begin = since.timestamp()
+                for column in () if since and since > start else ("fuel", "km"):
                     prior = db.execute(
                         f"SELECT time,{column} FROM samples WHERE car=? AND time<? AND {column} IS NOT NULL ORDER BY time DESC LIMIT 1",
                         (car, begin),
@@ -400,12 +575,23 @@ class TripStore:
                             ]
                         )
             else:
-                trip = db.execute(
-                    "SELECT end FROM trips WHERE car=? AND start=?", (car, begin)
-                ).fetchone()
-                if not trip:
+                where = "car=? AND start=?"
+                args = [car, begin]
+                if trip_id is not None:
+                    where += " AND id=?"
+                    args.append(trip_id)
+                matches = db.execute(
+                    f"SELECT end,info FROM trips WHERE {where} LIMIT 2", args
+                ).fetchall()
+                if not matches:
                     return {"samples": []}
-                end = trip[0]
+                if len(matches) > 1:
+                    raise ArchiveError(
+                        "Více jízd se stejným začátkem. Zadejte identifikátor jízdy."
+                    )
+                end, info = matches[0]
+                if include_polyline:
+                    detail["polyline"] = json.loads(info).get("polyline")
             rows = db.execute(
                 """SELECT time,speed,lat,lon,accuracy,fuel,km,heading FROM samples
                 WHERE car=? AND time BETWEEN ? AND ? ORDER BY time""",
@@ -419,4 +605,4 @@ class TripStore:
                     result.append([stamp, v, lat, lon, accuracy, fuel, km])
                 elif v is not None or lat is not None:
                     result.append([stamp, v, lat, lon, accuracy])
-            return {"samples": result, "headings": headings}
+            return {"samples": result, "headings": headings, **detail}

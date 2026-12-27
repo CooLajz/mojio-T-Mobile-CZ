@@ -33,6 +33,8 @@ Karty se instalují přímo s integrací. Po aktualizaci restartujte Home Assist
 
 V nástěnce typu **Sekce** nastavíte velikost karty na záložce **Rozložení**. Pro ruční změnu výšky vypněte **Automatická výška**, pokud je zapnutá. Přidělený prostor využije mapa, graf nebo seznam jízd. V menší Knize jízd můžete seznam posouvat.
 
+Když kartu posunete mimo obrazovku, skryjete její sekci nebo přepnete do jiné záložky prohlížeče, karta přestane vykreslovat a pozastaví vlastní časovače. Sdílená data se obnovují, dokud je potřebuje některá viditelná karta. Při návratu ke stále otevřené nástěnce zůstane zachovaný výběr, filtr i přiblížení mapy. Přehrávání pozastavené po skrytí mapy i grafu můžete znovu spustit tlačítkem **Přehrát jízdu**. Integrace dál přijímá a ukládá měření nezávisle na otevřených kartách.
+
 Kniha jízd, graf rychlosti a pohled **Jízdy** na kartě Spotřeba pro stejnou entitu sdílejí výběr v otevřené nástěnce. Na starší jízdy přejdete šipkami pod seznamem. Pro další vůz přidejte karty s jeho vlastní entitou polohy.
 
 ### Délkový filtr v Knize jízd
@@ -121,9 +123,23 @@ Od verze 0.2.3 se při prvním připojení automaticky vytvoří samostatná dat
 
 Kniha jízd, denní i měsíční souhrny, starší trasy, naměřené rychlosti a seznam událostí se čtou místně i při výpadku Mojio. Načtení karty s historií nevyžaduje dotaz na Mojio. Integrace kontroluje nové záznamy a doplňuje změny posledních jízd. Starší archiv se celý opakovaně nestahuje. Pro nová data z vozu, aktuální jízdu a případně mapové podklady je stále potřeba připojení k internetu. Nové záznamy se ukládají, i když nemáte nástěnku otevřenou.
 
+**Doplnění starší mezery.** Pokud Vám v knize chybí dříve dokončené jízdy, použijte akci **Znovu načíst jízdy za období**. Zadejte měsíc nebo den odjezdu v časovém pásmu Home Assistantu. Kontrola proběhne na pozadí a doplní záznamy dostupné u Mojio. Nevytvoří chybějící místní vzorky rychlosti ani polohy. Po aktualizaci se celý archiv automaticky znovu nestahuje.
+
+```yaml
+action: chytre_auto.resync_trips
+target:
+  entity_id: device_tracker.muj_vuz_poloha
+data:
+  period: "2026-03"
+```
+
+Při chybě zápisu měření integrace opakuje pokus po 30 sekundách. Po dobu potíží uchová v paměti až 10 000 čekajících měření na vozidlo. Při zaplnění se vyřadí nejstarší položky. Po ukončení Home Assistantu při trvající chybě disku se neuložená měření ztratí.
+
 **Soukromí a uchování dat.** Databáze zahrnuje i dostupné trasy, adresy a souřadnice začátku a konce cest, údaje o jízdách a měření polohy. Do archivu se neukládají přihlašovací údaje ani přístupové tokeny. Soubor není samostatně šifrován. Chraňte přístup ke konfiguraci i zálohám Home Assistantu. Archiv nemá časové omezení uchování. Při běžné aktualizaci či restartu zůstává zachován. Odebráním položky integrace smažete i její místní archiv. Původní úložiště posledních stavů se zachovává samostatně.
 
 ### Rychlost na mapě a v grafu
+
+Na samostatné kartě **Rychlost** můžete šipkami přecházet i na starší a novější stránky jízd.
 
 Na stejné nástěnce zvolte pro karty **Kniha jízd** a **Rychlost** stejnou entitu polohy. Přesuňte ukazatel nad graf a na trase se zvýrazní odpovídající místo s rychlostí a časem. Kliknutím nebo klepnutím na bod grafu nastavíte u dokončené jízdy posuvník přehrávání na vybraný čas. Pokud přehrávání běží, pozastaví se. Když ukážete na barevnou část trasy nebo na ni klepnete, zvýrazní se stejný okamžik v grafu. Šipkami vlevo a vpravo můžete procházet graf po sekundách. Klávesou **Enter** nastavíte bod pro přehrávání a klávesou **Esc** ukončíte náhled.
 
@@ -234,9 +250,20 @@ Home Assistant otevírá jedno odchozí spojení WebSocket pro celý účet. Pov
 
 Při první jízdě porovnejte **Poslední zprávu z WebSocketu** a **Čas zaměření polohy** v historii. Čas první entity se mění jen při příjmu zprávy přes WebSocket. Frekvence zpráv závisí na zařízení a službě Mojio.
 
-Živé zprávy integrace zpracovává ihned po přijetí. Přibližně každých 30 sekund ověřuje stav všech vozidel i přes REST, včetně zaparkovaných vozů. Údaje adaptéru a události kontroluje přibližně po dvou minutách. Při výpadku WebSocketu opakuje pokusy o spojení po 5 sekundách a interval postupně prodlužuje až na 5 minut. Zpoždění na straně adaptéru nebo Mojio může být delší než interval kontroly.
+Živé zprávy integrace zpracovává ihned po přijetí. Protokol WebSocket má vlastní kontrolu spojení pomocí zpráv PING s nastaveným intervalem 45 sekund. Přes REST se samostatně načítá stav všech vozidel účtu.
 
-Pokud REST potvrdí probíhající jízdu a přes otevřený WebSocket už alespoň 30 sekund nepřišla aktualizace daného vozu, integrace spojení automaticky obnoví. Ticho měří pro každý vůz zvlášť od otevření spojení nebo od poslední přijaté aktualizace. Kontrola probíhá při načtení přes REST. Zaparkovaný vůz obnovu nevyvolá. Spojení je společné pro celý účet, proto se při chybějících datech obnovuje nejvýše jednou za pět minut. Během obnovy zůstávají poslední měření dostupná.
+| Situace | Obvyklý interval kontroly vozidel přes REST |
+| --- | --- |
+| Všechna vozidla stojí, zapalování není zapnuté a WebSocket je připojený | 10 minut |
+| Alespoň jedno vozidlo jede, má zapnuté zapalování nebo je stav jízdy nejasný | 1 minuta |
+| WebSocket je odpojený a REST funguje | 1 minuta |
+| Kontroly REST opakovaně selhávají | Postupně 1, 2, 4 a 5 minut. Delší čekání požadované službou se respektuje. |
+
+Změna zapalování, jízdy nebo ID poslední jízdy přes WebSocket vyvolá přednostní kontrolu. Po dojezdu integrace ověří dokončenou jízdu i při stejném ID. Pokud ještě chybí, zopakuje kontrolu s odstupy 1, 2 a 5 minut. Adaptéry a události kontroluje při parkování obvykle po 10 minutách, během jízdy po 2 minutách.
+
+**Zpoždění při odjezdu.** Když spojení zůstane otevřené, ale zpráva o odjezdu chybí, další běžná kontrola může přijít až za 10 minut. Navíc záleží na tom, kdy adaptér a Mojio údaje skutečně zpřístupní. U zaparkovaného vozu je delší přestávka mezi měřeními běžná.
+
+Při odpojení WebSocketu se integrace pokusí obnovit spojení po 5 sekundách. Při dalších neúspěších čekání prodlužuje až na 5 minut. Pomalá kontrola REST obnovu nezdržuje. Pokud REST potvrdí jízdu a přes otevřený WebSocket alespoň 30 sekund nepřišla užitečná aktualizace daného vozu, integrace spojení obnoví. Ticho vyhodnocuje při kontrole REST pro každý vůz zvlášť. Samotné ID nebo čas úpravy záznamu ticho nepřeruší. Vynucená obnova kvůli tichu je společná pro celý účet a může proběhnout nejvýše jednou za pět minut.
 
 U vozu, který obnovu vyvolal, najdete v atributech entity **Spojení s Mojio přes WebSocket** čas posledního takového pokusu `last_silence_reconnect_at`. Atribut se zobrazí po prvním pokusu a platí do restartu nebo znovunačtení integrace.
 
@@ -245,6 +272,8 @@ Pokud se začátek jízdy objeví se zpožděním, otevřete entitu **Zapalován
 ## Obnova po restartu
 
 Po prvním úspěšném načtení integrace uchovává poslední hodnoty každého vozidla v soukromém úložišti Home Assistantu. Při restartu nebo novém načtení je zobrazí před připojením k Mojio. Při výpadku nebo neúplné odpovědi zachová poslední známá měření. Stáří polohy a rychlosti ověřte podle původních časů měření. Při vyhodnocení údajů starších než pět minut se dříve aktivní jízda nebo pohyb změní na neznámý stav.
+
+Pokud vozidlo v přehledu neočekávaně chybí, integrace dočasně znepřístupní jeho entity i archiv a při příští úspěšné kontrole ověří, zda se vrátilo. Tento stav přečká i restart. Druhá potvrzená absence nebo výslovné odebrání vozidla jej vyřadí z uloženého přehledu.
 
 Uložené hodnoty obsahují poslední polohu. Integrace do tohoto úložiště nekopíruje přihlašovací údaje, VIN, registrační značku ani trasu jízdy. Změny zapisuje dávkově během minuty a při řádném ukončení. Po odebrání integrace se uložené hodnoty příslušného účtu smažou. Místní archiv jízd a historie entit v Recorderu jsou samostatné. Při úplném znovunačtení integrace může Home Assistant na okamžik označit entity jako nedostupné.
 
@@ -275,6 +304,8 @@ response_variable: kniha_jizd
 
 Položky `trips` obsahují délku v km, časy v UTC, doby v sekundách, rychlosti v km/h, zrychlení v m/s², průměrnou spotřebu `trip_consumption` v l/100 km a množství paliva `trip_fuel_used` v litrech. Při nastavení `include_route: true` získáte také počáteční a cílové souřadnice, adresy a kódovanou trasu `polyline`, pokud je Mojio dodá. Pokud potřebujete pouze linii trasy, nastavte `include_polyline: true` a ponechte `include_route: false`. Výsledek pak zahrne `polyline` bez samostatných adres a souřadnic začátku a cíle. Citlivé údaje tak mohou být součástí výsledku akce a stopy automatizace. Pro čtení pouze z archivu i během aktivní jízdy použijte `completed_only: true`. Parametr `offset` přeskočí zadaný počet posledních dokončených jízd.
 
+U dokončených jízd lze při opakovaném čtení se stejnými parametry poslat hodnotu `key` jako `known_key` a nastavit `completed_only: true`. Při shodě dostanete `unchanged: true` a stav archivu. Ponechte si poslední seznam jízd. Karty načítají linii trasy až pro vybranou jízdu. U dokončených jízd bez trasy a adres označuje `history_key` verzi detailu konkrétní jízdy. Klíč slouží pouze ke krátkodobému porovnání, po restartu nebo vytěsnění z paměti se může změnit. Během potvrzené jízdy integrace sdílí shodné požadavky na Mojio mezi otevřenými nástěnkami.
+
 Volitelným parametrem `period: "2026-03-29"` vyberete den, pomocí `period: "2026-03"` celý měsíc. Výběr probíhá v místním archivu před stránkováním. Pole `total` obsahuje počet všech odpovídajících jízd. Pomocí `min_km: 0.1` zobrazíte jízdy delší než 100 metrů. Parametr `consumption_min_km: 1` vrátí jízdy delší než 1 km se známou spotřebou. Při kombinaci obou parametrů platí vyšší hranice a požadavek na známou spotřebu.
 
 ```yaml
@@ -292,7 +323,9 @@ Akce `chytre_auto.get_consumption` vrátí v poli `periods` denní nebo měsíč
 
 Akce `chytre_auto.get_distance` vrátí denní nebo měsíční součty z místního archivu se stejnými poli `period`, `limit` a `offset` na vstupu. Výstupní položky `periods` uvádějí začátek období (`start`), ujeté kilometry (`distance`), počet započtených jízd (`count`) a počet jízd bez vzdálenosti (`missing`).
 
-Akce `chytre_auto.get_trip_history` použije hodnotu `trip_start` z knihy jízd. Pole `samples` obsahuje měření ve tvaru `[čas v ms od Unix epochy, km/h, šířka, délka, přesnost v m]`. Při nastavení `live: true` lze načíst průběh aktuální jízdy od zadaného času za posledních 48 hodin včetně čítačů paliva a kilometrů. Chybějící údaje mají hodnotu `null`. Pole `headings` obsahuje samostatná měření ve tvaru `[čas v ms od Unix epochy, směr ve stupních]`. Směr se ukládá s časem z adaptéru nebo s časem GPS bodu, jehož součástí je.
+U odpovědí z archivu znamená `last_sync` poslední úspěšnou kontrolu nejnovějších záznamů. `last_attempt` a `last_change` udávají poslední pokus o tuto kontrolu a poslední změnu záznamů od spuštění. Chyby kontroly, importu starších stránek, načtení živé jízdy a zápisu měření rozlišíte podle polí `sync_error`, `import_error`, `live_error` a `write_error`. Počet vyřazených měření od spuštění uvádí `dropped_samples`. V atributech entity **Načítání dat z Mojio přes REST** najdete navíc interval kontrol v sekundách (`poll_interval_seconds`) a chyby adaptéru či událostí (`device_error`, `activities_error`).
+
+Pro akci `chytre_auto.get_trip_history` použijte hodnoty `trip_start` a `trip_id` z knihy jízd. Samotný čas stačí jen při jednoznačném začátku. Pomocí `include_polyline: true` získáte také linii dokončené jízdy. Při doplňování živé jízdy můžete zadat `since` včetně časového pásma a získat pouze novější část včetně zadaného okamžiku. Pole `samples` obsahuje měření ve tvaru `[čas v ms od Unix epochy, km/h, šířka, délka, přesnost v m]`. Při nastavení `live: true` lze načíst průběh aktuální jízdy od zadaného času za posledních 48 hodin včetně čítačů paliva a kilometrů. Chybějící údaje mají hodnotu `null`. Pole `headings` obsahuje samostatná měření ve tvaru `[čas v ms od Unix epochy, směr ve stupních]`. Směr se ukládá s časem z adaptéru nebo s časem GPS bodu, jehož součástí je.
 
 ## Kontroly a licence
 

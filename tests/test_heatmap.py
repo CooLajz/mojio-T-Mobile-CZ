@@ -5,6 +5,7 @@ import sqlite3
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -358,8 +359,8 @@ class HeatmapTest(TestCase):
         first = [(origin + round(x * scale), origin) for x in range(0, 200, 10)]
         second = [(x, y + round(17 * scale)) for x, y in first]
         network = RouteNetwork()
-        main = {edge_key(a, b) for a, b in zip(first[:-1], first[1:], strict=True)}
-        other = {edge_key(a, b) for a, b in zip(second[:-1], second[1:], strict=True)}
+        main = {edge_key(a, b) for a, b in pairwise(first)}
+        other = {edge_key(a, b) for a, b in pairwise(second)}
         network.add(main | other)
         # Každý druhý vzorek je blíž jiné stopě. Jeden průjezd je musí
         # vyhodnotit společně i v protisměru.

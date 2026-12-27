@@ -118,7 +118,7 @@ def decode_polyline(encoded):
             if p is None:
                 return []
             route.append(p)
-    except (StopIteration, ValueError):
+    except StopIteration, ValueError:
         return []
     return route
 
@@ -289,29 +289,33 @@ class HeatmapStore:
 
     def prepare_routes(self, car, rebuild, batches):
         """Použije uloženou geometrii beze změny zdrojového archivu jízd."""
-        if not rebuild and not batches:
-            return None
-        cached = {}
-        changed = rebuild
+        updates = {
+            trip_id: (day, payload) if day is not None else None
+            for batch in batches
+            for trip_id, _, day, payload in batch
+        }
+        trips = [entry for entry in updates.values() if entry is not None]
         if not rebuild:
+            if not updates:
+                return None
             with self.store.connect() as db:
-                cached = {
-                    trip_id: (day, payload)
+                # Nezměněná geometrie nevyžaduje čtení všech ostatních tras.
+                if all(
+                    db.execute(
+                        "SELECT day,cells FROM heat_trips WHERE car=? AND id=?", (car, trip_id)
+                    ).fetchone()
+                    == entry
+                    for trip_id, entry in updates.items()
+                ):
+                    return None
+                trips.extend(
+                    (day, payload)
                     for trip_id, day, payload in db.execute(
                         "SELECT id,day,cells FROM heat_trips WHERE car=?", (car,)
                     )
-                }
-        for batch in batches:
-            for trip_id, _, day, payload in batch:
-                previous = cached.get(trip_id)
-                if day is None:
-                    if previous is not None:
-                        del cached[trip_id]
-                        changed = True
-                elif previous != (day, payload):
-                    cached[trip_id] = (day, payload)
-                    changed = True
-        return compile_edges(list(cached.values())) if changed else None
+                    if trip_id not in updates
+                )
+        return compile_edges(trips)
 
     def publish(self, car, zone, rebuild, batches, routes):
         """Čtenář vidí celý předchozí snímek až do dokončení transakce."""

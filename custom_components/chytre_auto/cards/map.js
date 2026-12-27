@@ -181,7 +181,7 @@ export class TripMap {
       this.key.prepend(this.followControl);
       this.keyObserver = new ResizeObserver(([entry]) => {
         const width = entry.contentRect.width;
-        if (width > 0 && width !== this.keyWidth) {
+        if (!this.blocked && width > 0 && width !== this.keyWidth) {
           this.keyWidth = width;
           if (this.card.feed) this.updateLimit();
         }
@@ -218,6 +218,12 @@ export class TripMap {
     this.svg = node.querySelector(".route");
     this.error = node.querySelector(".tile-error");
     this.observer = new ResizeObserver(() => {
+      if (
+        this.blocked ||
+        !node.clientWidth ||
+        (node.clientWidth === this.drawWidth && node.clientHeight === this.drawHeight)
+      )
+        return;
       if (this.center && (card.followVehicle || this.manualView)) this.draw();
       else this.fit();
     });
@@ -324,6 +330,7 @@ export class TripMap {
     dialog.append(map);
     // Mimo přepisovaný obsah karty, aby aktualizace seznamu jízd nezavřela dialog.
     this.card.shadowRoot.append(dialog);
+    this.suspend();
     this.dialog = dialog;
     this.large = new this.constructor(map, this.card, true);
     dialog.append(this.large.key);
@@ -348,6 +355,7 @@ export class TripMap {
       }
     };
     dialog.showModal();
+    this.card.setDialog(true);
     this.large.update(this.card.feed);
   }
 
@@ -358,9 +366,29 @@ export class TripMap {
     this.large.destroy();
     this.dialog.remove();
     this.large = this.dialog = null;
+    this.card.setDialog(false);
+    if (!this.destroyed && this.card.active && this.card.feed) this.card.render();
+  }
+
+  get blocked() {
+    return this.destroyed || this.card.active === false || !!this.large;
+  }
+
+  suspend() {
+    this.large?.suspend();
+    this.inputs = null;
+    this.needsDraw = true;
+    cancelAnimationFrame(this.frame);
+    this.frame = null;
+    this.pointers.clear();
+    this.tap = null;
+    // Hotové dlaždice zůstanou pro návrat, nedokončené žádosti a opakování zastavíme.
+    for (const [key, tile] of this.images) if (!tile.img.src || tile.timer) this.drop(key);
   }
 
   update(feed) {
+    if (this.large) return this.large.update(feed);
+    if (this.blocked) return;
     const inputs = [
       feed.current,
       feed.current?.disconnected,
@@ -418,7 +446,6 @@ export class TripMap {
     this.updateLimit();
     this.updatePlayback(false);
     this.updateFollowControl();
-    this.large?.update(feed);
     const keepView = this.center && sameLiveDrive && (this.card.followVehicle || this.manualView);
     if (changed && !keepView) this.fit();
     else this.draw();
@@ -431,15 +458,13 @@ export class TripMap {
   setFollow(enabled) {
     if (!!this.card.followVehicle === enabled) return;
     this.card.followVehicle = enabled;
-    this.updateFollowControl();
-    this.large?.updateFollowControl();
+    (this.large ?? this).updateFollowControl();
     if (!enabled) return;
     const { feed } = this.card;
     if (this.replay && !this.live && feed.positions.length) {
       feed.seek(feed.playhead ?? feed.positions[0].time);
     } else {
-      this.draw();
-      this.large?.draw();
+      (this.large ?? this).draw();
     }
   }
   followPoint() {
@@ -455,7 +480,8 @@ export class TripMap {
       : 0;
   }
   updatePlayback(includeLarge = true) {
-    if (!this.replay) return;
+    if (includeLarge && this.large) return this.large.updatePlayback(false);
+    if (!this.replay || this.blocked) return;
     const { feed, fmt } = this.card;
     this.replay.hidden = this.live || feed.positions.length < 2;
     if (!this.replay.hidden) {
@@ -463,28 +489,29 @@ export class TripMap {
         end = feed.positions.at(-1).time;
       const button = this.replay.querySelector("button");
       const action = feed.playing ? "Pozastavit jízdu" : "Přehrát jízdu";
-      button.textContent = feed.playing ? "⏸" : "▶";
-      button.setAttribute("aria-label", action);
-      button.title = action;
+      if (button.title !== action) {
+        button.textContent = feed.playing ? "⏸" : "▶";
+        button.setAttribute("aria-label", action);
+        button.title = action;
+      }
       const input = this.replay.querySelector("input");
-      input.max = end - start;
+      if (input.max !== String(end - start)) input.max = end - start;
       input.value = (feed.playhead ?? start) - start;
       const time = fmt.seconds(feed.playhead ?? start);
-      input.setAttribute("aria-valuetext", time);
-      this.replay.querySelector("output").value = time;
+      if (input.getAttribute("aria-valuetext") !== time) {
+        input.setAttribute("aria-valuetext", time);
+        this.replay.querySelector("output").value = time;
+      }
     }
-    if (includeLarge) this.large?.updatePlayback(false);
   }
   setLimit(value) {
     this.card.speedLimit = value;
     if (this.card.feed.playhead == null) this.card.feed.highlight?.(null);
     if (this.card.kind === "jizdy") this.card.feed.useBookLimit(this.card);
-    for (const map of [this, this.large]) {
-      if (!map) continue;
-      map.updateLimit();
-      if (map.center) map.drawRoute();
-      if (map === this) map.highlight(this.card.feed.hover);
-    }
+    const map = this.large ?? this;
+    map.updateLimit();
+    if (map.center) map.drawRoute();
+    map.highlight(this.card.feed.hover);
   }
   get colorMaximum() {
     const { feed, kind, speedScale } = this.card;
@@ -571,7 +598,11 @@ export class TripMap {
     return [x * this.scale - this.left, y * this.scale - this.top];
   }
   drawBackground() {
-    if (!this.center || !this.node.clientWidth) return false;
+    if (this.blocked || !this.center || !this.node.clientWidth || !this.node.clientHeight)
+      return false;
+    this.drawWidth = this.node.clientWidth;
+    this.drawHeight = this.node.clientHeight;
+    this.needsDraw = false;
     this.scale = 256 * 2 ** this.z;
     const point = this.followPoint();
     if (point) {
@@ -626,10 +657,13 @@ export class TripMap {
       height = this.node.clientHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, 2, 4096 / Math.max(width, height));
     const canvas = this.canvas;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    const cw = Math.round(width * dpr),
+      ch = Math.round(height * dpr);
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
     const ctx = canvas.getContext("2d");
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
     ctx.lineJoin = ctx.lineCap = "round";
     const { feed } = this.card;
     this.edges = [];
@@ -763,7 +797,8 @@ export class TripMap {
     feed.highlight((canPreview ? preview : selected) ?? feed.playbackSample ?? null);
   }
   highlight(sample, follow = false) {
-    this.large?.highlight(sample, follow);
+    if (this.large) return this.large.highlight(sample, follow);
+    if (this.blocked) return;
     const tracked = this.followPoint();
     if (this.card.followVehicle && this.replay && !this.live) {
       sample = this.card.feed.playbackSample;
@@ -850,7 +885,8 @@ export class TripMap {
     }
     for (const key of this.images.keys()) if (!visible.has(key)) this.drop(key);
   }
-  async load(key, retry = true) {
+  async load(key, attempt = 0) {
+    if (this.blocked) return;
     const img = new Image(256, 256),
       controller = new AbortController();
     img.alt = "";
@@ -868,22 +904,24 @@ export class TripMap {
       this.error.hidden = ![...this.images.values()].some((t) => t.failed);
     } catch {
       if (controller.signal.aborted) return;
-      if (retry) {
-        setTimeout(() => {
-          if (!controller.signal.aborted) {
-            this.drop(key);
-            this.load(key, false);
-            this.draw();
-          }
-        }, 500);
-      } else {
-        this.images.get(key).failed = true;
+      const tile = this.images.get(key);
+      if (attempt) {
+        tile.failed = true;
         this.error.hidden = false;
       }
+      tile.timer = setTimeout(
+        () => {
+          if (controller.signal.aborted) return;
+          this.drop(key);
+          this.load(key, attempt + 1);
+        },
+        attempt ? Math.min(120000, 5000 * 2 ** (attempt - 1)) : 500,
+      );
     }
   }
   drop(key) {
-    const { img, controller } = this.images.get(key);
+    const { img, controller, timer } = this.images.get(key);
+    clearTimeout(timer);
     controller.abort();
     if (img.src) URL.revokeObjectURL(img.src);
     img.remove();
@@ -891,6 +929,7 @@ export class TripMap {
     this.error.hidden = ![...this.images.values()].some((t) => t.failed);
   }
   destroy() {
+    this.destroyed = true;
     this.closeDialog();
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();

@@ -309,6 +309,10 @@
           "name": "Skip trips",
           "description": "Skip this many recent completed trips in the archive."
         },
+        "known_key": {
+          "name": "Known list revision",
+          "description": "Use the previous response key for the same query and completed trips only."
+        },
         "completed_only": {
           "name": "Completed trips only",
           "description": "Read the local archive even while driving."
@@ -399,6 +403,16 @@
       "name": "Reset trip heatmap",
       "description": "Clear the computed heatmap for the selected vehicle. The trip archive is preserved."
     },
+    "resync_trips": {
+      "name": "Resync trips for a period",
+      "description": "Schedule a background refresh of archived trips from Mojio.",
+      "fields": {
+        "period": {
+          "name": "Period",
+          "description": "Enter a day as YYYY-MM-DD or a month as YYYY-MM."
+        }
+      }
+    },
     "get_trip_history": {
       "name": "Get trip samples",
       "description": "Return locally saved speed and location samples for a trip.",
@@ -406,6 +420,18 @@
         "trip_start": {
           "name": "Trip start",
           "description": "Use the trip_start time from the trip log including its time zone."
+        },
+        "trip_id": {
+          "name": "Trip ID",
+          "description": "Use trip_id from the log to distinguish trips with the same start time."
+        },
+        "include_polyline": {
+          "name": "Include route line",
+          "description": "Return the encoded line of the selected completed trip."
+        },
+        "since": {
+          "name": "Read from",
+          "description": "For a live trip enter a timestamp with time zone."
         },
         "live": {
           "name": "Live trip",
