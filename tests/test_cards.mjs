@@ -578,6 +578,9 @@ test("Stupnice má 180 odstínů a rychlosti mimo rozsah zůstávají číselně
   assert.equal(speedColor(205), speedColor(180));
   assert.equal(sampleSpeed({ v: 205 }), "205 km/h");
   assert.doesNotMatch(legend(0), /gradient/);
+  assert.match(legend(0), /class="legend spectrum"/);
+  assert.match(legend(0), /Trasa bez časově spárované rychlosti/);
+  assert.match(legend(0, 130), />130<\/span>/);
   const t = { ...trip },
     card = {
       width: 400,

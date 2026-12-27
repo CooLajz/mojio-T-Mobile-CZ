@@ -589,14 +589,14 @@ export function speedLegendTicks(maximum, width, font = 12) {
 }
 
 export function legend(colored, maximum = DEFAULT_SPEED_MAX, width = 300, font = 12) {
-  if (!colored)
-    return '<div class="legend"><span><i class="dot" style="--color:#a4b4c8"></i>Trasa bez časově spárované rychlosti</span></div>';
-  const stops = scaledSpeedStops(maximum);
   const position = (v) => speedRatio(v, maximum) * 100;
-  const gradient = stops.map(([v, c]) => c + " " + position(v) + "%").join(",");
+  const gradient = colored ? scaledSpeedStops(maximum)
+    .map(([v, c]) => c + " " + position(v) + "%").join(",") : "";
+  const background = colored ? `linear-gradient(to right,${gradient})` : "#8a939d";
+  const label = colored ? `Rychlost v km/h do ${number(maximum)}` : "Trasa bez časově spárované rychlosti";
   const ticks = speedLegendTicks(maximum, width, font);
-  return `<div class="legend spectrum" aria-label="Rychlost v km/h do ${number(maximum)}">
-    <div><i style="background:linear-gradient(to right,${gradient})"></i>
+  return `<div class="legend spectrum" aria-label="${label}" ${colored ? "" : `title="${label}"`}>
+    <div><i style="background:${background}"></i>
       <div>${ticks.map((v) => `<span style="left:${position(v)}%">${number(v)}</span>`).join("")}</div>
     </div><span>km/h</span></div>`;
 }

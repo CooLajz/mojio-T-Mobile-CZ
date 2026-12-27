@@ -544,28 +544,38 @@ export class TripMap {
     if (includeLarge && this.large) return this.large.updatePlayback(false);
     if (!this.replay || this.blocked) return;
     const { feed, fmt } = this.card;
-    this.replay.hidden = this.live || feed.positions.length < 2;
-    if (!this.replay.hidden) {
-      const skip = this.replay.querySelector(".skip-pauses");
-      skip.hidden = !feed.chapters?.some((chapter) => chapter.kind === "pause");
-      skip.querySelector("input").checked = !!feed.skipPauses;
-      const start = feed.positions[0].time,
-        end = feed.positions.at(-1).time;
-      const button = this.replay.querySelector("button");
-      const action = feed.playing ? "Pozastavit jízdu" : "Přehrát jízdu";
-      if (button.title !== action) {
-        button.textContent = feed.playing ? "⏸" : "▶";
-        button.setAttribute("aria-label", action);
-        button.title = action;
-      }
-      const input = this.replay.querySelector("input");
-      if (input.max !== String(end - start)) input.max = end - start;
-      input.value = (feed.playhead ?? start) - start;
-      const time = fmt.seconds(feed.playhead ?? start);
-      if (input.getAttribute("aria-valuetext") !== time) {
-        input.setAttribute("aria-valuetext", time);
-        this.replay.querySelector("output").value = time;
-      }
+    if (this.replay.hidden !== this.live) this.replay.hidden = this.live;
+    if (this.live) return;
+    const start = feed.positions[0]?.time ?? feed.current?.start,
+      end = feed.positions.at(-1)?.time ?? start;
+    const canReplay = feed.positions.length > 1 && end > start;
+    if (this.canReplay !== canReplay) {
+      this.canReplay = canReplay;
+      for (const control of this.replay.querySelectorAll("button,input,select"))
+        control.disabled = !canReplay;
+    }
+
+    const skip = this.replay.querySelector(".skip-pauses");
+    skip.hidden = !feed.chapters?.some((chapter) => chapter.kind === "pause");
+    skip.querySelector("input").checked = !!feed.skipPauses;
+    const button = this.replay.querySelector(".replay-play");
+    const action = feed.playing ? "Pozastavit jízdu" : "Přehrát jízdu";
+    if (button.getAttribute("aria-label") !== action) {
+      button.textContent = feed.playing ? "⏸" : "▶";
+      button.setAttribute("aria-label", action);
+    }
+    const title = canReplay ? action : "Přehrávání vyžaduje časované body trasy";
+    if (button.title !== title) button.title = title;
+
+    const input = this.replay.querySelector(".replay-time");
+    const elapsed = canReplay ? end - start : 0;
+    if (input.max !== String(elapsed)) input.max = elapsed;
+    input.value = canReplay ? (feed.playhead ?? start) - start : 0;
+    const stamp = feed.playhead ?? start;
+    const time = Number.isFinite(stamp) ? fmt.seconds(stamp) : "—:—:—";
+    if (input.getAttribute("aria-valuetext") !== time) {
+      input.setAttribute("aria-valuetext", time);
+      this.replay.querySelector("output").value = time;
     }
   }
   setLimit(value) {
@@ -596,24 +606,26 @@ export class TripMap {
     // Při výběru myší nesmí nejbližší sekunda patřit pomalejšímu průjezdu stejnou cestou.
     this.pickSamples =
       active && this.tip ? feed.samples.filter((s) => s.mapPoint && s.v > limit) : feed.samples;
-    this.key.querySelector(".speed-controls").hidden =
-      (this.expanded && this.card.kind === "zive") || (!active && !hasData);
-    const input = this.key.querySelector(".speed-controls input");
+    const controls = this.key.querySelector(".speed-controls");
+    const book = this.card.kind === "jizdy";
+    controls.hidden = !book && (this.expanded || (!active && !hasData));
+    const input = controls.querySelector("input");
+    input.disabled = !hasData;
     if (input.value !== String(limit ?? "")) input.value = limit ?? "";
-    this.key.querySelector(".speed-clear").disabled = !active;
-    for (const button of this.key.querySelectorAll("[data-speed]"))
+    controls.querySelector(".speed-clear").disabled = !active || !hasData;
+    for (const button of controls.querySelectorAll("[data-speed]")) {
+      button.disabled = !hasData;
       button.setAttribute("aria-pressed", Number(button.dataset.speed) === limit);
+    }
     const info = this.key.querySelector(".speed-info");
     const width = Math.max(32, (this.keyWidth || this.node.clientWidth || 342) - 46);
     const font = info.querySelector(".spectrum")
       ? parseFloat(getComputedStyle(info.querySelector(".spectrum")).fontSize) || 12
       : 12;
-    const showSpectrum =
-      (this.card.kind === "jizdy" && feed.lines.length) ||
-      (!active && (this.card.kind !== "zive" || this.expanded));
+    const showSpectrum = book || (!active && this.expanded);
     info.innerHTML =
       (active ? sectionLabel(this.sections, limit, hasData) : "") +
-      (showSpectrum ? legend(feed.lines.length, this.colorMaximum, width, font) : "");
+      (showSpectrum ? legend(hasData, this.colorMaximum, width, font) : "");
     const bar = info.querySelector(".spectrum i");
     if (this.speedMarker && bar) {
       this.updateSpeedMarker(this.selectedSample);

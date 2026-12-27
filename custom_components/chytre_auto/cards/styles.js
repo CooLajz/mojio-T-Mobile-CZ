@@ -1035,7 +1035,7 @@ footer b {
   padding: 0;
   color: var(--ink);
 }
-.replay .replay-follow[aria-pressed="true"] {
+.replay .replay-follow[aria-pressed="true"]:not(:disabled) {
   color: var(--mint);
   border-color: var(--mint);
 }
@@ -1146,7 +1146,12 @@ footer b {
   padding: 0 0.8em;
   font-weight: 600;
 }
-.speed-controls button[aria-pressed=true] {
+.speed-controls :disabled,
+.replay :disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.speed-controls button[aria-pressed=true]:not(:disabled) {
   color: var(--mint);
   background: color-mix(in srgb,var(--mint) 16%, transparent);
   box-shadow: inset 0 0 0 1px var(--mint);
