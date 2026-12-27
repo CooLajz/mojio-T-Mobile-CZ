@@ -7,7 +7,7 @@ export const styles = `
   flex-wrap: wrap;
   align-items: center;
 }
-.book-title, .book-tools {
+.book-tools {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -29,19 +29,16 @@ export const styles = `
 .book-tools button span {
   color: inherit;
 }
-.book-title {
-  min-width: 0;
-}
-.book-title h2 {
+.book-header > h2 {
   overflow-wrap: normal;
 }
-.book-title .tag-filter-icon {
+.book-tools .tag-filter-icon {
   display: none;
 }
-.book-title .tag-picker {
+.book-tools .tag-picker {
   align-self: center;
 }
-.book-title .tag-picker select {
+.book-tools .tag-picker select {
   max-width: 135px;
   text-overflow: ellipsis;
 }
@@ -54,13 +51,13 @@ export const styles = `
   .book-tools button span {
     display: none;
   }
-  .book-title .tag-picker {
+  .book-tools .tag-picker {
     flex: none;
   }
-  .book-title .tag-picker > .icon {
+  .book-tools .tag-picker > .icon {
     display: none;
   }
-  .book-title .tag-filter-icon {
+  .book-tools .tag-filter-icon {
     display: grid;
     place-items: center;
     width: 36px;
@@ -70,22 +67,22 @@ export const styles = `
     border-radius: 8px;
     color: var(--ink);
   }
-  .book-title .tag-filter-icon .icon {
+  .book-tools .tag-filter-icon .icon {
     position: static;
     transform: none;
   }
-  .book-title .tag-picker[data-filtered] .tag-filter-icon {
+  .book-tools .tag-picker[data-filtered] .tag-filter-icon {
     color: var(--mint);
     border-color: var(--mint);
   }
-  .book-title .tag-picker select {
+  .book-tools .tag-picker select {
     position: absolute;
     inset: 0;
     width: 100%;
     opacity: 0;
     cursor: pointer;
   }
-  .book-title .tag-picker:focus-within .tag-filter-icon {
+  .book-tools .tag-picker:focus-within .tag-filter-icon {
     outline: 2px solid var(--mint);
   }
 }
@@ -93,7 +90,7 @@ export const styles = `
   .book-tools {
     gap: 4px;
   }
-  .book-title h2 {
+  .book-header > h2 {
     font-size: 17px;
   }
 }

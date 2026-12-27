@@ -659,8 +659,9 @@ export function book(card) {
   const { feed, fmt, count } = card;
   const tool = (action, symbol, label) =>
     `<button type="button" data-action="${action}" aria-label="${label}" title="${label}">${icon(symbol)}<span>${label}</span></button>`;
-  const heading = `<header><div class="book-title"><h2>Kniha jízd</h2>${tagPicker(feed, true)}</div><div class="book-tools">
+  const heading = `<header class="book-header"><h2>Kniha jízd</h2><div class="book-tools">
     ${card.hass?.user?.is_admin ? tool("edit-book", "edit", "Upravit") + tool("hidden-trips", "hidden", "Skryté jízdy") : ""}
+    ${tagPicker(feed, true)}
     ${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}
     </div></header>`;
   const filter = bookFilter(feed);
