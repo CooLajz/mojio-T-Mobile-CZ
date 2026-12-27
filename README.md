@@ -44,7 +44,7 @@ Jako správce Home Assistantu otevřete v **Knize jízd** tlačítko **Upravit**
 
 Spojená jízda se v knize a souhrnech počítá jednou, v období odjezdu první viditelné části. Vedle doby strávené jízdou uvidíte celkovou dobu včetně zastávek. Průměrná spotřeba vychází z doložených litrů a kilometrů těch částí, které mají údaj o palivu. U neúplných záznamů karta ukáže pokrytí.
 
-V úpravách můžete skrýt cestu nebo jednotlivou část. Skryté jízdy se vyřadí z knihy, souhrnů i heatmapy. Tlačítkem **Skryté jízdy** je můžete obnovit. Změna viditelnosti spustí přepočet heatmapy na pozadí. Do jeho dokončení karta počká na aktuální snímek.
+V úpravách vyberte jízdy nebo části spojené jízdy a zvolte **Skrýt vybrané**. Skryté jízdy se vyřadí z knihy, souhrnů i heatmapy. Vedle tlačítka **Zavřít** zapněte **Zobrazit skryté** a u vybrané jízdy zvolte **Zviditelnit**. Změna viditelnosti spustí přepočet heatmapy na pozadí. Do jeho dokončení karta počká na aktuální snímek.
 
 Zaškrtnutým jízdám můžete přiřadit nebo odebrat více barevných štítků najednou. Filtrem v Knize jízd, Spotřebě i Ujetých kilometrech vyberete jeden štítek pro dané vozidlo. Kliknutím na štítek v řádku jízdy filtr zapnete nebo zrušíte. Výběr štítku se použije i v dialogu **Upravit**. V jeho části **Štítky** můžete vybraný štítek přejmenovat, změnit jeho barvu nebo jej smazat ze všech jízd účtu.
 

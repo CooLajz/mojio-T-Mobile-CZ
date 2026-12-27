@@ -70,14 +70,12 @@ def tag_condition(tag, *, parts=False):
     if tag is None:
         return "", ()
     trip = "e.id"
-    visible = ""
     if parts:
         # Filtr v editoru odpovídá řádku knihy, i když jde o část spojené jízdy.
         trip = """coalesce((SELECT m.journey FROM book_members m
                   WHERE m.car=e.car AND m.trip=e.id), e.id)"""
-        visible = " AND NOT EXISTS (SELECT 1 FROM book_excluded h WHERE h.car=e.car AND h.id=e.id)"
     return (
-        f"""{visible} AND (EXISTS (SELECT 1 FROM book_labels l
+        f""" AND (EXISTS (SELECT 1 FROM book_labels l
                    WHERE l.car=e.car AND l.trip={trip} AND l.tag=?)
             OR EXISTS (SELECT 1 FROM book_legs p JOIN book_labels l
                    ON l.car=p.car AND l.trip=p.id
@@ -143,6 +141,7 @@ def journey_record(db, car, journey, rows):
         "trip_id": journey,
         "journey_name": name,
         "parts": original_ids(db, car, journey),
+        "visible_part_ids": [row[0] for row in rows],
         "visible_parts": len(rows),
         "fuel_parts": len(covered),
         "fuel_distance": fuel_km,
@@ -208,13 +207,10 @@ def _queue_visibility(db, car, ids):
     return True
 
 
-def _apply_tags(db, car, trips, tags, remove_tags):
-    ids, additions, removals = set(trips), set(tags), set(remove_tags)
+def _validate_book_ids(db, car, trips):
+    ids = set(trips)
     if not 1 <= len(ids) <= 100:
-        raise ValueError("Vyberte 1 až 100 jízd pro přiřazení štítků.")
-    available = {row["id"] for row in labels(db)}
-    if not available.issuperset(additions | removals) or additions & removals:
-        raise ValueError("Změny štítků nejsou platné.")
+        raise ValueError("Vyberte 1 až 100 jízd.")
     for trip in ids:
         if not db.execute(
             """SELECT 1 FROM trips WHERE car=? AND id=?
@@ -222,6 +218,32 @@ def _apply_tags(db, car, trips, tags, remove_tags):
             (car, trip, car, trip),
         ).fetchone():
             raise ValueError("Některá vybraná jízda tohoto vozidla nebyla nalezena.")
+    return ids
+
+
+def _set_visibility(db, car, operation, target, trips):
+    ids = _validate_book_ids(
+        db, car, (target,) if target is not None or operation == "restore" else trips
+    )
+    statement = (
+        "INSERT OR IGNORE INTO book_hidden VALUES (?,?)"
+        if operation == "hide"
+        else "DELETE FROM book_hidden WHERE car=? AND id=?"
+    )
+    affected = set()
+    for trip in ids:
+        if db.execute(statement, (car, trip)).rowcount:
+            affected.update(original_ids(db, car, trip) or [trip])
+    result = {"id": target} if target is not None else {"count": len(ids)}
+    return result, _queue_visibility(db, car, affected)
+
+
+def _apply_tags(db, car, trips, tags, remove_tags):
+    ids = _validate_book_ids(db, car, trips)
+    additions, removals = set(tags), set(remove_tags)
+    available = {row["id"] for row in labels(db)}
+    if not available.issuperset(additions | removals) or additions & removals:
+        raise ValueError("Změny štítků nejsou platné.")
     db.executemany(
         "DELETE FROM book_labels WHERE car=? AND trip=? AND tag=?",
         ((car, trip, tag) for trip in ids for tag in removals),
@@ -247,6 +269,8 @@ def edit(
 ):
     if operation == "apply_tags":
         return _apply_tags(db, car, trips, tags, remove_tags)
+    if operation in ("hide", "restore"):
+        return _set_visibility(db, car, operation, target, trips)
     if operation == "save_tag":
         name = _name(name)
         if not re.fullmatch(r"#[a-fA-F0-9]{6}", color or ""):
@@ -313,14 +337,6 @@ def edit(
             ("book_journeys", "id"),
         ):
             db.execute(f"DELETE FROM {table} WHERE car=? AND {field}=?", (car, target))
-    elif operation in ("hide", "restore"):
-        statement = (
-            "INSERT OR IGNORE INTO book_hidden VALUES (?,?)"
-            if operation == "hide"
-            else "DELETE FROM book_hidden WHERE car=? AND id=?"
-        )
-        if db.execute(statement, (car, target)).rowcount:
-            affected = original_ids(db, car, target) if is_journey else [target]
     elif operation == "set_tags":
         available = {row["id"] for row in labels(db)}
         if not available.issuperset(tags):

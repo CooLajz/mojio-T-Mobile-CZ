@@ -477,7 +477,7 @@
         },
         "trips": {
           "name": "Části spojené jízdy",
-          "description": "Zadejte identifikátory jízd stejného vozidla pro spojení nebo přiřazení štítků."
+          "description": "Zadejte identifikátory jízd stejného vozidla pro spojení, skrytí nebo přiřazení štítků."
         },
         "name": {
           "name": "Název",
@@ -513,7 +513,7 @@
       "options": {
         "visible": "Kniha jízd",
         "hidden": "Skryté jízdy",
-        "parts": "Původní jízdy"
+        "parts": "Viditelné původní jízdy"
       }
     },
     "book_operation": {

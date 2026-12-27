@@ -477,7 +477,7 @@
         },
         "trips": {
           "name": "Grouped trip members",
-          "description": "Enter IDs of trips from the same vehicle for grouping or editing labels."
+          "description": "Enter IDs of trips from the same vehicle for grouping, hiding, or editing labels."
         },
         "name": {
           "name": "Name",
@@ -513,7 +513,7 @@
       "options": {
         "visible": "Trip log",
         "hidden": "Hidden trips",
-        "parts": "Original trips"
+        "parts": "Visible original trips"
       }
     },
     "book_operation": {

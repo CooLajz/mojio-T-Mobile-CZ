@@ -563,6 +563,14 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         removed = await call("edit_trips", operation="delete_tag", target=tag["id"])
         self.assertEqual(removed["tags"], [])
         self.assertEqual((await call("get_trips", period="2026-12-25", tag=tag["id"]))["trips"], [])
+        hidden = await call("edit_trips", operation="hide", trips=["leg-0", "leg-1"])
+        self.assertEqual(hidden["count"], 2)
+        parts = await call("get_trips", view="parts", period="2026-12-25")
+        self.assertEqual(parts["trips"], [])
+        hidden = await call("get_trips", view="hidden", period="2026-12-25")
+        self.assertEqual({row["trip_id"] for row in hidden["trips"]}, {"leg-0", "leg-1"})
+        for trip in hidden["trips"]:
+            await call("edit_trips", operation="restore", target=trip["trip_id"])
         joined = await call("edit_trips", operation="join", trips=["leg-0", "leg-1"], name="Výlet")
         page = await call(
             "get_trips", completed_only=True, period="2026-12-25", known_key=original["key"]

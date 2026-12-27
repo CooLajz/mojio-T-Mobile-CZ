@@ -101,7 +101,6 @@ const icons = {
   filter: '<path d="M4 5h16l-6 7v5l-4 2v-7z"/>',
   skip: '<path d="m6 5 10 7-10 7zM18 5v14"/>',
   car: '<path d="m5 11 2-5h10l2 5m-15 0h16v7H4zm2 7v2m12-2v2m-11-6h2m6 0h2"/>',
-  hidden: '<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9 5.4A10 10 0 0 1 12 5c5.5 0 9 7 9 7a17 17 0 0 1-3 3.8M6.5 6.5A18 18 0 0 0 3 12s3.5 7 9 7a10 10 0 0 0 4.5-1.3"/>',
 };
 export const icon = (key) =>
   `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[key]}</svg>`;
@@ -657,10 +656,10 @@ function rowTags(trip, feed) {
 
 export function book(card) {
   const { feed, fmt, count } = card;
-  const tool = (action, symbol, label) =>
-    `<button type="button" data-action="${action}" aria-label="${label}" title="${label}">${icon(symbol)}<span>${label}</span></button>`;
   const heading = `<header class="book-header"><h2>Kniha jízd</h2><div class="book-tools">
-    ${card.hass?.user?.is_admin ? tool("edit-book", "edit", "Upravit") + tool("hidden-trips", "hidden", "Skryté jízdy") : ""}
+    ${card.hass?.user?.is_admin
+      ? `<button type="button" data-action="edit-book" aria-label="Upravit" title="Upravit">${icon("edit")}<span>Upravit</span></button>`
+      : ""}
     ${tagPicker(feed, true)}
     ${picker("count", "Počet jízd", [5, 10, 15, 20, 30, 50], count, (n) => n + " " + (n === 1 ? "jízda" : n < 5 ? "jízdy" : "jízd"))}
     </div></header>`;

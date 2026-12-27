@@ -732,8 +732,8 @@ class AutoCard extends VisibleCard {
     const button = e.target.closest("button");
     if (!button || button.disabled) return;
     const { action, index, tag, chapter, namePause } = button.dataset;
-    if (action === "edit-book" || action === "hidden-trips") {
-      openTripEditor(this, { hidden: action === "hidden-trips" });
+    if (action === "edit-book") {
+      openTripEditor(this);
       return;
     }
     if (tag) {

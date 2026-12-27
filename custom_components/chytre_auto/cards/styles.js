@@ -157,6 +157,19 @@ export const styles = `
 .trip-editor section { border-top: 1px solid var(--line); padding: 10px 0; }
 .trip-editor h3 { margin: 0 0 10px; overflow-wrap: anywhere; }
 .trip-editor label { display: flex; gap: 6px; align-items: center; }
+.edit-header {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.edit-header .edit-actions {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+}
+.edit-hidden-toggle {
+  min-height: 34px;
+  cursor: pointer;
+}
 .trip-editor input, .trip-editor select {
   font: inherit;
   color: inherit;

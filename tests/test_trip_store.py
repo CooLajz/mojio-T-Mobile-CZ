@@ -282,6 +282,37 @@ class TripStoreTest(TestCase):
         self.assertEqual(store.trips("b", 5, 0, False, False)["trips"][0]["tag_ids"], [other["id"]])
         self.assertEqual(store.trips("b", 5, 0, False, False, tag=tag)["trips"], [])
 
+    def test_batch_hide_removes_selected_parts_and_can_restore_individually(self):
+        store = self.store
+        store.save_page("a", [row(n) for n in range(1, 5)])
+        store.save_page("b", [row(5)])
+        group, _ = store.edit_book("a", "join", None, ["3", "4"], "Cesta")
+
+        with self.assertRaises(ValueError):
+            store.edit_book("a", "hide", trips=["2", "5"])
+        self.assertEqual(store.excluded("a"), set())
+        result, visibility = store.edit_book("a", "hide", trips=["2", "4"])
+        self.assertTrue(visibility)
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(store.excluded("a"), {"2", "4"})
+        self.assertFalse(store.edit_book("a", "hide", trips=["2", "4"])[1])
+
+        parts = store.trips("a", 10, 0, False, False, view="parts")["trips"]
+        self.assertEqual({row["trip_id"] for row in parts}, {"1", "3"})
+        hidden = store.trips("a", 10, 0, False, False, view="hidden")["trips"]
+        self.assertEqual({row["trip_id"] for row in hidden}, {"2", "4"})
+        (journey,) = [
+            row
+            for row in store.trips("a", 10, 0, False, False)["trips"]
+            if row["trip_id"] == group["id"]
+        ]
+        self.assertEqual(journey["parts"], ["4", "3"])
+        self.assertEqual(journey["visible_part_ids"], ["3"])
+
+        store.edit_book("a", "restore", "4")
+        self.assertEqual(store.excluded("a"), {"2"})
+        self.assertEqual(store.excluded("b"), set())
+
     def test_filtered_edit_list_matches_visible_trips_and_group_labels(self):
         store = self.store
         store.save_page("a", [row(n) for n in range(1, 7)])

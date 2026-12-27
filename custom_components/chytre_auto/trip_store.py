@@ -431,6 +431,9 @@ class TripStore:
         where = "e.car=?"
         if view == "parts":
             source = "(SELECT trips.*,0 AS joined FROM trips)"
+            where += (
+                " AND NOT EXISTS (SELECT 1 FROM book_excluded h WHERE h.car=e.car AND h.id=e.id)"
+            )
         elif view == "hidden":
             source = """(
                 SELECT t.*,0 AS joined FROM trips t JOIN book_hidden h ON t.car=h.car AND t.id=h.id
