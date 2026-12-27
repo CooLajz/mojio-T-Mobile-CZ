@@ -4,6 +4,7 @@ import {
   speedScaleMaximum,
   scaledSpeedStops,
   speedColor,
+  speedRatio,
   speedSections,
   sampleColor,
   OVER_LIMIT_COLOR,
@@ -185,6 +186,9 @@ export class TripMap {
     if (card.kind === "jizdy") {
       this.replay = replayControls(card);
       this.key.prepend(this.replay);
+      this.speedMarker = document.createElement("span");
+      this.speedMarker.className = "spectrum-marker";
+      this.speedMarker.setAttribute("aria-hidden", "true");
       this.tip = document.createElement("div");
       this.tip.className = "map-tip";
       this.tip.hidden = true;
@@ -477,6 +481,10 @@ export class TripMap {
     if (kind === "jizdy") return feed.colorMaximum;
     return speedScaleMaximum(speedScale, feed.speedPeak ?? feed.trip?.trip_max_speed);
   }
+  get selectedSample() {
+    const { feed, followVehicle } = this.card;
+    return followVehicle && this.replay && !this.live ? feed.playbackSample : feed.hover;
+  }
   updateLimit() {
     const { feed, speedLimit: limit } = this.card;
     this.key.hidden = !!feed.positionOnly;
@@ -499,11 +507,26 @@ export class TripMap {
     const font = info.querySelector(".spectrum")
       ? parseFloat(getComputedStyle(info.querySelector(".spectrum")).fontSize) || 12
       : 12;
-    info.innerHTML = active
-      ? sectionLabel(this.sections, limit, hasData)
-      : this.card.kind === "zive" && !this.expanded
-        ? ""
-        : legend(feed.lines.length, this.colorMaximum, width, font);
+    const showSpectrum =
+      (this.card.kind === "jizdy" && feed.lines.length) ||
+      (!active && (this.card.kind !== "zive" || this.expanded));
+    info.innerHTML =
+      (active ? sectionLabel(this.sections, limit, hasData) : "") +
+      (showSpectrum ? legend(feed.lines.length, this.colorMaximum, width, font) : "");
+    const bar = info.querySelector(".spectrum i");
+    if (this.speedMarker && bar) {
+      this.updateSpeedMarker(this.selectedSample);
+      bar.append(this.speedMarker);
+    }
+  }
+  updateSpeedMarker(sample) {
+    const marker = this.speedMarker;
+    if (!marker) return;
+    marker.hidden = !sample?.mapPoint || !Number.isFinite(sample.v);
+    if (marker.hidden) return;
+    const maximum = this.colorMaximum;
+    marker.style.left = clamp(speedRatio(sample.v, maximum) * 100, 0, 100) + "%";
+    marker.style.backgroundColor = sampleColor(sample.v, this.card.speedLimit, maximum);
   }
   fit() {
     if (!this.route?.length || !this.node.clientWidth) return;
@@ -586,9 +609,7 @@ export class TripMap {
             <g class="course-car">${carIcon("currentColor")}</g>
             <circle class="course-dot" r="7" stroke="#fff" stroke-width="2.5"/></g>`
         : "");
-    this.drawMarker(
-      this.card.followVehicle && !this.live ? this.card.feed.playbackSample : this.card.feed.hover,
-    );
+    this.drawMarker(this.selectedSample);
   }
   drawRoute() {
     const width = this.node.clientWidth,
@@ -707,6 +728,7 @@ export class TripMap {
     this.drawMarker(sample, follow);
   }
   drawMarker(sample, keepVisible = false) {
+    this.updateSpeedMarker(sample);
     const dot = this.svg.querySelector(".active-location");
     if (!dot || !this.tip) return;
     const point = sample?.mapPoint;

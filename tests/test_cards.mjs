@@ -904,6 +904,28 @@ test("Zastavení, překročení limitu nad 180 a samostatné průjezdy", () => {
   assert.equal(speedSections(lines, samples, 200).count, 0);
 });
 
+test("Ukazatel rychlosti používá stupnici a barvu auta a při chybějícím údaji zmizí", () => {
+  const marker = { style: {} };
+  const map = Object.assign(Object.create(TripMap.prototype), {
+    card: { kind: "jizdy", feed: { colorMaximum: 101 }, speedLimit: 80 },
+    speedMarker: marker,
+  });
+  const point = [50, 14];
+  map.updateSpeedMarker({ mapPoint: point, v: 51 });
+  assert.equal(marker.hidden, false);
+  assert.equal(marker.style.left, "50%");
+  assert.equal(marker.style.backgroundColor, speedColor(51, 101));
+  map.updateSpeedMarker({ mapPoint: point, v: 0 });
+  assert.equal(marker.style.left, "0%");
+  map.updateSpeedMarker({ mapPoint: point, v: 130 });
+  assert.equal(marker.style.left, "100%");
+  assert.equal(marker.style.backgroundColor, OVER_LIMIT_COLOR);
+  for (const sample of [null, { mapPoint: point }, { v: 51 }]) {
+    map.updateSpeedMarker(sample);
+    assert.equal(marker.hidden, true);
+  }
+});
+
 test("Zvětšená mapa vrací stejnou sekundu i uprostřed dlouhého úseku", () => {
   const { samples, positions } = measurements([row(0, 40, 14), row(10, 60, 14.001)], trip);
   const values = timeline(samples, recordedRoute(positions, samples).lines);

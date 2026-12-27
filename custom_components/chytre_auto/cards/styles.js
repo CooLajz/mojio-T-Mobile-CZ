@@ -934,10 +934,28 @@ footer b {
   white-space: nowrap;
 }
 .spectrum i {
+  position: relative;
   display: block;
   height: 7px;
   border-radius: 4px;
   box-shadow: inset 0 0 0 1px #0002;
+}
+.spectrum .spectrum-marker {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0009;
+  pointer-events: none;
+}
+.spectrum .spectrum-marker[hidden] {
+  display: none;
+}
+.map-dialog .limit-result + .spectrum {
+  margin-top: 8px;
 }
 .spectrum > div > div {
   position: relative;

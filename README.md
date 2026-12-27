@@ -125,7 +125,7 @@ Kniha jízd, denní i měsíční souhrny, starší trasy, naměřené rychlosti
 
 Na stejné nástěnce zvolte pro karty **Kniha jízd** a **Rychlost** stejnou entitu polohy. Přesuňte ukazatel nad graf nebo se grafu dotkněte. Na trase se zvýrazní odpovídající místo s rychlostí a časem. Když ukážete na barevnou část trasy nebo na ni klepnete, zvýrazní se stejný okamžik v grafu. Šipkami vlevo a vpravo můžete procházet graf po sekundách. Klávesou **Esc** výběr bodu zrušíte.
 
-V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou stupnici podle jízdy**. Karta **Rychlost** pro stejnou entitu polohy převezme stejné barvy. Značky v legendě jsou po násobcích 10 km/h a jejich počet odpovídá dostupné šířce. Krajní hodnota ukazuje maximum stupnice zaokrouhlené na celé km/h.
+V editoru **Knihy jízd** můžete vybrat **Pevné maximum** nebo **Dynamickou stupnici podle jízdy**. Karta **Rychlost** pro stejnou entitu polohy převezme stejné barvy. Značky v legendě jsou po násobcích 10 km/h a jejich počet odpovídá dostupné šířce. Krajní hodnota ukazuje maximum stupnice zaokrouhlené na celé km/h. Při přehrávání nebo výběru bodu na trase ukazuje barevná tečka rychlost autíčka na stupnici ve vložené mapě i přes celé okno.
 
 - U pevné stupnice nastavte maximum v km/h. Výchozí hodnota je **180 km/h**. Každé vozidlo může mít v Knize jízd jinou hodnotu. Rychlost na maximu a vyšší má stejnou červenou barvu a v grafu se zobrazí skutečná naměřená hodnota.
 - Dynamická stupnice používá maximum ze vzorků vybrané jízdy. U probíhající jízdy se může s novým maximem přepočítat. Graf používá také rychlosti bez přiřazené polohy, takže některé hodnoty lze zobrazit pouze v grafu.
@@ -142,7 +142,7 @@ Na kartě **Kniha jízd** nebo **Živá jízda** zadejte pod mapou **Limit** v k
 
 Červená čára označuje úseky nad limitem, zbytek trasy zůstává šedý. Šedá může znamenat také chybějící údaje. Začátek a konec zvýraznění mezi měřeními jsou odhadnuté stejně jako průběh rychlosti v grafu. Samostatné měření nad limitem se známou polohou se zobrazí jako bod. Pod mapou uvidíte počet úseků a případných samostatných bodů.
 
-Limit můžete měnit také v mapě přes celé okno. Při přepínání jízd v kartě zůstane zachován. Křížkem vedle rychlých voleb nebo vymazáním hodnoty obnovíte barevnou stupnici. Změny pod mapou jsou dočasné. Pro trvalé nastavení zadejte v editoru karty **Výchozí rychlostní limit (km/h)** nebo v YAML nastavte `speed_limit: 90`. Bez této volby se karta otevře s původní barevnou stupnicí.
+Limit můžete měnit také v mapě přes celé okno. Při přepínání jízd v kartě zůstane zachován. Křížkem vedle rychlých voleb nebo vymazáním hodnoty obnovíte barvení trasy podle rychlosti. Změny pod mapou jsou dočasné. Pro trvalé nastavení zadejte v editoru karty **Výchozí rychlostní limit (km/h)** nebo v YAML nastavte `speed_limit: 90`. Bez této volby se karta otevře s původní barevnou stupnicí.
 
 Na kartě **Rychlost** označuje limit vodorovná přerušovaná čára s hodnotou v km/h. Části křivky nad limitem se zvýrazní červeně. Graf ihned převezme změnu i zrušení limitu v **Knize jízd** pro stejnou entitu polohy, včetně ovládání v mapě přes celé okno. Pokud otevřete více knih pro stejný vůz, použije se naposledy upravený limit. Graf může ukázat i překročení bez spolehlivé polohy GPS, které nelze zakreslit do mapy.
 
