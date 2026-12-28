@@ -64,8 +64,14 @@ class CarBinarySensor(CarEntity, BinarySensorEntity):
                 **archive.status(self.car_id),
             }
         if self.key == "websocket":
-            when = self.coordinator.last_silence_reconnect.get(self.car_id)
-            return {"last_silence_reconnect_at": when.isoformat()} if when else None
+            coordinator = self.coordinator
+            times = {
+                "last_message_received_at": coordinator.push_received.get(self.car_id),
+                "last_telemetry_received_at": coordinator.push_telemetry.get(self.car_id),
+                "last_silence_reconnect_at": coordinator.last_silence_reconnect.get(self.car_id),
+                "last_idle_reconnect_at": coordinator.last_idle_reconnect,
+            }
+            return {key: when.isoformat() for key, when in times.items() if when} or None
         if self.key != "ignition" or not self.values.get("ignition_source"):
             return None
         measured = self.values.get("ignition_measured")

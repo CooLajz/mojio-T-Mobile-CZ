@@ -283,13 +283,17 @@ Při odpojení WebSocketu se integrace pokusí obnovit spojení po 5 sekundách.
 
 U vozu, který obnovu vyvolal, najdete v atributech entity **Spojení s Mojio přes WebSocket** čas posledního takového pokusu `last_silence_reconnect_at`. Atribut se zobrazí po prvním pokusu a platí do restartu nebo znovunačtení integrace.
 
+Když na otevřeném spojení **45 minut nedorazí užitečná telemetrie z žádného vozidla účtu**, integrace je obnoví i během parkování. Kontrolní zprávy PING a PONG, opakované snímky ani opožděná měření dobu ticha neukončí. Tato obnova nepřidává pravidelné dotazy přes REST. Čas posledního pokusu je v atributu `last_idle_reconnect_at`.
+
+Atributy `last_message_received_at` a `last_telemetry_received_at` rozlišují poslední přijatou zprávu pro vozidlo a poslední užitečnou aktualizaci. Opožděné úplné měření může doplnit chybějící hodnotu v místním archivu pod původním časem měření. Stávající hodnoty v archivu i živý stav vozidla mají přednost.
+
 Pokud se začátek jízdy objeví se zpožděním, otevřete entitu **Zapalování**. Po první zjištěné změně mezi zapnutým a vypnutým stavem najdete v atributech zdroj změny `last_change_source` (`websocket` nebo `rest`), čas měření podle Mojio `last_change_measured_at` a čas zjištění změny integrací `last_change_detected_at`. Čas měření může chybět. Při zapnutém zapalování a nulové rychlosti může být **Probíhá jízda** zapnuté a **V pohybu** vypnuté.
 
 ### Záznam WebSocketu při jízdě
 
 V **Nastavení → Zařízení a služby → Chytré auto – T-Mobile CZ** otevřete nastavení účtu a zapněte **Zaznamenávat zprávy WebSocketu**. Po jízdě volbu vypněte, znovu otevřete nastavení a vyberte **stáhněte soukromý záznam**. Přepnutí nevyžaduje restart a zaznamenávání je ve výchozím stavu vypnuté.
 
-V souboru JSONL je jedna událost na řádku. `received_at` je čas přijetí v HA v UTC. U zpráv najdete původní strukturu JSON v poli `payload`, včetně zpráv přeskočených při aktualizaci stavu auta. Jedna zpráva může být seznam změn pro více vozidel. Vozidlo rozlišíte podle `Id` v datech Mojio. Záznam obsahuje také připojení, odpojení a obnovu vyžádanou po potvrzení jízdy přes REST. U nepodporované nebo nadlimitní zprávy se uloží jen informace o vynechání. Autentizace spojení se nezaznamenává a rozpoznaná přihlašovací pole ve zprávách se začerní.
+V souboru JSONL je jedna událost na řádku. `received_at` je čas přijetí v HA v UTC. U zpráv najdete původní strukturu JSON v poli `payload`, včetně zpráv přeskočených při aktualizaci stavu auta. Jedna zpráva může být seznam změn pro více vozidel. Vozidlo rozlišíte podle `Id` v datech Mojio. Pole `outcomes` uvádí výsledek zpracování v pořadí položek a počet opožděných vzorků předaných archivu. Záznam obsahuje také připojení, odpojení a důvod řízené obnovy. U nepodporované nebo nadlimitní zprávy se uloží jen informace o vynechání. Autentizace spojení se nezaznamenává a rozpoznaná přihlašovací pole ve zprávách se začerní.
 
 Záznam se ukládá lokálně po dávkách. Na účet se uchovávají nejvýše dva soubory po 4 MiB a starší data se postupně obměňují. Po vypnutí zůstane záznam ke stažení. Soubory mohou obsahovat souřadnice, trasy a identifikátory vozidel. Sdílejte je soukromě po kontrole obsahu.
 

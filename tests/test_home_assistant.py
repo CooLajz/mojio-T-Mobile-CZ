@@ -244,7 +244,15 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         )
         self.assertTrue(rows[0]["connected"])
         self.assertEqual(rows[1]["payload"]["Battery"]["Value"], 13)
+        self.assertEqual(rows[1]["outcomes"][0]["result"], "state_applied")
         self.assertEqual(rows[2]["frame"], "binary")
+        self.assertEqual(
+            rows[2]["outcomes"],
+            [
+                {"result": "older_vehicle_snapshot", "delayed_samples_queued": 0},
+                {"result": "vehicle_refresh_requested", "delayed_samples_queued": 0},
+            ],
+        )
         self.assertEqual(rows[2]["payload"][0]["Battery"]["Value"], 7)
         self.assertEqual(rows[2]["payload"][0]["Unexpected"]["Access_Token"], "**REDACTED**")
         self.assertEqual(rows[2]["payload"][1]["Id"], "other")
@@ -319,6 +327,107 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             lambda: len(sockets) == 3 and sockets[1].closed and coordinator.connected
         )
         self.assertEqual(MojioClient.connect.await_count, 3)
+
+    async def test_idle_socket_renews_after_45_minutes_without_extra_rest(self):
+        coordinator, sockets = await self._open_socket()
+        self.assertIsNotNone(coordinator._idle_watchdog)
+        self.assertEqual(coordinator.update_interval, timedelta(minutes=10))
+        parked_time = datetime.now(UTC).isoformat()
+        self.clock.return_value = 3699
+        await sockets[0].send_json({"Id": "car", "LastModified": parked_time})
+        await self._wait_for(lambda: "car" in coordinator.push_received)
+        coordinator._check_idle_socket(coordinator._socket)
+        self.assertFalse(sockets[0].closed)
+        self.assertFalse(coordinator.push_telemetry)
+        MojioClient.vehicles.reset_mock()
+        self.clock.return_value = 3700
+        original_socket = coordinator._socket
+        coordinator._check_idle_socket(original_socket)
+        await self._wait_for(lambda: len(sockets) == 2 and coordinator.connected)
+        self.assertTrue(sockets[0].closed)
+        self.assertIsNotNone(coordinator.last_idle_reconnect)
+        self.assertFalse(coordinator.last_silence_reconnect)
+        self.assertEqual(coordinator.update_interval, timedelta(minutes=10))
+        MojioClient.vehicles.assert_not_awaited()
+
+        coordinator._check_idle_socket(original_socket)
+        self.assertIsNotNone(coordinator._idle_watchdog)
+        self.clock.return_value = 6200
+        await sockets[1].send_json({"Id": "car", "LastContactTime": parked_time})
+        await self._wait_for(lambda: "car" in coordinator.push_telemetry)
+        self.clock.return_value = 6400
+        coordinator._check_idle_socket(coordinator._socket)
+        self.assertFalse(sockets[1].closed)
+        self.assertEqual(MojioClient.connect.await_count, 2)
+        MojioClient.vehicles.assert_not_awaited()
+
+    async def test_late_websocket_measurements_only_fill_missing_archive_values(self):
+        c, sockets = await self._open_socket()
+        now = datetime.now(UTC).replace(microsecond=0)
+        older_time = now - timedelta(seconds=20)
+        missing_time = now - timedelta(seconds=10)
+
+        def speed(when, value):
+            return {"Timestamp": when.isoformat(), "Unit": "KilometersPerHour", "Value": value}
+
+        def location(when, lat, lng, accuracy=None):
+            result = {"Timestamp": when.isoformat(), "Lat": lat, "Lng": lng}
+            if accuracy is not None:
+                result["Accuracy"] = {"Unit": "Meters", "Value": accuracy}
+            return result
+
+        await sockets[0].send_json({
+            "Id": "car", "LastModified": older_time.isoformat(), "Speed": speed(older_time, 40),
+            "Location": location(older_time, 49.1, 15.1),
+        })
+        await self._wait_for(lambda: c.data["car"].values["speed"] == 40)
+        await c.archive.flush()
+        await sockets[0].send_json({
+            "Id": "car", "LastModified": now.isoformat(), "Speed": speed(now, 83),
+            "Location": location(now, 49.2, 15.2),
+        })
+        await self._wait_for(lambda: c.data["car"].values["speed"] == 83)
+        last_applied = c.push_times["car"]
+        delayed = {
+            "Id": "car", "LastModified": missing_time.isoformat(), "Speed": speed(missing_time, 57),
+            "Location": location(missing_time, 49.15, 15.15, 4),
+        }
+        await sockets[0].send_json(delayed)
+        await self._wait_for(lambda: c.push_received["car"] > last_applied)
+        self.assertEqual(c.push_times["car"], last_applied)
+        self.assertEqual(c.push_telemetry["car"], last_applied)
+        self.assertEqual(float(self._value("speed")), 83)
+
+        self.assertEqual(c._handle_message(delayed), ("older_vehicle_snapshot", 0))
+        self.assertEqual(c._handle_message({
+            "Id": "car", "LastModified": older_time.isoformat(), "Speed": speed(older_time, 7),
+            "Location": location(older_time, 48, 16, 2),
+        }), ("older_vehicle_snapshot", 2))
+        self.assertEqual(c._handle_message({
+            "Id": "car", "LastModified": older_time.isoformat(), "Speed": speed(now, 10),
+            "Location": location(now, 48, 16, 2),
+        }), ("older_vehicle_snapshot", 2))
+        self.assertEqual(c._handle_message({
+            "Id": "car",
+            "Speed": speed(missing_time + timedelta(seconds=1), 64),
+            "Location": {"Timestamp": missing_time.isoformat(), "Lat": 49.16},
+            "Battery": {"Value": 13},
+        }), ("state_applied", 1))
+        self.assertEqual(float(self._value("battery")), 13)
+        self.assertEqual(float(self._value("speed")), 83)
+        self.assertGreater(c.push_times["car"], c.push_telemetry["car"])
+        await c.archive.flush()
+        with c.archive.store.connect() as db:
+            rows = db.execute(
+                "SELECT time,speed,lat,lon,accuracy FROM samples WHERE car=? AND time>=? ORDER BY time",
+                ("car", older_time.timestamp()),
+            ).fetchall()
+        self.assertEqual(rows, [
+            (older_time.timestamp(), 40, 49.1, 15.1, None),
+            (missing_time.timestamp(), 57, 49.15, 15.15, 4),
+            (missing_time.timestamp() + 1, 64, None, None, None),
+            (now.timestamp(), 83, 49.2, 15.2, None),
+        ])
 
     async def test_socket_kept_for_parked_live_and_stale_data(self):
         coordinator, sockets = await self._open_socket()

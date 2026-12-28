@@ -603,17 +603,42 @@ class TripStore:
 
         return self._period_summary(car, now, period, limit, offset, summarize, tag)
 
-    def save_samples(self, car, samples, changed_times=None):
+    @staticmethod
+    def _combine_samples(samples):
         combined = {}
         for stamp, *fields in samples:
             row = combined.setdefault(stamp, [None] * 7)
+            if fields[1] is not None and row[1:3] != fields[1:3]:
+                row[1:4] = [None] * 3
             for i, value in enumerate(fields):
                 if value is not None:
                     row[i] = value
+        return combined
+
+    def save_samples(self, car, samples, changed_times=None, delayed=()):
+        combined = self._combine_samples(samples)
         with self.connect() as db:
+            for stamp, fallback in self._combine_samples(delayed).items():
+                recorded = db.execute(
+                    "SELECT speed,lat,lon,accuracy,fuel,km,heading FROM samples WHERE car=? AND time=?",
+                    (car, stamp),
+                ).fetchone()
+                row = combined.setdefault(stamp, [None] * 7)
+                known = [
+                    value if value is not None else old
+                    for value, old in zip(row, recorded or [None] * 7, strict=True)
+                ]
+                # Polohu a přesnost nesmíme poskládat z různých GPS bodů.
+                if known[1] is not None and known[1:3] != fallback[1:3]:
+                    fallback[1:4] = [None] * 3
+                for i, value in enumerate(fallback):
+                    if known[i] is None:
+                        row[i] = value
             changed = 0
             fixes = []
             for stamp, fields in combined.items():
+                if all(value is None for value in fields):
+                    continue
                 if fields[1] is not None:
                     old = db.execute(
                         "SELECT lat,lon,accuracy FROM samples WHERE car=? AND time=?", (car, stamp)

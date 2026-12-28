@@ -5,6 +5,7 @@ import logging
 import sqlite3
 from bisect import bisect_left
 from collections import OrderedDict, deque
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
 from time import monotonic
@@ -14,12 +15,18 @@ from zlib import error as CompressionError
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 
 from .api import InvalidAuth, MojioError
-from .data import KM, measurement, number, obj, timestamp
+from .data import KM, KPH, METERS, coordinates, heading_reading, measurement, number, obj, timestamp
 from .heatmap import HeatmapStore
 from .trip_store import ACTIVITIES, PAGE, ArchiveError, TripStore
 
 _LOGGER = logging.getLogger(__name__)
 STORAGE_ERRORS = (sqlite3.Error, OSError, ArchiveError, ValueError, CompressionError)
+RECENT_DELAYED_SAMPLES = 512
+
+
+@dataclass(frozen=True, slots=True)
+class DelayedSample:
+    row: tuple
 
 
 def counters(vehicle):
@@ -34,7 +41,10 @@ def counters(vehicle):
 
 
 def samples(data):
-    v = data.values
+    yield from sample_rows(data.values, data.vehicle)
+
+
+def sample_rows(v, vehicle):
     if (t := v.get("speed_time")) and number(v.get("speed")) is not None and v["speed"] >= 0:
         yield (t.timestamp(), v["speed"], None, None, None, None, None, None)
     lat, lon = number(v.get("latitude")), number(v.get("longitude"))
@@ -42,11 +52,32 @@ def samples(data):
         yield (t.timestamp(), None, lat, lon, number(v.get("accuracy")), None, None, None)
     if (t := v.get("heading_time")) and v.get("heading") is not None:
         yield (t.timestamp(), None, None, None, None, None, None, v["heading"])
-    values = counters(data.vehicle)
+    values = counters(vehicle)
     if (t := values["fuel_time"]) and values["fuel_total_l"] is not None:
         yield (t.timestamp(), None, None, None, None, values["fuel_total_l"], None, None)
     if (t := values["odometer_time"]) and values["odometer_km"] is not None:
         yield (t.timestamp(), None, None, None, None, None, values["odometer_km"], None)
+
+
+def delayed_samples(vehicle):
+    """Použije jen hodnoty, jednotky a časy z doručeného měření."""
+    location = obj(vehicle.get("Location"))
+    speed = obj(vehicle.get("Speed"))
+    lat, lon = coordinates(location)
+    heading, heading_time = heading_reading(vehicle, location)
+    yield from sample_rows(
+        {
+            "speed": measurement(speed, KPH),
+            "speed_time": timestamp(speed.get("Timestamp")),
+            "latitude": lat,
+            "longitude": lon,
+            "position_time": timestamp(location.get("Timestamp")),
+            "accuracy": measurement(location.get("Accuracy"), METERS),
+            "heading": heading,
+            "heading_time": heading_time,
+        },
+        vehicle,
+    )
 
 
 class Archive:
@@ -65,6 +96,7 @@ class Archive:
         self._retry = {}
         self._slots = asyncio.Semaphore(1)
         self._last = {}
+        self._recent_delayed = {}
         self._buffer = {}
         self._timer = None
         self._lock = asyncio.Lock()
@@ -217,6 +249,7 @@ class Archive:
 
     async def pause(self, car):
         """Bez potvrzeného přístupu už nestahujte další stránky."""
+        self._recent_delayed.pop(car, None)
         if (task := self._active.get(car)) and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -340,6 +373,23 @@ class Archive:
         if self._buffer:
             self._schedule_flush()
 
+    def capture_delayed(self, car, vehicle, received_at):
+        if self._closed:
+            return 0
+        recent = self._recent_delayed.setdefault(car, OrderedDict())
+        queued = 0
+        for row in delayed_samples(vehicle):
+            if row[0] > received_at.timestamp() + 300 or row in recent:
+                continue
+            recent[row] = None
+            if len(recent) > RECENT_DELAYED_SAMPLES:
+                recent.popitem(last=False)
+            self._buffer.setdefault(car, []).append(DelayedSample(row))
+            queued += 1
+        if queued:
+            self._schedule_flush()
+        return queued
+
     def _schedule_flush(self):
         if self._timer is None and not self._closed:
             self._timer = self.hass.loop.call_later(30, self._start_flush)
@@ -370,7 +420,13 @@ class Archive:
         for car, batch in groups.items():
             try:
                 times = []
-                if await self.write(self.store.save_samples, car, batch, times):
+                samples, backlog = [], []
+                for sample in batch:
+                    if isinstance(sample, DelayedSample):
+                        backlog.append(sample.row)
+                    else:
+                        samples.append(sample)
+                if await self.write(self.store.save_samples, car, samples, times, backlog):
                     self._invalidate_measurements(car, times)
                     self._revision[car] = uuid4().hex
             except STORAGE_ERRORS:
@@ -381,6 +437,7 @@ class Archive:
                     self.dropped[car] = self.dropped.get(car, 0) + lost
                     _LOGGER.error("Fronta archivu je plná. Počet vyřazených měření: %d", lost)
                     self._last.pop(car, None)
+                    self._recent_delayed.pop(car, None)
                 if not self._closed and car not in self._write_errors:
                     _LOGGER.warning("Zápis měření selhal. Další pokus proběhne za 30 sekund.")
                 self._write_errors.add(car)
