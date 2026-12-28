@@ -14,6 +14,8 @@ import {
   speedScaleMaximum,
   MAX_REPLAY_GAP,
   estimateSpeedGaps,
+  gpsSpeedConflicts,
+  linesWithReliableSpeed,
   speedGaps,
 } from "./measurements.js";
 
@@ -96,6 +98,12 @@ function trackDetail(trip, { readings, polyline, writeError }) {
     detail.positions = matchReplay(detail.route, positions, snap, gaps.length ? MAX_REPLAY_GAP : undefined);
   }
   detail.estimates = estimateSpeedGaps(detail.positions, gaps);
+  if (!data.approximate) {
+    const conflicts = gpsSpeedConflicts(detail.positions, data.samples, detail.lines);
+    detail.lines = linesWithReliableSpeed(detail.lines, conflicts);
+    if (conflicts.length)
+      detail.estimates = [...detail.estimates, ...conflicts].sort((a, b) => a.start - b.start);
+  }
   detail.speedPeak = measuredPeak(data.samples);
   detail.samples = timeline(data.samples, detail.lines);
   if (writeError) detail.historyError = true;

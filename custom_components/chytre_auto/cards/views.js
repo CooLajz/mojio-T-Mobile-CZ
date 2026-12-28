@@ -41,7 +41,7 @@ export function fuelSummary(fuel) {
 
 export const speed = (v) => number(v, 0, " km/h");
 export function sampleSpeed(s, limit = null) {
-  if (s.speedEstimate) return "Odhad " + speed(s.v);
+  if (s.speedEstimate) return "Odhad z GPS · " + speed(s.v);
   const prefix = s.interpolated ? "≈ " : "";
   if (limit != null && s.v > limit && Math.round(s.v) === limit) {
     // Po zaokrouhlení na celé km/h by překročení vypadalo jako rovnost.
@@ -256,7 +256,7 @@ export function graph(card) {
     r = w - (t.end - t.start < 300000 ? 27 : 18);
   const configuredMax =
     feed.bookScale?.mode === "dynamic" || colorMaximum !== DEFAULT_SPEED_MAX ? colorMaximum : 0;
-  const peak = estimates.reduce((m, p) => Math.max(m, p.v), Math.max(limit ?? 0, configuredMax));
+  const peak = estimates.reduce((m, p) => Math.max(m, p.v ?? 0), Math.max(limit ?? 0, configuredMax));
   const max = samples.reduce((m, p) => Math.max(m, p.v), peak);
   const divisions = h < 125 ? 2 : 3;
   const step = Math.max(10, Math.ceil(max / (10 * divisions)) * 10);
@@ -294,8 +294,9 @@ export function graph(card) {
       return gap + (start < after.time ? line(start, after.time) : "");
     })
     .join("");
-  const estimateTrace = estimates.map(({ start, end, v, breakBefore }, i) => {
-    const join = !breakBefore && estimates[i - 1]?.end === start;
+  const visibleEstimates = estimates.filter(({ conflict }) => !conflict);
+  const estimateTrace = visibleEstimates.map(({ start, end, v, breakBefore }, i) => {
+    const join = !breakBefore && visibleEstimates[i - 1]?.end === start;
     const prefix = join ? "V" + y(v).toFixed(2) : "M" + x(start).toFixed(2) + " " + y(v).toFixed(2);
     return prefix + "H" + x(end).toFixed(2);
   }).join("");
@@ -362,7 +363,7 @@ export function graph(card) {
     <rect x="-${half}" y="-28" width="${half * 2}" height="27" rx="7" stroke="var(--mint)" fill="var(--panel)"/>
     <text text-anchor="middle" y="-10" font-weight="600"></text></g></g></svg>` +
     (feed.approximate ? '<div class="note">Orientační průběh podle času zápisu v HA</div>' : "") +
-    (estimates.length ? '<div class="note">Odhad rychlosti z GPS</div>' : "") +
+    (visibleEstimates.length ? '<div class="note">Odhad rychlosti z GPS</div>' : "") +
     footer
   );
 }

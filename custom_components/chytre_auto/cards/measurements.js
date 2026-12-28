@@ -4,6 +4,7 @@ export const MAX_REPLAY_GAP = 300_000;
 const MAX_ESTIMATE_SPEED = 234;
 const SYNC = 5_000;
 const MAX_OFFSET = 50;
+const MAX_CONFLICT_ACCURACY = 15;
 // Jediná stupnice pro mapu, graf i legendu. Mimo rozsah se omezí jen barva.
 export const DEFAULT_SPEED_MAX = 180;
 export const speedStops = [
@@ -258,17 +259,20 @@ export function playbackSampleAt(positions, samples, time, estimates = [], keepL
   const index = lastAtOrBefore(positions, time);
   const location = positionOnTrack(positions, time, index);
   const measured = interpolatedSpeedAt(samples, time);
-  const estimate = measured == null ? estimateAt(estimates, time) : null;
+  const span = estimateAt(estimates, time);
+  const sample = span?.conflict ? samples[lastAtOrBefore(samples, time)] : undefined;
+  const exact = sample?.time === time && !sample.interpolated;
+  const estimate = measured == null || (span?.conflict && !exact) ? span : null;
   const previous = positions[index];
   const next = positions[index + 1];
   const last = keepLast && !location && previous && next && !next.breakBefore ? previous : null;
   return {
     time,
-    v: measured ?? estimate?.v,
+    v: estimate ? estimate.v : measured,
     mapPoint: location?.point ?? last?.point,
     heading: location?.heading ?? last?.heading,
     interpolated: true,
-    ...(estimate ? { speedEstimate: true } : {}),
+    ...(Number.isFinite(estimate?.v) ? { speedEstimate: true } : {}),
     ...(last ? { lastPositionTime: last.time } : {}),
   };
 }
@@ -281,7 +285,7 @@ export function estimateAt(estimates, time) {
     else hi = mid;
   }
   const span = estimates[lo - 1];
-  return span && time <= span.end ? span : null;
+  return span && (time < span.end || (!span.conflict && time === span.end)) ? span : null;
 }
 
 export function tripsFrom(records) {
@@ -709,6 +713,71 @@ export function estimateSpeedGaps(positions, gaps) {
   return spans;
 }
 
+// Průměr měření za přesně stejný interval jako posun GPS. Dlouhou mezeru
+// mezi měřeními necháme původnímu výpočtu odhadů.
+function meanSpeed(samples, start, end) {
+  const index = lastAtOrBefore(samples, start);
+  if (index < 0 || end > samples.at(-1).time) return undefined;
+  let time = start, integral = 0;
+  for (let i = index + 1; time < end; i++) {
+    const from = samples[i - 1], to = samples[i];
+    const length = to.time - from.time;
+    if (to.breakBefore || length > MAX_GAP) return undefined;
+    const next = Math.min(end, to.time);
+    const middle = (time + (next - time) / 2 - from.time) / length;
+    integral += (from.v + (to.v - from.v) * middle) * (next - time);
+    time = next;
+  }
+  return integral / (end - start);
+}
+
+export function gpsSpeedConflicts(positions, samples, lines) {
+  if (samples.length < 2) return [];
+  const legs = [];
+  for (let i = 1; i < positions.length; i++) {
+    const from = positions[i - 1], to = positions[i];
+    const start = from.time, end = to.time, elapsed = end - start;
+    const accuracy = from.accuracy + to.accuracy;
+    if (!canReplaySegment(from, to) || elapsed > MAX_GAP ||
+        !Number.isFinite(from.accuracy) || !Number.isFinite(to.accuracy) ||
+        Math.min(from.accuracy, to.accuracy) < 0 ||
+        Math.max(from.accuracy, to.accuracy) > MAX_CONFLICT_ACCURACY) continue;
+    const meters = from.path?.meters ?? displacement(from.point, to.point).meters;
+    if (meters <= Math.max(3, accuracy)) continue;
+    const gps = (3600 * meters) / elapsed;
+    const measured = meanSpeed(samples, start, end);
+    const tolerance = Math.max(15, 0.3 * Math.max(gps, measured)) + (3600 * accuracy) / elapsed;
+    legs.push({ start, end, gps, conflict: Math.abs(gps - measured) > tolerance });
+  }
+  const colored = lines.filter((line) => !line.gpsOnly);
+  let nextLine = 0;
+  return legs.flatMap(({ start, end, gps, conflict }, index) => {
+    if (!conflict) return [];
+    // Osamocený skok GPS nepotvrdí rychlost. Podobný posun musí být vidět
+    // i na sousedním úseku se stejně kvalitní polohou.
+    const corroborates = (leg) => leg && (leg.start === end || leg.end === start) &&
+      leg.gps <= MAX_ESTIMATE_SPEED &&
+      Math.abs(leg.gps - gps) <= Math.max(15, 0.3 * gps);
+    const neighbors = [legs[index - 1], legs[index + 1]].filter(corroborates);
+    const credible = gps <= MAX_ESTIMATE_SPEED && neighbors.length > 0;
+    while (colored[nextLine]?.to.gpsTime <= start) nextLine++;
+    // Pokud už máme věrohodně spárovanou čáru, vyřadíme ji jen při
+    // přetrvávajícím rozporu. Jeden sporný GPS bod ji nesmí zrušit.
+    if (colored[nextLine]?.from.gpsTime < end &&
+        !(credible && neighbors.some((leg) => leg.conflict))) return [];
+    return [{ start, end, conflict, ...(credible ? { v: Math.round(gps * 10) / 10 } : {}) }];
+  });
+}
+
+export function linesWithReliableSpeed(lines, conflicts) {
+  if (!conflicts.length) return lines;
+  let index = 0;
+  return lines.filter(({ from, to }) => {
+    while (conflicts[index]?.end <= from.gpsTime) index++;
+    return !(conflicts[index]?.start < to.gpsTime);
+  });
+}
+
 // Čáru kreslíme přímo po geometrii Mojio pouze z naměřených rychlostí.
 export function matchRoute(route, samples, snap = routeMatcher(route)) {
   const lines = [];
@@ -732,14 +801,19 @@ export function matchRoute(route, samples, snap = routeMatcher(route)) {
     const tangent = forward && displacement(curr.point, forward);
     sample.heading =
       tangent?.meters > 0 ? tangent.angle : displacement(route[curr.i - 1], route[curr.i]).angle;
+    const gpsElapsed = prev && sample.gpsTime - prev.gpsTime;
+    const metersPerMs = prev && (Math.max(prev.v, sample.v) + 45) / 3600;
     if (
       prev &&
       dt > 0 &&
-      sample.gpsTime > prev.gpsTime &&
+      gpsElapsed > 0 &&
+      gpsElapsed <= MAX_GAP &&
       curr.d > prev.d &&
-      curr.d - prev.d <= 50 + ((dt / 1000) * (Math.max(prev.v, sample.v) + 45)) / 3.6
+      curr.d - prev.d <= 50 + gpsElapsed * metersPerMs
     ) {
-      lines.push(speedLine(routeSlice(route, prev, curr), prev.sample, sample));
+      const line = speedLine(routeSlice(route, prev, curr), prev.sample, sample);
+      if (curr.d - prev.d > 50 + dt * metersPerMs) line.gpsOnly = true;
+      lines.push(line);
     }
     prev = { ...curr, time: sample.time, v: sample.v, gpsTime: sample.gpsTime, sample };
   }

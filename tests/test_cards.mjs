@@ -2544,6 +2544,111 @@ test("Graf vyznačí GPS odhad šedou čarou a nevyhodnotí ho jako překročen�
   assert.doesNotMatch(html, /class="speed-gap"/);
 });
 
+const longitudeAt = (meters) => 16 + meters / (111320 * Math.cos(50 * Math.PI / 180));
+function timedGps(second, meters, accuracy = 3) {
+  const reading = row(second, undefined, longitudeAt(meters));
+  reading.attributes.gps_accuracy = accuracy;
+  return reading;
+}
+
+test("Spojnice při hustším měření rychlosti používá rozestup GPS, který odpovídá pohybu", () => {
+  const readings = [
+    timedGps(0, 0), timedGps(5, 110), row(2.2, 80), row(2.8, 78),
+  ];
+  const { samples } = measurements(readings, trip);
+  const route = [[50, longitudeAt(0)], [50, longitudeAt(110)]];
+  const lines = matchRoute(route, samples);
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0].points, route);
+  assert.deepEqual(lines.map(({ from, to }) => [from.v, to.v]), [[80, 78]]);
+  assert.deepEqual(samples.map(({ time }) => time), [start + 2200, start + 2800]);
+});
+
+test("Po zastávce věrohodný posun GPS nahrazuje chybnou interpolaci u auta, měření zůstávají", () => {
+  const readings = [
+    timedGps(0, 0), timedGps(10, 126), timedGps(20, 265), timedGps(30, 409),
+    timedGps(40, 557), timedGps(50, 702),
+    row(0, 0), row(4.9, 0.1), row(35.8, 10), row(36.8, 36), row(37.8, 49),
+    row(40.9, 52), row(50, 49),
+  ];
+  const detail = journeyDetail([{ ...record(0, 1, 6), trip_end: iso(50), readings }]);
+  const { positions, samples, lines, estimates } = detail;
+  const at = (seconds) => playbackSampleAt(positions, samples, start + seconds * 1000, estimates);
+  assert.equal(at(11).v, 50);
+  assert.equal(at(11).speedEstimate, true);
+  assert.match(sampleSpeed(at(11)), /^Odhad z GPS/);
+  assert.equal(at(4.9).v, 0.1);
+  assert.equal(at(4.9).speedEstimate, undefined);
+  assert.equal(at(45).speedEstimate, undefined);
+  assert.equal(detail.speedPeak, 52);
+  assert.deepEqual(samples.filter((p) => !p.interpolated).map((p) => p.v), [0, 0.1, 10, 36, 49, 52, 49]);
+  assert.ok(lines.every(({ from, to }) => to.gpsTime <= start || from.gpsTime >= start + 30_000));
+  assert.ok(lines.some(({ from }) => from.gpsTime === start + 40_000));
+  assert.equal(speedSections(lines, samples, 53).count, 0);
+  const html = graph({
+    width: 420,
+    feed: { ...detail, current: { start, end: start + 50_000 }, trips: [] },
+    fmt: formatter({}),
+  });
+  assert.doesNotMatch(html, /speed-estimate-trace|NaN/);
+
+  const card = { kind: "jizdy", hass: {}, render() {}, highlight() {} };
+  const feed = subscribe(card, "device_tracker.vozidlo");
+  card.feed = feed;
+  try {
+    Object.assign(feed, detail);
+    const screen = ([, lon]) => [(lon - 16) * 111320 * Math.cos(50 * Math.PI / 180), 0];
+    const map = Object.assign(Object.create(TripMap.prototype), {
+      card, screen, node: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+      points: [], edges: [], pickSamples: feed.samples,
+    });
+    const event = { pointerType: "mouse", clientX: 140, clientY: 0, target: { closest: () => null } };
+    map.inspect(event);
+    assert.equal(feed.hover.v, 50);
+    assert.equal(feed.hover.speedEstimate, true);
+    map.inspect(event, true);
+    assert.equal(feed.playbackSample.v, 50);
+    assert.equal(feed.playbackSample.speedEstimate, true);
+  } finally {
+    feed.detach(card);
+  }
+});
+
+test("Pomalá jízda a nepřesná GPS nepřepíšou rychlost při přehrávání", () => {
+  for (const [step, accuracy] of [[12, 3], [130, 35]]) {
+    const detail = journeyDetail([{
+      ...record(0, 1, 6), trip_end: iso(20),
+      readings: [
+        timedGps(0, 0, accuracy), timedGps(10, step, accuracy), timedGps(20, 2 * step, accuracy),
+        row(0, 4), row(10, 4), row(20, 4),
+      ],
+    }]);
+    assert.deepEqual(detail.estimates, []);
+    assert.equal(detail.lines.length, 2);
+    assert.equal(playbackSampleAt(detail.positions, detail.samples, start + 3000, detail.estimates).v, 4);
+  }
+});
+
+test("Osamocený skok přes 135 metrů za necelé tři sekundy nezíská smyšlenou rychlost", () => {
+  const readings = [
+    timedGps(0, 0), timedGps(26.5, 431), timedGps(29.373, 566.7), timedGps(30.373, 574),
+    row(0, 81), row(25.8, 81), row(27.1, 81), row(27.934, 77),
+    row(28.734, 64), row(29.631, 62), row(30.373, 55),
+  ];
+  // Stejná přímá geometrie jako v GPS, tentokrát dodaná jako trasa od Mojio.
+  const polyline = "_sdpH__t`B?sd@?{J?S";
+  const detail = journeyDetail([{ ...record(0, 1, 6), trip_end: iso(31), polyline, readings }]);
+  const { positions, samples, estimates } = detail;
+  const point = playbackSampleAt(positions, samples, start + 28_000, estimates);
+  assert.ok(point.mapPoint);
+  assert.equal(point.v, undefined);
+  assert.equal(point.speedEstimate, undefined);
+  assert.equal(playbackSampleAt(positions, samples, start + 27_934, estimates).v, 77);
+  assert.equal(detail.speedPeak, 81);
+  assert.ok(detail.lines.every(({ from, to }) => from.gpsTime >= start + 29_373 ||
+    to.gpsTime <= start + 26_500));
+});
+
 function estimatedLeg(second, longitude, speed, firstSpeed = 18) {
   // Dva stejně dlouhé 30s úseky GPS s jedinou mezerou mezi měřeními rychlosti.
   const step = (speed * 30) / (3.6 * 111320 * Math.cos(50 * Math.PI / 180));
