@@ -37,7 +37,7 @@
     "step": {
       "init": {
         "title": "Nastavení účtu Chytré auto",
-        "description": "Nastavení platí pro všechna vozidla účtu. [Stáhněte soukromý záznam WebSocketu]({download}). Odkaz platí 5 minut. Pro nový odkaz otevřete nastavení znovu.",
+        "description": "Nastavení platí pro všechna vozidla účtu. <a href=\"{download}\" target=\"_self\">Stáhněte soukromý záznam WebSocketu</a>. Odkaz platí 5 minut. Pro nový odkaz otevřete nastavení znovu.",
         "data": {
           "socket_idle_minutes": "Obnovit WebSocket po době bez telemetrie",
           "rest_parked_seconds": "Interval kontroly přes REST při parkování",

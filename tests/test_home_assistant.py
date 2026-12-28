@@ -246,6 +246,15 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         async with client.get(download, headers=regular_user) as response:
             self.assertIn(response.status, (401, 403))
         link = (await open_options())["description_placeholders"]["download"]
+        translations = (
+            Path(__file__).resolve().parents[1] / "custom_components" / DOMAIN / "translations"
+        )
+        for language in ("cs", "en"):
+            with self.subTest(language=language):
+                strings = json.loads((translations / f"{language}.json").read_text())
+                description = strings["options"]["step"]["init"]["description"]
+                # Router HA jinak zachytí kliknutí na relativní odkaz v dialogu.
+                self.assertIn('href="{download}" target="_self"', description)
         async with client.get(link) as response:
             self.assertEqual(response.status, 200)
             self.assertEqual(response.headers["Cache-Control"], "no-store")

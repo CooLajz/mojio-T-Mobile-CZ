@@ -37,7 +37,7 @@
     "step": {
       "init": {
         "title": "Chytré auto account settings",
-        "description": "These settings apply to all vehicles on the account. [Download the private WebSocket capture]({download}). The link expires after 5 minutes. Reopen these settings to get a new link.",
+        "description": "These settings apply to all vehicles on the account. <a href=\"{download}\" target=\"_self\">Download the private WebSocket capture</a>. The link expires after 5 minutes. Reopen these settings to get a new link.",
         "data": {
           "socket_idle_minutes": "Reconnect the WebSocket after a period without telemetry",
           "rest_parked_seconds": "REST polling interval while parked",
