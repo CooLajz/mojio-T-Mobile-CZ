@@ -31,13 +31,26 @@
     }
   },
   "options": {
+    "abort": {
+      "download_url_unavailable": "Adresu Home Assistantu pro stažení záznamu se nepodařilo zjistit."
+    },
     "error": {
       "invalid_interval": "Zadejte platný časový interval."
     },
     "step": {
       "init": {
         "title": "Nastavení účtu Chytré auto",
-        "description": "Nastavení platí pro všechna vozidla účtu. <a href=\"{download}\" target=\"_self\">Stáhněte soukromý záznam WebSocketu</a>. Odkaz platí 5 minut. Pro nový odkaz otevřete nastavení znovu.",
+        "description": "Nastavení a záznam platí pro všechna vozidla účtu.",
+        "menu_options": {
+          "connection": "Intervaly a záznam WebSocketu",
+          "download": "Stáhnout soukromý záznam WebSocketu"
+        },
+        "menu_option_descriptions": {
+          "download": "Na další obrazovce otevřete odkaz tlačítkem. Odkaz platí 5 minut."
+        }
+      },
+      "connection": {
+        "title": "Intervaly a záznam WebSocketu",
         "data": {
           "socket_idle_minutes": "Obnovit WebSocket po době bez telemetrie",
           "rest_parked_seconds": "Interval kontroly přes REST při parkování",

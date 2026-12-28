@@ -199,8 +199,15 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         admin = await auth(GROUP_ID_ADMIN)
         regular_user = await auth(GROUP_ID_USER)
 
-        async def open_options():
+        async def select_option(step):
             async with client.post(options, headers=admin, json={"handler": self.entry.entry_id}) as response:
+                self.assertEqual(response.status, 200)
+                menu = await response.json()
+            self.assertEqual(menu["type"], "menu")
+            self.assertIn(step, menu["menu_options"])
+            async with client.post(
+                f"{options}/{menu['flow_id']}", headers=admin, json={"next_step_id": step}
+            ) as response:
                 self.assertEqual(response.status, 200)
                 return await response.json()
 
@@ -220,7 +227,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         await self._wait_for(lambda: float(self._value("battery")) == 11)
         self.assertFalse(trace.path.exists())
 
-        await set_capture(await open_options(), True)
+        await set_capture(await select_option("connection"), True)
         await sockets[0].send_json({
             "Id": "car",
             "LastModified": "2026-01-01T10:01:00Z",
@@ -237,7 +244,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         await sockets[0].send_str("invalid: unrecoverable frame")
         await sockets[0].close()
         await self._wait_for(lambda: not coordinator.connected)
-        await set_capture(await open_options(), False)
+        await set_capture(await select_option("connection"), False)
         self.assertIs(self.entry.runtime_data, coordinator)
         self.assertEqual(float(self._value("battery")), 13)
 
@@ -245,16 +252,10 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             self.assertIn(response.status, (401, 403))
         async with client.get(download, headers=regular_user) as response:
             self.assertIn(response.status, (401, 403))
-        link = (await open_options())["description_placeholders"]["download"]
-        translations = (
-            Path(__file__).resolve().parents[1] / "custom_components" / DOMAIN / "translations"
-        )
-        for language in ("cs", "en"):
-            with self.subTest(language=language):
-                strings = json.loads((translations / f"{language}.json").read_text())
-                description = strings["options"]["step"]["init"]["description"]
-                # Router HA jinak zachytí kliknutí na relativní odkaz v dialogu.
-                self.assertIn('href="{download}" target="_self"', description)
+        external = await select_option("download")
+        self.assertEqual(external["type"], "external")
+        link = external["url"]
+        self.assertTrue(link.startswith(f"{base}{download}?"))
         async with client.get(link) as response:
             self.assertEqual(response.status, 200)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
@@ -357,7 +358,8 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
     async def test_account_intervals_take_effect_without_reloading(self):
         coordinator, sockets = await self._open_socket()
         options_flow = self.hass.config_entries.options
-        form = await options_flow.async_init(self.entry.entry_id)
+        menu = await options_flow.async_init(self.entry.entry_id)
+        form = await options_flow.async_configure(menu["flow_id"], {"next_step_id": "connection"})
         defaults = form["data_schema"]({})
         self.assertEqual(defaults, {
             CONF_REST_ACTIVE_SECONDS: 60,

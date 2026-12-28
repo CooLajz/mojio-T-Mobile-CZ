@@ -268,7 +268,7 @@ Při první jízdě porovnejte **Poslední zprávu z WebSocketu** a **Čas zamě
 
 Živé zprávy integrace zpracovává ihned po přijetí. Protokol WebSocket má vlastní kontrolu spojení pomocí zpráv PING s nastaveným intervalem 45 sekund. Přes REST se samostatně načítá stav všech vozidel účtu.
 
-V **Nastavení → Zařízení a služby → Chytré auto → Nastavit** můžete pro celý účet upravit dobu ticha před obnovou WebSocketu a oba běžné intervaly kontroly vozidel přes REST. Nastavení se projeví po uložení i v běžící integraci.
+V **Nastavení → Zařízení a služby → Chytré auto → Nastavit → Intervaly a záznam WebSocketu** můžete pro celý účet upravit dobu ticha před obnovou WebSocketu a oba běžné intervaly kontroly vozidel přes REST. Nastavení se projeví po uložení i v běžící integraci.
 
 Společná diagnostika je na zařízení **Účet Chytré auto**. Zobrazuje stav připojení REST, WebSocketu a záznamu zpráv, aktuální interval REST, nastavenou dobu ticha a časy dalších i posledních kontrol. Čas pravidelné kontroly REST se může posunout, pokud změna stavu vozu vyvolá přednostní kontrolu. U WebSocketu se zobrazuje očekávaný čas obnovy při pokračujícím tichu nebo čas opakování pokusu po odpojení. Při aktualizaci se původní diagnostické entity REST a WebSocketu u vozidel skryjí a zůstanou dostupné pod stejnými ID pro existující automatizace.
 
@@ -295,7 +295,7 @@ Pokud se začátek jízdy objeví se zpožděním, otevřete entitu **Zapalován
 
 ### Záznam WebSocketu při jízdě
 
-V **Nastavení → Zařízení a služby → Chytré auto – T-Mobile CZ** otevřete nastavení účtu a zapněte **Zaznamenávat zprávy WebSocketu**. Po jízdě volbu vypněte, znovu otevřete nastavení a vyberte **stáhněte soukromý záznam**. Přepnutí nevyžaduje restart a zaznamenávání je ve výchozím stavu vypnuté.
+V **Nastavení → Zařízení a služby → Chytré auto – T-Mobile CZ → Nastavit** otevřete **Intervaly a záznam WebSocketu** a zapněte **Zaznamenávat zprávy WebSocketu**. Po jízdě volbu vypněte, v nastavení účtu vyberte **Stáhnout soukromý záznam WebSocketu** a na další obrazovce tlačítkem otevřete odkaz. Přepnutí nevyžaduje restart a zaznamenávání je ve výchozím stavu vypnuté.
 
 V souboru JSONL je jedna událost na řádku. `received_at` je čas přijetí v HA v UTC. U zpráv najdete původní strukturu JSON v poli `payload`, včetně zpráv přeskočených při aktualizaci stavu auta. Jedna zpráva může být seznam změn pro více vozidel. Vozidlo rozlišíte podle `Id` v datech Mojio. Pole `outcomes` uvádí výsledek zpracování v pořadí položek a počet opožděných vzorků předaných archivu. Záznam obsahuje také připojení, odpojení a důvod řízené obnovy. U nepodporované nebo nadlimitní zprávy se uloží jen informace o vynechání. Autentizace spojení se nezaznamenává a rozpoznaná přihlašovací pole ve zprávách se začerní.
 

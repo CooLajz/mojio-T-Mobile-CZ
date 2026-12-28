@@ -31,13 +31,26 @@
     }
   },
   "options": {
+    "abort": {
+      "download_url_unavailable": "Could not determine the Home Assistant address for the download."
+    },
     "error": {
       "invalid_interval": "Enter a valid time interval."
     },
     "step": {
       "init": {
         "title": "Chytré auto account settings",
-        "description": "These settings apply to all vehicles on the account. <a href=\"{download}\" target=\"_self\">Download the private WebSocket capture</a>. The link expires after 5 minutes. Reopen these settings to get a new link.",
+        "description": "Settings and capture apply to all vehicles on the account.",
+        "menu_options": {
+          "connection": "Intervals and WebSocket capture",
+          "download": "Download the private WebSocket capture"
+        },
+        "menu_option_descriptions": {
+          "download": "Use the button on the next screen to open the link. The link expires after 5 minutes."
+        }
+      },
+      "connection": {
+        "title": "Intervals and WebSocket capture",
         "data": {
           "socket_idle_minutes": "Reconnect the WebSocket after a period without telemetry",
           "rest_parked_seconds": "REST polling interval while parked",

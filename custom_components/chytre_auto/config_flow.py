@@ -3,9 +3,11 @@
 from datetime import timedelta
 
 import voluptuous as vol
+from homeassistant.components.http import current_request
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, UnitOfTime
 from homeassistant.core import callback
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -89,6 +91,20 @@ class ChytreAutoOptions(OptionsFlow):
     """Intervaly a záznam zpráv pro celý připojený účet."""
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="init", menu_options=["connection", "download"])
+
+    async def async_step_download(self, user_input=None) -> ConfigFlowResult:
+        if (request := current_request.get()) is not None:
+            origin = str(request.url.origin())
+        else:
+            try:
+                origin = get_url(self.hass)
+            except NoURLAvailableError:
+                return self.async_abort(reason="download_url_unavailable")
+        path = download_path(self.hass, self.config_entry.entry_id)
+        return self.async_external_step(step_id="download", url=f"{origin}{path}")
+
+    async def async_step_connection(self, user_input=None) -> ConfigFlowResult:
         options = self.config_entry.options
         errors = {}
         if user_input is not None:
@@ -110,7 +126,7 @@ class ChytreAutoOptions(OptionsFlow):
             )
         )
         return self.async_show_form(
-            step_id="init",
+            step_id="connection",
             data_schema=vol.Schema(
                 {
                     vol.Required(
@@ -136,7 +152,4 @@ class ChytreAutoOptions(OptionsFlow):
                 }
             ),
             errors=errors,
-            description_placeholders={
-                "download": download_path(self.hass, self.config_entry.entry_id)
-            },
         )
