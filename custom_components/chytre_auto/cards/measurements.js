@@ -158,8 +158,8 @@ export function speedSections(lines, samples, limit) {
     if (!points.some(([lat, lon]) => lat !== points[0][0] || lon !== points[0][1])) continue;
     if (!above || from !== last) count++;
     last = endsAbove ? to : null;
-    if (above) covered.add(from);
-    if (endsAbove) covered.add(to);
+    if (above) covered.add(from.time);
+    if (endsAbove) covered.add(to.time);
     if (above && endsAbove) {
       clipped.push(line);
       continue;
@@ -177,9 +177,14 @@ export function speedSections(lines, samples, limit) {
     clipped.push({ ...line, points: cut(points, crossing), fractions: cut(fractions, f) });
   }
   // Samotný vzorek s dobrou polohou je bod. Nelze z něj odvodit délku úseku.
-  const isolated = samples.filter(
-    (s) => !s.interpolated && s.mapPoint && s.v > limit && !covered.has(s),
-  );
+  // Společné měření na konci a začátku částí se započítá pouze jednou.
+  const isolated = [];
+  for (const s of samples) {
+    if (!s.interpolated && s.mapPoint && s.v > limit && !covered.has(s.time)) {
+      isolated.push(s);
+      covered.add(s.time);
+    }
+  }
   return { lines: clipped, count, isolated };
 }
 
@@ -208,39 +213,41 @@ export function timeline(samples, lines) {
   return result;
 }
 
-function firstSampleAtOrAfter(samples, time) {
+// Při společném čase konce a začátku patří poloha i rychlost už nové části.
+function lastAtOrBefore(rows, time) {
   let lo = 0,
-    hi = samples.length;
+    hi = rows.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (samples[mid].time < time) lo = mid + 1;
+    if (rows[mid].time <= time) lo = mid + 1;
     else hi = mid;
   }
-  return lo;
+  return lo - 1;
 }
 
 export function sampleAt(samples, time) {
-  const index = firstSampleAtOrAfter(samples, time);
-  const a = samples[index - 1],
-    b = samples[index];
+  const index = lastAtOrBefore(samples, time);
+  const a = samples[index],
+    b = samples[index + 1];
   const nearest = !b || (a && time - a.time <= b.time - time) ? a : b;
   return nearest && Math.abs(nearest.time - time) <= 1000 ? nearest : null;
 }
 
 export function speedGapAt(samples, time) {
-  const index = firstSampleAtOrAfter(samples, time);
-  const before = samples[index - 1],
-    after = samples[index];
-  if (!before || !after || time >= after.time ||
+  const index = lastAtOrBefore(samples, time);
+  const before = samples[index],
+    after = samples[index + 1];
+  if (!before || !after || time === before.time ||
       (!after.breakBefore && after.time - before.time <= MAX_GAP)) return null;
   return { before, after };
 }
 
 function interpolatedSpeedAt(samples, time) {
-  const index = firstSampleAtOrAfter(samples, time);
-  const before = samples[index - 1],
-    after = samples[index];
-  if (!before || !after || time === after.time) return sampleAt(samples, time)?.v;
+  const index = lastAtOrBefore(samples, time);
+  const before = samples[index],
+    after = samples[index + 1];
+  if (!before || !after) return sampleAt(samples, time)?.v;
+  if (before.time === time) return before.v;
   const elapsed = after.time - before.time;
   if (after.breakBefore || elapsed > MAX_GAP) return undefined;
   const fraction = (time - before.time) / elapsed;
@@ -248,7 +255,7 @@ function interpolatedSpeedAt(samples, time) {
 }
 
 export function playbackSampleAt(positions, samples, time, estimates = [], keepLast = false) {
-  const index = positionIndex(positions, time);
+  const index = lastAtOrBefore(positions, time);
   const location = positionOnTrack(positions, time, index);
   const measured = interpolatedSpeedAt(samples, time);
   const estimate = measured == null ? estimateAt(estimates, time) : null;
@@ -438,17 +445,6 @@ function course(a, b) {
   return meters >= Math.max(3, uncertainty) ? angle : undefined;
 }
 
-function positionIndex(positions, time) {
-  let lo = 0,
-    hi = positions.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (positions[mid].time <= time) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo - 1;
-}
-
 export function canReplaySegment(from, to) {
   if (!from || !to || to.breakBefore || from.accuracy > MAX_OFFSET || to.accuracy > MAX_OFFSET)
     return false;
@@ -475,7 +471,7 @@ function positionOnTrack(positions, time, index) {
 }
 
 export function positionAt(positions, time) {
-  return positionOnTrack(positions, time, positionIndex(positions, time));
+  return positionOnTrack(positions, time, lastAtOrBefore(positions, time));
 }
 
 export function measurements(states, trip) {

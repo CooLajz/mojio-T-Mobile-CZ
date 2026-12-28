@@ -110,14 +110,15 @@ export function journeyDetail(parts) {
     const trip = tripsFrom([{ ...part, completed: true }])[0];
     if (!trip) continue;
     const track = trackDetail(trip, part);
-    for (const key of ["positions", "samples"]) {
-      // Nepropojujeme poslední a první bod různých jízd ani při krátké pauze.
-      const last = detail[key].at(-1)?.time ?? -Infinity;
-      const rows = track[key].filter((row) => row.time > last || (key === "positions" && row.time === last));
-      if (rows.length && detail[key].length) rows[0] = { ...rows[0], breakBefore: true };
+    // Obě části potřebují svůj krajní bod, i když mají stejný čas.
+    for (const key of ["positions", "samples", "estimates"]) {
+      const previous = detail[key].at(-1);
+      const last = previous?.end ?? previous?.time ?? -Infinity;
+      const rows = track[key].filter((row) => (row.start ?? row.time) >= last);
+      if (previous && rows.length) rows[0].breakBefore = true;
       detail[key].push(...rows);
     }
-    for (const key of ["route", "lines", "estimates"]) detail[key].push(...track[key]);
+    for (const key of ["route", "lines"]) detail[key].push(...track[key]);
     detail.segments.push(...(track.segments ?? [track.route]).filter((segment) => segment.length));
     if (Number.isFinite(track.speedPeak))
       detail.speedPeak = Math.max(detail.speedPeak ?? 0, track.speedPeak);

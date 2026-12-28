@@ -28,7 +28,8 @@ function closestOnTrack(points, edges, x, y, radius, valueAt) {
     selected = null;
   for (const [px, py, s] of points) {
     const d = (px - x) ** 2 + (py - y) ** 2;
-    if (d < best) {
+    // Ve společném bodu dvou částí vybereme stejně jako přehrávač začátek nové.
+    if (d < best || (d === best && s.breakBefore && s.time === selected?.time)) {
       best = d;
       selected = s;
     }

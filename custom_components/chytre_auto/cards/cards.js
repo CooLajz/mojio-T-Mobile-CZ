@@ -710,7 +710,7 @@ class AutoCard extends VisibleCard {
     line.setAttribute("x2", a);
     line.setAttribute("y1", 30);
     const color = hasSpeed && !s.speedEstimate ? sampleColor(s.v, limit, colorMaximum) : "var(--muted)";
-    if (hasSpeed || gap) {
+    if (hasSpeed || (gap && !gap.after.breakBefore)) {
       let b = y(s.v);
       if (gap) {
         const { before, after } = gap;

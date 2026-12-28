@@ -2543,3 +2543,122 @@ test("Graf vyznačí GPS odhad šedou čarou a nevyhodnotí ho jako překročen�
   assert.doesNotMatch(html, /class="over-limit"/);
   assert.doesNotMatch(html, /class="speed-gap"/);
 });
+
+function estimatedLeg(second, longitude, speed, firstSpeed = 18) {
+  // Dva stejně dlouhé 30s úseky GPS s jedinou mezerou mezi měřeními rychlosti.
+  const step = (speed * 30) / (3.6 * 111320 * Math.cos(50 * Math.PI / 180));
+  return {
+    trip_start: iso(second),
+    trip_end: iso(second + 60),
+    readings: [
+      row(second, firstSpeed, longitude),
+      row(second + 30, undefined, longitude + step),
+      row(second + 60, 18, longitude + 2 * step),
+    ],
+  };
+}
+
+function estimateCommands(detail) {
+  const current = { start, end: detail.samples.at(-1).time };
+  const html = graph({
+    width: 500,
+    feed: { ...detail, current, trips: [current] },
+    fmt: formatter({}),
+  });
+  return html.match(/class="speed-estimate-trace" d="([^"]+)"/)[1].match(/[MHV]/g);
+}
+
+test("Odhady 25 a 40 km/h na hranici dvou jízd mají samostatné SVG cesty", () => {
+  const first = estimatedLeg(0, 16, 25);
+  const shared = first.readings.at(-1).attributes.longitude;
+  const detail = journeyDetail([first, estimatedLeg(60, shared, 40)]);
+  const [before, after] = detail.estimates;
+  assert.equal(before.end, after.start);
+  assert.deepEqual(detail.estimates.map((span) => span.v), [25, 40]);
+  assert.deepEqual(estimateCommands(detail), ["M", "H", "M", "H"]);
+  assert.equal(after.breakBefore, true);
+  assert.equal(detail.speedPeak, 18);
+  assert.ok(detail.samples.every((sample) => sample.v === 18 && !sample.speedEstimate));
+  assert.deepEqual(speedSections(detail.lines, detail.samples, 20), {
+    lines: [], count: 0, isolated: [],
+  });
+  const above = speedSections(detail.lines, detail.samples, 15);
+  assert.deepEqual(above.isolated.map((s) => s.time), [start, start + 60_000, start + 120_000]);
+});
+
+test("Uvnitř jedné mezery se sousední odhady nadále vykreslují jako spojité schody", () => {
+  const first = estimatedLeg(0, 16, 25);
+  const second = estimatedLeg(60, first.readings.at(-1).attributes.longitude, 40);
+  const readings = [...first.readings, ...second.readings.slice(1)];
+  readings[2].attributes.speed_kmh = undefined;
+  const detail = journeyDetail([{ trip_start: iso(0), trip_end: iso(120), readings }]);
+  assert.deepEqual(estimateCommands(detail), ["M", "H", "V", "H"]);
+  const at = playbackSampleAt(detail.positions, detail.samples, start + 60_000, detail.estimates);
+  assert.equal(at.speedEstimate, true);
+  assert.equal(at.v, 40);
+});
+
+test("Na společném čase přehrávač i výběr na mapě použijí měření a polohu nové části", () => {
+  const first = estimatedLeg(0, 16, 25);
+  const second = estimatedLeg(60, 17, 40, 21);
+  const detail = journeyDetail([first, second]);
+  const boundary = start + 60_000;
+  const at = (time) => playbackSampleAt(detail.positions, detail.samples, time, detail.estimates, true);
+  assert.equal(at(boundary - 1).v, 25);
+  assert.equal(at(boundary - 1).speedEstimate, true);
+  assert.ok(at(boundary - 1).mapPoint[1] < 16.01);
+  assert.deepEqual(at(boundary).mapPoint, [50, 17]);
+  assert.equal(at(boundary).v, 21);
+  assert.equal(at(boundary).speedEstimate, undefined);
+  assert.equal(sampleAt(detail.samples, boundary).v, 21);
+  assert.equal(at(boundary + 1).v, 40);
+  assert.equal(at(boundary + 1).speedEstimate, true);
+  assert.ok(at(boundary + 1).mapPoint[1] > 17);
+  const map = Object.assign(Object.create(TripMap.prototype), {
+    screen: ([, lon]) => [(lon - 16) * 1000, 0],
+  });
+  assert.equal(map.pickReplayTime(detail.positions, 500, 0, 30), null);
+  assert.equal(map.pickReplayTime(detail.positions, 1000, 0, 30), boundary);
+});
+
+test("Pauzu mezi odhady nepřemostí rychlost, poloha ani poslední známý bod", () => {
+  const detail = journeyDetail([estimatedLeg(0, 16, 25), estimatedLeg(65, 17, 40)]);
+  const time = start + 62_000;
+  const paused = playbackSampleAt(detail.positions, detail.samples, time, detail.estimates, true);
+  assert.equal(paused.v, undefined);
+  assert.equal(paused.speedEstimate, undefined);
+  assert.equal(paused.mapPoint, undefined);
+  assert.equal(paused.lastPositionTime, undefined);
+  assert.deepEqual(estimateCommands(detail), ["M", "H", "M", "H"]);
+});
+
+test("Myš, kliknutí i přehrávač na společném bodu ukazují měření nové části", () => {
+  const first = estimatedLeg(0, 16, 25);
+  const shared = first.readings.at(-1).attributes.longitude;
+  const detail = journeyDetail([first, estimatedLeg(60, shared, 40, 21)]);
+  const card = { kind: "jizdy", hass: {}, render() {}, highlight() {} };
+  const feed = subscribe(card, "device_tracker.vozidlo");
+  card.feed = feed;
+  try {
+    Object.assign(feed, detail);
+    const screen = ([, lon]) => [(lon - shared) * 100_000, 0];
+    const map = Object.assign(Object.create(TripMap.prototype), {
+      card, screen, speedMarker: { style: {} },
+      node: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+      points: feed.samples.map((s) => [...screen(s.mapPoint), s]),
+      edges: [],
+      pickSamples: feed.samples,
+    });
+    for (const [clientX, speed] of [[-50, 25], [0, 21], [50, 40]]) {
+      const event = { pointerType: "mouse", clientX, clientY: 0, target: { closest: () => null } };
+      map.inspect(event);
+      assert.equal(feed.hover.v, speed);
+      map.inspect(event, true);
+      assert.equal(feed.playbackSample.v, speed);
+      map.updateSpeedMarker(feed.playbackSample);
+      assert.equal(map.speedMarker.hidden, clientX !== 0);
+    }
+  } finally {
+    feed.detach(card);
+  }
+});

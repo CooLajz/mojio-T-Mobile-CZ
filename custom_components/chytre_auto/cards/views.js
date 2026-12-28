@@ -294,8 +294,8 @@ export function graph(card) {
       return gap + (start < after.time ? line(start, after.time) : "");
     })
     .join("");
-  const estimateTrace = estimates.map(({ start, end, v }, i) => {
-    const join = estimates[i - 1]?.end === start;
+  const estimateTrace = estimates.map(({ start, end, v, breakBefore }, i) => {
+    const join = !breakBefore && estimates[i - 1]?.end === start;
     const prefix = join ? "V" + y(v).toFixed(2) : "M" + x(start).toFixed(2) + " " + y(v).toFixed(2);
     return prefix + "H" + x(end).toFixed(2);
   }).join("");
