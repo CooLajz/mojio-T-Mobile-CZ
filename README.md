@@ -268,7 +268,9 @@ Při první jízdě porovnejte **Poslední zprávu z WebSocketu** a **Čas zamě
 
 Živé zprávy integrace zpracovává ihned po přijetí. Protokol WebSocket má vlastní kontrolu spojení pomocí zpráv PING s nastaveným intervalem 45 sekund. Přes REST se samostatně načítá stav všech vozidel účtu.
 
-| Situace | Obvyklý interval kontroly vozidel přes REST |
+V **Nastavení → Zařízení a služby → Chytré auto → Nastavit** můžete pro celý účet upravit dobu ticha před obnovou WebSocketu a oba běžné intervaly kontroly vozidel přes REST. Nastavení se projeví po uložení i v běžící integraci.
+
+| Situace | Výchozí interval kontroly vozidel přes REST |
 | --- | --- |
 | Všechna vozidla stojí, zapalování není zapnuté a WebSocket je připojený | 10 minut |
 | Alespoň jedno vozidlo jede, má zapnuté zapalování nebo je stav jízdy nejasný | 1 minuta |
@@ -277,13 +279,13 @@ Při první jízdě porovnejte **Poslední zprávu z WebSocketu** a **Čas zamě
 
 Změna zapalování, jízdy nebo ID poslední jízdy přes WebSocket vyvolá přednostní kontrolu. Po dojezdu integrace ověří dokončenou jízdu i při stejném ID. Pokud ještě chybí, zopakuje kontrolu s odstupy 1, 2 a 5 minut. Adaptéry a události kontroluje při parkování obvykle po 10 minutách, během jízdy po 2 minutách.
 
-**Zpoždění při odjezdu.** Když spojení zůstane otevřené, ale zpráva o odjezdu chybí, další běžná kontrola může přijít až za 10 minut. Navíc záleží na tom, kdy adaptér a Mojio údaje skutečně zpřístupní. U zaparkovaného vozu je delší přestávka mezi měřeními běžná.
+**Zpoždění při odjezdu.** Když spojení zůstane otevřené, ale zpráva o odjezdu chybí, další běžná kontrola se řídí intervalem pro parkování. Navíc záleží na tom, kdy adaptér a Mojio údaje skutečně zpřístupní. U zaparkovaného vozu je delší přestávka mezi měřeními běžná.
 
 Při odpojení WebSocketu se integrace pokusí obnovit spojení po 5 sekundách. Při dalších neúspěších čekání prodlužuje až na 5 minut. Pomalá kontrola REST obnovu nezdržuje. Pokud REST potvrdí jízdu a přes otevřený WebSocket alespoň 30 sekund nepřišla užitečná aktualizace daného vozu, integrace spojení obnoví. Ticho vyhodnocuje při kontrole REST pro každý vůz zvlášť. Samotné ID nebo čas úpravy záznamu ticho nepřeruší. Vynucená obnova kvůli tichu je společná pro celý účet a může proběhnout nejvýše jednou za pět minut.
 
 U vozu, který obnovu vyvolal, najdete v atributech entity **Spojení s Mojio přes WebSocket** čas posledního takového pokusu `last_silence_reconnect_at`. Atribut se zobrazí po prvním pokusu a platí do restartu nebo znovunačtení integrace.
 
-Když na otevřeném spojení **45 minut nedorazí užitečná telemetrie z žádného vozidla účtu**, integrace je obnoví i během parkování. Kontrolní zprávy PING a PONG, opakované snímky ani opožděná měření dobu ticha neukončí. Tato obnova nepřidává pravidelné dotazy přes REST. Čas posledního pokusu je v atributu `last_idle_reconnect_at`.
+Když na otevřeném spojení **po nastavenou dobu nedorazí užitečná telemetrie z žádného vozidla účtu**, integrace je obnoví i během parkování. Výchozí doba je 45 minut. Kontrolní zprávy PING a PONG, opakované snímky ani opožděná měření dobu ticha neukončí. Tato obnova nepřidává pravidelné dotazy přes REST. Čas posledního pokusu je v atributu `last_idle_reconnect_at`.
 
 Atributy `last_message_received_at` a `last_telemetry_received_at` rozlišují poslední přijatou zprávu pro vozidlo a poslední užitečnou aktualizaci. Opožděné úplné měření může doplnit chybějící hodnotu v místním archivu pod původním časem měření. Stávající hodnoty v archivu i živý stav vozidla mají přednost.
 

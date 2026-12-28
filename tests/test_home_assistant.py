@@ -22,6 +22,11 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.chytre_auto import DOMAIN
 from custom_components.chytre_auto.api import MojioClient, MojioError, Page
+from custom_components.chytre_auto.coordinator import (
+    CONF_REST_ACTIVE_SECONDS,
+    CONF_REST_PARKED_SECONDS,
+    CONF_SOCKET_IDLE_MINUTES,
+)
 from custom_components.chytre_auto.socket_trace import CONF_SOCKET_TRACE, SocketTrace
 from custom_components.chytre_auto.state import state_store
 
@@ -327,6 +332,58 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             lambda: len(sockets) == 3 and sockets[1].closed and coordinator.connected
         )
         self.assertEqual(MojioClient.connect.await_count, 3)
+
+    async def test_account_intervals_take_effect_without_reloading(self):
+        coordinator, sockets = await self._open_socket()
+        options_flow = self.hass.config_entries.options
+        form = await options_flow.async_init(self.entry.entry_id)
+        defaults = form["data_schema"]({})
+        self.assertEqual(defaults, {
+            CONF_REST_ACTIVE_SECONDS: 60,
+            CONF_REST_PARKED_SECONDS: 600,
+            CONF_SOCKET_IDLE_MINUTES: 45,
+            CONF_SOCKET_TRACE: False,
+        })
+
+        MojioClient.vehicles.reset_mock()
+        invalid = await options_flow.async_configure(form["flow_id"], {
+            **defaults, CONF_REST_PARKED_SECONDS: 1e20,
+        })
+        self.assertEqual(invalid["errors"], {CONF_REST_PARKED_SECONDS: "invalid_interval"})
+        self.assertEqual(coordinator.update_interval, timedelta(minutes=10))
+        result = await options_flow.async_configure(form["flow_id"], {
+            CONF_REST_ACTIVE_SECONDS: 90,
+            CONF_REST_PARKED_SECONDS: 180,
+            CONF_SOCKET_IDLE_MINUTES: 20,
+            CONF_SOCKET_TRACE: False,
+        })
+        self.assertEqual(result["type"], "create_entry")
+        await self.hass.async_block_till_done()
+        self.assertIs(self.entry.runtime_data, coordinator)
+        self.assertEqual(coordinator.update_interval, timedelta(seconds=180))
+        rest_sensor = self.hass.states.get(self._id("rest", "binary_sensor"))
+        self.assertEqual(rest_sensor.attributes["poll_interval_seconds"], 180)
+
+        coordinator._set_connected(False)
+        self.assertEqual(coordinator.update_interval, timedelta(seconds=90))
+        coordinator._set_connected(True)
+        self.assertEqual(coordinator.update_interval, timedelta(seconds=180))
+
+        self.clock.return_value = 2199
+        coordinator._check_idle_socket(coordinator._socket)
+        self.assertFalse(sockets[0].closed)
+        self.clock.return_value = 2200
+        coordinator._check_idle_socket(coordinator._socket)
+        await self._wait_for(lambda: len(sockets) == 2 and coordinator.connected)
+        self.assertTrue(sockets[0].closed)
+        MojioClient.vehicles.assert_not_awaited()
+
+        self.assertTrue(await self.hass.config_entries.async_reload(self.entry.entry_id))
+        await self._wait_for(lambda: self.entry.runtime_data.connected)
+        reloaded = self.entry.runtime_data
+        self.assertIsNot(reloaded, coordinator)
+        self.assertEqual(reloaded.update_interval, timedelta(seconds=180))
+        self.assertEqual(reloaded._socket_idle_seconds, 20 * 60)
 
     async def test_idle_socket_renews_after_45_minutes_without_extra_rest(self):
         coordinator, sockets = await self._open_socket()

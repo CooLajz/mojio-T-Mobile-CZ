@@ -31,12 +31,24 @@
     }
   },
   "options": {
+    "error": {
+      "invalid_interval": "Enter a valid time interval."
+    },
     "step": {
       "init": {
-        "title": "Mojio WebSocket capture",
-        "description": "The capture includes all vehicles on this account and may contain their locations. After the drive, turn capture off and [download the private capture]({download}). The link expires after 5 minutes. Reopen these settings to get a new link.",
+        "title": "Chytré auto account settings",
+        "description": "These settings apply to all vehicles on the account. [Download the private WebSocket capture]({download}). The link expires after 5 minutes. Reopen these settings to get a new link.",
         "data": {
+          "socket_idle_minutes": "Reconnect the WebSocket after a period without telemetry",
+          "rest_parked_seconds": "REST polling interval while parked",
+          "rest_active_seconds": "REST polling interval while driving or disconnected",
           "socket_trace": "Capture WebSocket messages"
+        },
+        "data_description": {
+          "socket_idle_minutes": "Reconnects once no vehicle has sent new telemetry for this period. The default is 45 minutes.",
+          "rest_parked_seconds": "Applies when all vehicles are parked with the ignition off and the WebSocket is connected. The default is 600 seconds.",
+          "rest_active_seconds": "Also applies while the ignition is on or the trip status is unknown. The default is 60 seconds.",
+          "socket_trace": "The capture may include vehicle locations. Turn it off after the drive, then download it."
         }
       }
     }

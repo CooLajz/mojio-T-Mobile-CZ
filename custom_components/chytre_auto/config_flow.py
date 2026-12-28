@@ -1,10 +1,15 @@
-"""Nastavení přihlášení k českému účtu Chytré auto."""
+"""Přihlášení a nastavení českého účtu Chytré auto."""
+
+from datetime import timedelta
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, UnitOfTime
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -12,7 +17,15 @@ from homeassistant.helpers.selector import (
 
 from . import create_client
 from .api import InvalidAuth, MojioError
-from .coordinator import DOMAIN
+from .coordinator import (
+    CONF_REST_ACTIVE_SECONDS,
+    CONF_REST_PARKED_SECONDS,
+    CONF_SOCKET_IDLE_MINUTES,
+    DEFAULT_REST_ACTIVE_SECONDS,
+    DEFAULT_REST_PARKED_SECONDS,
+    DEFAULT_SOCKET_IDLE_MINUTES,
+    DOMAIN,
+)
 from .socket_trace import CONF_SOCKET_TRACE, download_path
 
 SCHEMA = vol.Schema(
@@ -72,27 +85,56 @@ class ChytreAutoFlow(ConfigFlow, domain=DOMAIN):
 
 
 class ChytreAutoOptions(OptionsFlow):
-    """Nastavte zachytávání zpráv pro připojený účet."""
+    """Intervaly a záznam zpráv pro celý připojený účet."""
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        options = self.config_entry.options
+        errors = {}
         if user_input is not None:
-            options = {**self.config_entry.options, **user_input}
-            result = self.async_create_entry(data=options)
-            # Změna se projeví hned. Konfigurační tok připojení k Mojio
-            # dál může při obnovení přihlášení integraci znovu načíst.
-            if coordinator := getattr(self.config_entry, "runtime_data", None):
-                coordinator.socket_trace.configure(options[CONF_SOCKET_TRACE], coordinator.connected)
-            return result
+            for key, unit in (
+                (CONF_SOCKET_IDLE_MINUTES, "minutes"),
+                (CONF_REST_PARKED_SECONDS, "seconds"),
+                (CONF_REST_ACTIVE_SECONDS, "seconds"),
+            ):
+                try:
+                    timedelta(**{unit: user_input[key]})
+                except (OverflowError, ValueError):
+                    errors[key] = "invalid_interval"
+            if not errors:
+                return self.async_create_entry(data={**options, **user_input})
+
+        rest_selector = NumberSelector(
+            NumberSelectorConfig(
+                min=30, mode=NumberSelectorMode.BOX, unit_of_measurement=UnitOfTime.SECONDS
+            )
+        )
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
                     vol.Required(
+                        CONF_SOCKET_IDLE_MINUTES,
+                        default=options.get(CONF_SOCKET_IDLE_MINUTES, DEFAULT_SOCKET_IDLE_MINUTES),
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=5, mode=NumberSelectorMode.BOX, unit_of_measurement=UnitOfTime.MINUTES
+                        )
+                    ),
+                    vol.Required(
+                        CONF_REST_PARKED_SECONDS,
+                        default=options.get(CONF_REST_PARKED_SECONDS, DEFAULT_REST_PARKED_SECONDS),
+                    ): rest_selector,
+                    vol.Required(
+                        CONF_REST_ACTIVE_SECONDS,
+                        default=options.get(CONF_REST_ACTIVE_SECONDS, DEFAULT_REST_ACTIVE_SECONDS),
+                    ): rest_selector,
+                    vol.Required(
                         CONF_SOCKET_TRACE,
-                        default=self.config_entry.options.get(CONF_SOCKET_TRACE, False),
+                        default=options.get(CONF_SOCKET_TRACE, False),
                     ): bool,
                 }
             ),
+            errors=errors,
             description_placeholders={
                 "download": download_path(self.hass, self.config_entry.entry_id)
             },

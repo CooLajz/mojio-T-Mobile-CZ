@@ -16,18 +16,22 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import JSON, InvalidAuth, MojioClient, MojioError, validate_trips
 from .archive import Archive
 from .data import Car, activities_by_car, coordinates, driving, number, obj, timestamp
-from .socket_trace import SocketTrace
+from .socket_trace import CONF_SOCKET_TRACE, SocketTrace
 from .state import restore, snapshot, state_store
 from .trip_store import ACTIVITIES, HEAD
 
 DOMAIN = "chytre_auto"
 _LOGGER = logging.getLogger(__name__)
-POLL_INTERVAL = timedelta(minutes=1)
-PARKED_INTERVAL = timedelta(minutes=10)
+CONF_REST_ACTIVE_SECONDS = "rest_active_seconds"
+CONF_REST_PARKED_SECONDS = "rest_parked_seconds"
+CONF_SOCKET_IDLE_MINUTES = "socket_idle_minutes"
+DEFAULT_REST_ACTIVE_SECONDS = 60
+DEFAULT_REST_PARKED_SECONDS = 600
+DEFAULT_SOCKET_IDLE_MINUTES = 45
+PARKED_DETAILS_INTERVAL = timedelta(minutes=10)
 DETAILS_INTERVAL = timedelta(minutes=2)
 PUSH_SILENCE_SECONDS = 30
 RECONNECT_COOLDOWN_SECONDS = 300
-SOCKET_IDLE_SECONDS = 45 * 60
 ARCHIVED_VEHICLE_FIELDS = ("Speed", "Location", "Heading", "VirtualFuelConsumption", "Odometer")
 READING_CLOCKS = {"Speed": "speed_time", "Location": "position_time", "Heading": "heading_time"}
 DEVICE_FIELDS = (
@@ -163,12 +167,15 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
     """Jeden WebSocket a společné načítání dat pro celý účet."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: MojioClient):
+        self._active_rest_interval, self._parked_rest_interval, self._socket_idle_seconds = (
+            self._connection_intervals(entry)
+        )
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             config_entry=entry,
-            update_interval=POLL_INTERVAL,
+            update_interval=self._active_rest_interval,
         )
         self.client = client
         self.connected = False
@@ -192,6 +199,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self._trip_slots = asyncio.Semaphore(3)
         self.archive = Archive(hass, entry, client)
         self.socket_trace = SocketTrace(hass, entry.entry_id)
+        self.socket_trace.configure(entry.options.get(CONF_SOCKET_TRACE, False))
         self._trip_check = {}
         self._trip_requested = {}
         self._finishing = {}
@@ -203,25 +211,49 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self.missing = set()
         self.device_error = False
 
+    @staticmethod
+    def _connection_intervals(entry: ConfigEntry) -> tuple[timedelta, timedelta, float]:
+        options = entry.options
+        return (
+            timedelta(seconds=options.get(CONF_REST_ACTIVE_SECONDS, DEFAULT_REST_ACTIVE_SECONDS)),
+            timedelta(seconds=options.get(CONF_REST_PARKED_SECONDS, DEFAULT_REST_PARKED_SECONDS)),
+            options.get(CONF_SOCKET_IDLE_MINUTES, DEFAULT_SOCKET_IDLE_MINUTES) * 60,
+        )
+
+    async def async_update_options(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Přenastaví časovače běžící integrace po uložení voleb účtu."""
+        self.socket_trace.configure(entry.options.get(CONF_SOCKET_TRACE, False), self.connected)
+        active, parked_interval, idle = self._connection_intervals(entry)
+        self._active_rest_interval = active
+        self._parked_rest_interval = parked_interval
+        if self._reschedule():
+            self.async_update_listeners()
+        if idle != self._socket_idle_seconds:
+            self._socket_idle_seconds = idle
+            if self._socket is not None:
+                self._check_idle_socket(self._socket)
+
     def _interval(self, fleet):
         if self._failures:
             return timedelta(
                 seconds=min(300, max(60 * 2 ** (self._failures - 1), self.client.retry_after()))
             )
         if not self.connected or self.missing or not parked(fleet):
-            return POLL_INTERVAL
+            return self._active_rest_interval
         # Po dojezdu se čeká jen na dokončení konkrétní jízdy.
         upcoming = [self._trip_check.get(car, 0) - monotonic() for car in self._finishing]
         if upcoming:
-            return timedelta(seconds=min(600, max(60, min(upcoming))))
-        return PARKED_INTERVAL
+            return min(self._parked_rest_interval, timedelta(seconds=max(60, min(upcoming))))
+        return self._parked_rest_interval
 
-    def _reschedule(self):
+    def _reschedule(self) -> bool:
         interval = self._interval(self.data)
-        if self.update_interval != interval:
-            self.update_interval = interval
-            if not self._closed and not self.hass.is_stopping and self._listeners:
-                self._schedule_refresh()
+        if self.update_interval == interval:
+            return False
+        self.update_interval = interval
+        if not self._closed and not self.hass.is_stopping and self._listeners:
+            self._schedule_refresh()
+        return True
 
     def _invalidate_trips(self, car):
         self.archive.live_result(car, True)
@@ -492,7 +524,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         if details_due or devices is not None or activities is not None:
             self._next_details = (
                 monotonic()
-                + (PARKED_INTERVAL if parked(fleet) else DETAILS_INTERVAL).total_seconds()
+                + (PARKED_DETAILS_INTERVAL if parked(fleet) else DETAILS_INTERVAL).total_seconds()
             )
         if not parked(fleet):
             self._next_details = min(
@@ -556,7 +588,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             return
         now = monotonic()
         last_useful = max(self._last_live.values(), default=self._socket_opened)
-        remaining = max(last_useful + SOCKET_IDLE_SECONDS, self._next_reconnect) - now
+        remaining = max(last_useful + self._socket_idle_seconds, self._next_reconnect) - now
         if remaining > 0:
             self._idle_watchdog = self.hass.loop.call_later(remaining, self._check_idle_socket, socket)
             return

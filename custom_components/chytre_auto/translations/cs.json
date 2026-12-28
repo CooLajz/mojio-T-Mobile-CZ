@@ -31,12 +31,24 @@
     }
   },
   "options": {
+    "error": {
+      "invalid_interval": "Zadejte platný časový interval."
+    },
     "step": {
       "init": {
-        "title": "Záznam WebSocketu Mojio",
-        "description": "Záznam zahrnuje všechna vozidla připojená k tomuto účtu a může obsahovat jejich polohu. Po jízdě záznam vypněte a [stáhněte soukromý záznam]({download}). Odkaz platí 5 minut. Pro nový odkaz otevřete nastavení znovu.",
+        "title": "Nastavení účtu Chytré auto",
+        "description": "Nastavení platí pro všechna vozidla účtu. [Stáhněte soukromý záznam WebSocketu]({download}). Odkaz platí 5 minut. Pro nový odkaz otevřete nastavení znovu.",
         "data": {
+          "socket_idle_minutes": "Obnovit WebSocket po době bez telemetrie",
+          "rest_parked_seconds": "Interval kontroly přes REST při parkování",
+          "rest_active_seconds": "Interval kontroly přes REST při jízdě nebo výpadku spojení",
           "socket_trace": "Zaznamenávat zprávy WebSocketu"
+        },
+        "data_description": {
+          "socket_idle_minutes": "Spojení se obnoví, pokud z žádného vozidla nepřijdou nové údaje. Výchozí hodnota je 45 minut.",
+          "rest_parked_seconds": "Platí, když všechna vozidla stojí s vypnutým zapalováním a WebSocket je připojený. Výchozí hodnota je 600 sekund.",
+          "rest_active_seconds": "Platí také při zapnutém zapalování nebo neznámém stavu jízdy. Výchozí hodnota je 60 sekund.",
+          "socket_trace": "Záznam může obsahovat polohu vozidel. Po jízdě jej vypněte a stáhněte."
         }
       }
     }
