@@ -1,16 +1,29 @@
 """Společné vlastnosti zařízení a automatické přidávání vozů."""
 
 from homeassistant.core import callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
 from .data import obj
 
+LEGACY_CONNECTION_KEYS = ("rest", "websocket")
 
-def setup_entities(entry: ChytreAutoEntry, add_entities, entity_type, descriptions) -> None:
+
+def setup_entities(
+    entry: ChytreAutoEntry, add_entities, entity_type, descriptions, *, existing_only=()
+) -> None:
     coordinator = entry.runtime_data
     added: set[tuple[str, str]] = set()
+    existing = set()
+    if existing_only:
+        registry = er.async_get(coordinator.hass)
+        existing = {
+            record.unique_id
+            for record in er.async_entries_for_config_entry(registry, entry.entry_id)
+            if record.domain == "binary_sensor"
+        }
 
     @callback
     def discover() -> None:
@@ -19,6 +32,11 @@ def setup_entities(entry: ChytreAutoEntry, add_entities, entity_type, descriptio
             for description in descriptions:
                 identity = car_id, description.key
                 if identity in added:
+                    continue
+                if (
+                    description.key in existing_only
+                    and f"{car_id}_{description.key}" not in existing
+                ):
                     continue
                 if (
                     description.key in ("fuel_level", "initial_odometer", "vin", "license_plate")
@@ -32,6 +50,34 @@ def setup_entities(entry: ChytreAutoEntry, add_entities, entity_type, descriptio
 
     discover()
     entry.async_on_unload(coordinator.async_add_listener(discover))
+
+
+def account_device_id(entry: ChytreAutoEntry) -> str:
+    return f"account_{entry.entry_id}"
+
+
+class AccountEntity(CoordinatorEntity[ChytreAutoCoordinator]):
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator, description):
+        super().__init__(coordinator)
+        self.entity_description = description
+        self.key = description.key
+        account = account_device_id(coordinator.config_entry)
+        self._attr_unique_id = f"{account}_{self.key}"
+        self._attr_translation_key = self.key
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, account)},
+            entry_type=DeviceEntryType.SERVICE,
+            translation_key="account",
+            manufacturer="Mojio",
+            configuration_url="https://tmobile-cz-web.moj.io/",
+        )
+
+    @property
+    def available(self) -> bool:
+        # Diagnostika má ukázat výpadek i při neúspěšné aktualizaci vozidel.
+        return True
 
 
 class CarEntity(CoordinatorEntity[ChytreAutoCoordinator]):

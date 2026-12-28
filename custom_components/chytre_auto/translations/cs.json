@@ -53,6 +53,11 @@
       }
     }
   },
+  "device": {
+    "account": {
+      "name": "Účet Chytré auto"
+    }
+  },
   "entity": {
     "device_tracker": {
       "location": {
@@ -102,11 +107,35 @@
       "websocket": {
         "name": "Spojení s Mojio přes WebSocket"
       },
+      "socket_trace": {
+        "name": "Záznam WebSocketu"
+      },
       "moving": {
         "name": "V pohybu"
       }
     },
     "sensor": {
+      "rest_interval": {
+        "name": "Aktuální interval kontroly REST"
+      },
+      "websocket_idle_interval": {
+        "name": "Doba ticha před obnovou WebSocketu"
+      },
+      "next_rest_check": {
+        "name": "Příští pravidelná kontrola REST"
+      },
+      "next_websocket_reconnect": {
+        "name": "Plánovaná obnova WebSocketu"
+      },
+      "last_rest_success": {
+        "name": "Poslední úspěšná kontrola REST"
+      },
+      "last_websocket_telemetry": {
+        "name": "Poslední užitečná telemetrie přes WebSocket"
+      },
+      "last_forced_websocket_reconnect": {
+        "name": "Poslední vynucená obnova WebSocketu"
+      },
       "status": {
         "name": "Stav vozidla",
         "state": {

@@ -1,4 +1,8 @@
-"""Měření vozidla, adaptéru a knihy jízd."""
+"""Měření vozidla, adaptéru, knihy jízd a diagnostika účtu."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
 
 from homeassistant.components.sensor import (
     SensorDeviceClass as Class,
@@ -8,9 +12,10 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, UnitOfTime
 
-from .entity import CarEntity, setup_entities
+from .coordinator import ChytreAutoCoordinator
+from .entity import AccountEntity, CarEntity, setup_entities
 
 PARALLEL_UPDATES = 0
 
@@ -128,8 +133,66 @@ SENSORS = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class AccountSensorDescription(SensorEntityDescription):
+    value_fn: Callable[[ChytreAutoCoordinator], float | datetime | None]
+    entity_category: EntityCategory = EntityCategory.DIAGNOSTIC
+
+
+ACCOUNT_SENSORS = (
+    AccountSensorDescription(
+        key="rest_interval",
+        device_class=Class.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda coordinator: coordinator.update_interval.total_seconds(),
+    ),
+    AccountSensorDescription(
+        key="websocket_idle_interval",
+        device_class=Class.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        value_fn=lambda coordinator: coordinator.socket_idle_minutes,
+    ),
+    AccountSensorDescription(
+        key="next_rest_check",
+        device_class=Class.TIMESTAMP,
+        value_fn=lambda coordinator: coordinator.next_rest_check,
+    ),
+    AccountSensorDescription(
+        key="next_websocket_reconnect",
+        device_class=Class.TIMESTAMP,
+        value_fn=lambda coordinator: coordinator.next_socket_reconnect,
+    ),
+    AccountSensorDescription(
+        key="last_rest_success",
+        device_class=Class.TIMESTAMP,
+        value_fn=lambda coordinator: coordinator.last_rest_success,
+    ),
+    AccountSensorDescription(
+        key="last_websocket_telemetry",
+        device_class=Class.TIMESTAMP,
+        value_fn=lambda coordinator: max(coordinator.push_telemetry.values(), default=None),
+    ),
+    AccountSensorDescription(
+        key="last_forced_websocket_reconnect",
+        device_class=Class.TIMESTAMP,
+        value_fn=lambda coordinator: coordinator.last_forced_reconnect,
+    ),
+)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities(
+        AccountSensor(entry.runtime_data, description) for description in ACCOUNT_SENSORS
+    )
     setup_entities(entry, async_add_entities, CarSensor, SENSORS)
+
+
+class AccountSensor(AccountEntity, SensorEntity):
+    entity_description: AccountSensorDescription
+
+    @property
+    def native_value(self) -> float | datetime | None:
+        return self.entity_description.value_fn(self.coordinator)
 
 
 class CarSensor(CarEntity, SensorEntity):
@@ -144,6 +207,13 @@ class CarSensor(CarEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key == "push_time":
+            times = {
+                "last_message_received_at": self.coordinator.push_received.get(self.car_id),
+                "last_telemetry_received_at": self.coordinator.push_telemetry.get(self.car_id),
+                "last_silence_reconnect_at": self.coordinator.last_silence_reconnect.get(self.car_id),
+            }
+            return {key: when.isoformat() for key, when in times.items() if when} or None
         if self.key != "diagnostic_codes" or not self.available:
             return None
         codes = self.coordinator.data[self.car_id].vehicle.get("DiagnosticCodes")

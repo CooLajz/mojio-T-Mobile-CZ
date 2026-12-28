@@ -9,11 +9,22 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 
-from .entity import CarEntity, setup_entities
+from .entity import LEGACY_CONNECTION_KEYS, AccountEntity, CarEntity, setup_entities
 from .trip_store import ACTIVITIES
 
 PARALLEL_UPDATES = 0
 DIAGNOSTIC = EntityCategory.DIAGNOSTIC
+CONNECTION_SENSORS = (
+    BinarySensorEntityDescription(
+        key="rest", device_class=Class.CONNECTIVITY, entity_category=DIAGNOSTIC
+    ),
+    BinarySensorEntityDescription(
+        key="websocket", device_class=Class.CONNECTIVITY, entity_category=DIAGNOSTIC
+    ),
+)
+SOCKET_TRACE = BinarySensorEntityDescription(
+    key="socket_trace", icon="mdi:text-box-search-outline", entity_category=DIAGNOSTIC
+)
 
 BINARY_SENSORS = (
     BinarySensorEntityDescription(key="driving", icon="mdi:car-arrow-right"),
@@ -39,17 +50,49 @@ BINARY_SENSORS = (
     BinarySensorEntityDescription(
         key="crash_alerts", icon="mdi:bell-alert", entity_category=DIAGNOSTIC
     ),
-    BinarySensorEntityDescription(
-        key="rest", device_class=Class.CONNECTIVITY, entity_category=DIAGNOSTIC
-    ),
-    BinarySensorEntityDescription(
-        key="websocket", device_class=Class.CONNECTIVITY, entity_category=DIAGNOSTIC
-    ),
+    *CONNECTION_SENSORS,
 )
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    setup_entities(entry, async_add_entities, CarBinarySensor, BINARY_SENSORS)
+    async_add_entities(
+        AccountBinarySensor(entry.runtime_data, description)
+        for description in (*CONNECTION_SENSORS, SOCKET_TRACE)
+    )
+    setup_entities(
+        entry,
+        async_add_entities,
+        CarBinarySensor,
+        BINARY_SENSORS,
+        existing_only=LEGACY_CONNECTION_KEYS,
+    )
+
+
+class AccountBinarySensor(AccountEntity, BinarySensorEntity):
+    @property
+    def is_on(self) -> bool:
+        if self.key == "rest":
+            return self.coordinator.rest_available
+        if self.key == "websocket":
+            return self.coordinator.connected
+        return self.coordinator.socket_trace.enabled
+
+    @property
+    def extra_state_attributes(self):
+        coordinator = self.coordinator
+        if self.key == "rest":
+            return {
+                "poll_interval_seconds": round(coordinator.update_interval.total_seconds()),
+                "device_error": coordinator.device_error,
+                "activities_error": coordinator.archive.status(ACTIVITIES)["sync_error"],
+            }
+        if self.key == "websocket":
+            times = {
+                "last_silence_reconnect_at": max(coordinator.last_silence_reconnect.values(), default=None),
+                "last_idle_reconnect_at": coordinator.last_idle_reconnect,
+            }
+            return {key: when.isoformat() for key, when in times.items() if when} or None
+        return None
 
 
 class CarBinarySensor(CarEntity, BinarySensorEntity):

@@ -270,6 +270,8 @@ Při první jízdě porovnejte **Poslední zprávu z WebSocketu** a **Čas zamě
 
 V **Nastavení → Zařízení a služby → Chytré auto → Nastavit** můžete pro celý účet upravit dobu ticha před obnovou WebSocketu a oba běžné intervaly kontroly vozidel přes REST. Nastavení se projeví po uložení i v běžící integraci.
 
+Společná diagnostika je na zařízení **Účet Chytré auto**. Zobrazuje stav připojení REST, WebSocketu a záznamu zpráv, aktuální interval REST, nastavenou dobu ticha a časy dalších i posledních kontrol. Čas pravidelné kontroly REST se může posunout, pokud změna stavu vozu vyvolá přednostní kontrolu. U WebSocketu se zobrazuje očekávaný čas obnovy při pokračujícím tichu nebo čas opakování pokusu po odpojení. Při aktualizaci se původní diagnostické entity REST a WebSocketu u vozidel skryjí a zůstanou dostupné pod stejnými ID pro existující automatizace.
+
 | Situace | Výchozí interval kontroly vozidel přes REST |
 | --- | --- |
 | Všechna vozidla stojí, zapalování není zapnuté a WebSocket je připojený | 10 minut |
@@ -283,7 +285,7 @@ Změna zapalování, jízdy nebo ID poslední jízdy přes WebSocket vyvolá př
 
 Při odpojení WebSocketu se integrace pokusí obnovit spojení po 5 sekundách. Při dalších neúspěších čekání prodlužuje až na 5 minut. Pomalá kontrola REST obnovu nezdržuje. Pokud REST potvrdí jízdu a přes otevřený WebSocket alespoň 30 sekund nepřišla užitečná aktualizace daného vozu, integrace spojení obnoví. Ticho vyhodnocuje při kontrole REST pro každý vůz zvlášť. Samotné ID nebo čas úpravy záznamu ticho nepřeruší. Vynucená obnova kvůli tichu je společná pro celý účet a může proběhnout nejvýše jednou za pět minut.
 
-U vozu, který obnovu vyvolal, najdete v atributech entity **Spojení s Mojio přes WebSocket** čas posledního takového pokusu `last_silence_reconnect_at`. Atribut se zobrazí po prvním pokusu a platí do restartu nebo znovunačtení integrace.
+Na zařízení **Účet Chytré auto** najdete čas poslední vynucené obnovy. Pro konkrétní vůz je čas `last_silence_reconnect_at` také v atributech jeho entity **Poslední zpráva z WebSocketu**. Atribut se zobrazí po prvním pokusu a platí do restartu nebo znovunačtení integrace.
 
 Když na otevřeném spojení **po nastavenou dobu nedorazí užitečná telemetrie z žádného vozidla účtu**, integrace je obnoví i během parkování. Výchozí doba je 45 minut. Kontrolní zprávy PING a PONG, opakované snímky ani opožděná měření dobu ticha neukončí. Tato obnova nepřidává pravidelné dotazy přes REST. Čas posledního pokusu je v atributu `last_idle_reconnect_at`.
 

@@ -53,6 +53,11 @@
       }
     }
   },
+  "device": {
+    "account": {
+      "name": "Chytré auto account"
+    }
+  },
   "entity": {
     "device_tracker": {
       "location": {
@@ -102,11 +107,35 @@
       "websocket": {
         "name": "Mojio WebSocket connection"
       },
+      "socket_trace": {
+        "name": "WebSocket capture"
+      },
       "moving": {
         "name": "Moving"
       }
     },
     "sensor": {
+      "rest_interval": {
+        "name": "Current REST polling interval"
+      },
+      "websocket_idle_interval": {
+        "name": "WebSocket idle reconnect interval"
+      },
+      "next_rest_check": {
+        "name": "Next scheduled REST poll"
+      },
+      "next_websocket_reconnect": {
+        "name": "Scheduled WebSocket reconnection"
+      },
+      "last_rest_success": {
+        "name": "Last successful REST poll"
+      },
+      "last_websocket_telemetry": {
+        "name": "Last useful WebSocket telemetry"
+      },
+      "last_forced_websocket_reconnect": {
+        "name": "Last forced WebSocket reconnection"
+      },
       "status": {
         "name": "Vehicle status",
         "state": {

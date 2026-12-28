@@ -42,6 +42,7 @@ class ChytreAutoFlow(ConfigFlow, domain=DOMAIN):
     """Ověřit účet podle identifikátoru Mojio i při změně přihlašovacího jména."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     @staticmethod
     @callback

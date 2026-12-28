@@ -12,6 +12,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import service
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.loader import async_get_integration
@@ -19,6 +20,7 @@ from homeassistant.setup import async_when_setup
 
 from .api import MojioClient, restrict_socket_redirects
 from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
+from .entity import LEGACY_CONNECTION_KEYS, account_device_id
 from .heatmap import LAYER_NAMES
 from .socket_trace import SocketTrace, SocketTraceDownload
 from .state import state_store
@@ -167,6 +169,26 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
 
 async def _async_register_socket_trace(hass: HomeAssistant, _component: str) -> None:
     hass.http.register_view(SocketTraceDownload)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool:
+    if entry.version != 1:
+        return False
+    if entry.minor_version == 1:  # Účty z verzí do 0.3.15 mají diagnostiku u každého vozu.
+        registry = er.async_get(hass)
+        account_prefix = f"{account_device_id(entry)}_"
+        for record in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if (
+                record.domain == "binary_sensor"
+                and not record.unique_id.startswith(account_prefix)
+                and record.unique_id.rsplit("_", 1)[-1] in LEGACY_CONNECTION_KEYS
+                and record.hidden_by is None
+            ):
+                registry.async_update_entity(
+                    record.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
+                )
+        hass.config_entries.async_update_entry(entry, minor_version=2)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool:

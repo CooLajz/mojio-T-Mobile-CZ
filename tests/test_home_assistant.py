@@ -17,6 +17,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -27,6 +28,7 @@ from custom_components.chytre_auto.coordinator import (
     CONF_REST_PARKED_SECONDS,
     CONF_SOCKET_IDLE_MINUTES,
 )
+from custom_components.chytre_auto.entity import account_device_id
 from custom_components.chytre_auto.socket_trace import CONF_SOCKET_TRACE, SocketTrace
 from custom_components.chytre_auto.state import state_store
 
@@ -119,6 +121,12 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
     def _value(self, key, platform="sensor"):
         return self.hass.states.get(self._id(key, platform)).state
 
+    def _account_state(self, key, platform="sensor"):
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            platform, DOMAIN, f"{account_device_id(self.entry)}_{key}"
+        )
+        return self.hass.states.get(entity_id)
+
     async def _open_socket(self):
         """Skutečné spojení s místním serverem, který odpovídá na PING i bez dat."""
         sockets = []
@@ -203,6 +211,10 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                 self.assertEqual(response.status, 200)
                 self.assertEqual((await response.json())["type"], "create_entry")
             await self._wait_for(lambda: trace.enabled == enabled)
+            self.assertEqual(
+                self._account_state("socket_trace", "binary_sensor").state,
+                "on" if enabled else "off",
+            )
 
         await sockets[0].send_json({"Id": "car", "Battery": {"Value": 11}})
         await self._wait_for(lambda: float(self._value("battery")) == 11)
@@ -310,7 +322,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
             lambda: len(sockets) == 2 and sockets[0].closed and coordinator.connected
         )
         self.assertEqual(set(coordinator.last_silence_reconnect), {"car"})
-        sensor = self.hass.states.get(self._id("websocket", "binary_sensor"))
+        sensor = self._account_state("websocket", "binary_sensor")
         self.assertEqual(sensor.state, "on")
         self.assertIn("last_silence_reconnect_at", sensor.attributes)
         self.assertEqual(self._value("driving", "binary_sensor"), "on")
@@ -361,8 +373,16 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         self.assertIs(self.entry.runtime_data, coordinator)
         self.assertEqual(coordinator.update_interval, timedelta(seconds=180))
-        rest_sensor = self.hass.states.get(self._id("rest", "binary_sensor"))
+        rest_sensor = self._account_state("rest", "binary_sensor")
         self.assertEqual(rest_sensor.attributes["poll_interval_seconds"], 180)
+        self.assertEqual(float(self._account_state("rest_interval").state), 180)
+        self.assertEqual(float(self._account_state("websocket_idle_interval").state), 20)
+        self.assertAlmostEqual(
+            (datetime.fromisoformat(self._account_state("next_rest_check").state) - datetime.now(UTC))
+            .total_seconds(),
+            180,
+            delta=3,
+        )
 
         coordinator._set_connected(False)
         self.assertEqual(coordinator.update_interval, timedelta(seconds=90))
@@ -384,6 +404,73 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         self.assertIsNot(reloaded, coordinator)
         self.assertEqual(reloaded.update_interval, timedelta(seconds=180))
         self.assertEqual(reloaded._socket_idle_seconds, 20 * 60)
+
+    async def test_account_device_reports_one_connection_for_two_cars(self):
+        MojioClient.vehicles.return_value = [
+            self.vehicle,
+            {**self.vehicle, "Id": "other", "Name": "Druhé auto"},
+        ]
+        coordinator, sockets = await self._open_socket()
+        await self.hass.async_block_till_done()
+        registry = er.async_get(self.hass)
+        account = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, account_device_id(self.entry)), self.entry.entry_id
+        )
+        self.assertEqual(account.entry_type, dr.DeviceEntryType.SERVICE)
+        self.assertIn(account.name, ("Účet Chytré auto", "Chytré auto account"))
+        for key in ("rest", "websocket"):
+            state = self._account_state(key, "binary_sensor")
+            self.assertEqual(state.state, "on")
+            self.assertEqual(registry.async_get(state.entity_id).device_id, account.id)
+            for car_id in ("car", "other"):
+                self.assertIsNone(
+                    registry.async_get_entity_id("binary_sensor", DOMAIN, f"{car_id}_{key}")
+                )
+
+        self.assertNotEqual(self._account_state("last_rest_success").state, "unknown")
+        rest_check = self._account_state("next_rest_check").state
+        self.assertNotEqual(rest_check, "unknown")
+        self.clock.return_value += 120
+        await sockets[0].send_json({
+            "Id": "other", "LastContactTime": datetime.now(UTC).isoformat(),
+        })
+        await self._wait_for(lambda: "other" in coordinator.push_telemetry)
+        reconnect = datetime.fromisoformat(self._account_state("next_websocket_reconnect").state)
+        self.assertAlmostEqual((reconnect - datetime.now(UTC)).total_seconds(), 45 * 60, delta=3)
+        self.assertEqual(self._account_state("next_rest_check").state, rest_check)
+
+        MojioClient.connect.side_effect = MojioError
+        await sockets[0].close()
+        await self._wait_for(lambda: not coordinator.connected and coordinator._socket_retry_deadline)
+        retry = datetime.fromisoformat(self._account_state("next_websocket_reconnect").state)
+        self.assertLessEqual((retry - datetime.now(UTC)).total_seconds(), 6)
+        self.assertEqual(self._account_state("websocket", "binary_sensor").state, "off")
+
+    async def test_legacy_connection_entities_keep_their_ids_and_are_hidden_once(self):
+        registry = er.async_get(self.hass)
+        rest = registry.async_get_or_create(
+            "binary_sensor", DOMAIN, "car_rest",
+            config_entry=self.entry, suggested_object_id="muj_stav_rest",
+        )
+        socket = registry.async_get_or_create(
+            "binary_sensor", DOMAIN, "car_websocket", config_entry=self.entry,
+            hidden_by=er.RegistryEntryHider.USER,
+        )
+        self.hass.config_entries.async_update_entry(self.entry, minor_version=1)
+        self.assertTrue(await self.hass.config_entries.async_reload(self.entry.entry_id))
+        await self._wait_for(lambda: self.entry.runtime_data.rest_available)
+        self.assertEqual(self.entry.minor_version, 2)
+        self.assertEqual(registry.async_get(rest.entity_id).hidden_by, er.RegistryEntryHider.INTEGRATION)
+        self.assertEqual(registry.async_get(socket.entity_id).hidden_by, er.RegistryEntryHider.USER)
+        self.assertEqual(self.hass.states.get(rest.entity_id).state, "on")
+        account_rest = self._account_state("rest", "binary_sensor")
+        self.assertEqual(account_rest.state, "on")
+        self.assertIsNone(registry.async_get(account_rest.entity_id).hidden_by)
+
+        registry.async_update_entity(rest.entity_id, hidden_by=None)
+        self.assertTrue(await self.hass.config_entries.async_reload(self.entry.entry_id))
+        await self.hass.async_block_till_done()
+        self.assertIsNone(registry.async_get(rest.entity_id).hidden_by)
 
     async def test_idle_socket_renews_after_45_minutes_without_extra_rest(self):
         coordinator, sockets = await self._open_socket()
@@ -617,7 +704,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         unsubscribe = hass.bus.async_listen(EVENT_STATE_CHANGED, record)
         MojioClient.vehicles.side_effect = MojioError
         await coordinator.async_refresh()
-        self.assertEqual(self._value("rest", "binary_sensor"), "off")
+        self.assertEqual(self._account_state("rest", "binary_sensor").state, "off")
         self.assertEqual(float(self._value("battery")), 13.5)
         self.assertEqual(states, [])
 
@@ -628,7 +715,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         self.assertFalse(coordinator.ready.is_set())
         self.assertEqual(float(self._value("battery")), 13.5)
         self.assertEqual(self._value("push_time"), push)
-        self.assertEqual(self._value("websocket", "binary_sensor"), "off")
+        self.assertEqual(self._account_state("websocket", "binary_sensor").state, "off")
         self.assertEqual(self._value("ignition", "binary_sensor"), "off")
         self.assertEqual(float(self._value("trip_duration")), 120)
         self.assertNotIn("unknown", states)
@@ -641,7 +728,7 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
         self.vehicle.pop("Battery")
         self.vehicle.pop("Location")
         await coordinator.async_refresh()
-        self.assertEqual(self._value("rest", "binary_sensor"), "on")
+        self.assertEqual(self._account_state("rest", "binary_sensor").state, "on")
         self.assertEqual(float(self._value("battery")), 13.5)
         self.assertEqual(float(self._value("trip_duration")), 120)
         self.assertEqual(self._value("position_time"), "2026-01-01T10:00:00+00:00")

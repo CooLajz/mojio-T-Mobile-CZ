@@ -163,6 +163,14 @@ def parked(fleet):
     )
 
 
+def scheduled_at(seconds_from_now: float) -> datetime | None:
+    """Čas monotónního časovače pro časovou entitu Home Assistantu."""
+    try:
+        return datetime.fromtimestamp(round(datetime.now(UTC).timestamp() + seconds_from_now), UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
     """Jeden WebSocket a společné načítání dat pro celý účet."""
 
@@ -181,12 +189,15 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self.connected = False
         self._socket: aiohttp.ClientWebSocketResponse | None = None
         self._socket_opened = 0.0
+        self._socket_retry_deadline: float | None = None
         self._idle_watchdog = None
         self._last_live: dict[str, float] = {}
         self._next_reconnect = 0.0
         self._restart_requested = False
         self.last_silence_reconnect: dict[str, datetime] = {}
         self.last_idle_reconnect: datetime | None = None
+        self.last_forced_reconnect: datetime | None = None
+        self.last_rest_success: datetime | None = None
         self.rest_available = False
         self.ready = asyncio.Event()
         self._store = state_store(hass, entry)
@@ -226,12 +237,35 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         active, parked_interval, idle = self._connection_intervals(entry)
         self._active_rest_interval = active
         self._parked_rest_interval = parked_interval
-        if self._reschedule():
-            self.async_update_listeners()
+        self._reschedule()
         if idle != self._socket_idle_seconds:
             self._socket_idle_seconds = idle
             if self._socket is not None:
                 self._check_idle_socket(self._socket)
+        self.async_update_listeners()
+
+    @property
+    def socket_idle_minutes(self) -> float:
+        return self._socket_idle_seconds / 60
+
+    @property
+    def next_rest_check(self) -> datetime | None:
+        if self.config_entry.pref_disable_polling:
+            return None
+        # HA ukládá metodu cancel() plánované kontroly, ze které získáme skutečný termín.
+        timer = getattr(self._unsub_refresh, "__self__", None)
+        if isinstance(timer, asyncio.TimerHandle) and not timer.cancelled():
+            return scheduled_at(timer.when() - self.hass.loop.time())
+        return None
+
+    @property
+    def next_socket_reconnect(self) -> datetime | None:
+        if self._idle_watchdog is not None and not self._restart_requested:
+            check_in = self._idle_watchdog.when() - self.hass.loop.time()
+            return scheduled_at(max(check_in, self._idle_reconnect_deadline() - monotonic()))
+        if self._socket_retry_deadline is not None:
+            return scheduled_at(self._socket_retry_deadline - self.hass.loop.time())
+        return None
 
     def _interval(self, fleet):
         if self._failures:
@@ -246,14 +280,12 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             return min(self._parked_rest_interval, timedelta(seconds=max(60, min(upcoming))))
         return self._parked_rest_interval
 
-    def _reschedule(self) -> bool:
+    def _reschedule(self) -> None:
         interval = self._interval(self.data)
-        if self.update_interval == interval:
-            return False
-        self.update_interval = interval
-        if not self._closed and not self.hass.is_stopping and self._listeners:
-            self._schedule_refresh()
-        return True
+        if self.update_interval != interval:
+            self.update_interval = interval
+            if not self._closed and not self.hass.is_stopping and self._listeners:
+                self._schedule_refresh()
 
     def _invalidate_trips(self, car):
         self.archive.live_result(car, True)
@@ -406,6 +438,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             self._retry_socket.set()
         self.ready.set()
         self.rest_available = True
+        self.last_rest_success = datetime.now(UTC)
         self._failures = 0
         self.update_interval = self._interval(fleet)
         for car_id, car in fleet.items():
@@ -579,6 +612,10 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             self._idle_watchdog.cancel()
             self._idle_watchdog = None
 
+    def _idle_reconnect_deadline(self) -> float:
+        last_useful = max(self._last_live.values(), default=self._socket_opened)
+        return max(last_useful + self._socket_idle_seconds, self._next_reconnect)
+
     def _check_idle_socket(self, socket: aiohttp.ClientWebSocketResponse) -> None:
         # Starý časovač nesmí ovlivnit spojení otevřené po mezitím provedené obnově.
         if socket is not self._socket:
@@ -586,9 +623,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self._cancel_idle_watchdog()
         if socket.closed or self._restart_requested or self._closed or self.hass.is_stopping:
             return
-        now = monotonic()
-        last_useful = max(self._last_live.values(), default=self._socket_opened)
-        remaining = max(last_useful + self._socket_idle_seconds, self._next_reconnect) - now
+        remaining = self._idle_reconnect_deadline() - monotonic()
         if remaining > 0:
             self._idle_watchdog = self.hass.loop.call_later(remaining, self._check_idle_socket, socket)
             return
@@ -596,6 +631,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self._restart_socket(socket, "account_telemetry_idle")
 
     def _restart_socket(self, socket: aiohttp.ClientWebSocketResponse, reason: str, **fields) -> None:
+        self.last_forced_reconnect = datetime.now(UTC)
         self._restart_requested = True
         self._next_reconnect = monotonic() + RECONNECT_COOLDOWN_SECONDS
         self.socket_trace.record("reconnect_requested", reason=reason, **fields)
@@ -683,8 +719,6 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self.archive.capture(car_id, car)
         self.data = {**self.data, car_id: car}
         self._schedule_save()
-        # Zachovat termín společné kontroly i při nepřetržité jízdě jednoho auta.
-        self.async_update_listeners()
         changed_trip = vehicle.get("LastTripId") != old.vehicle.get("LastTripId")
         transition = any(car.values[key] != old.values[key] for key in ("driving", "ignition"))
         current_changed = current_trip_id(vehicle) != current_trip_id(old.vehicle)
@@ -696,6 +730,8 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             self._next_details = 0
             self._reschedule()
             self._request_refresh()
+        # Průběžná telemetrie neodsouvá termín kontroly REST.
+        self.async_update_listeners()
         return ("telemetry_applied" if useful else "state_applied"), queued
 
     async def _listen(self) -> None:
@@ -771,11 +807,17 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
                 if monotonic() - self._socket_opened > 60:
                     delay = 5
             try:
-                async with asyncio.timeout(max(delay, self.client.retry_after("socket"))):
+                async with asyncio.timeout(max(delay, self.client.retry_after("socket"))) as retry:
+                    self._socket_retry_deadline = retry.when()
+                    self.async_update_listeners()
                     await self._retry_socket.wait()
                 delay = 5
             except TimeoutError:
                 delay = min(delay * 2, 300)
+            finally:
+                self._socket_retry_deadline = None
+                if not self._closed and not self.hass.is_stopping:
+                    self.async_update_listeners()
 
 
 type ChytreAutoEntry = ConfigEntry[ChytreAutoCoordinator]
