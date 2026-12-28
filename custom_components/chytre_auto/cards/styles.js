@@ -609,6 +609,8 @@ footer b {
 .period-switch {
   display: flex;
   flex: none;
+}
+.header-tools .period-switch {
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--line);
@@ -657,14 +659,14 @@ footer b {
     right: 3px;
   }
 }
-.header-tools .period-switch button:hover {
+.period-switch button:hover {
   background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
-.header-tools .period-switch button[aria-pressed=true] {
+.period-switch button[aria-pressed=true] {
   background: var(--mint);
   color: #0c2626;
 }
-:host([light]) .period-switch button[aria-pressed=true] {
+:host([light]) ha-card .period-switch button[aria-pressed=true] {
   color: white;
 }
 .period-nav {
@@ -908,8 +910,21 @@ footer b {
   flex: none;
   margin-top: 10px;
 }
+.heat-layers {
+  padding: 3px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.heat-layers button {
+  flex: 1;
+  width: auto;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 580;
+}
 .heatmap .heat-layers {
-  margin-bottom: 12px;
+  margin: 0.6em 0 12px;
 }
 .heatmap .heat-layers[hidden] {
   display: none;
