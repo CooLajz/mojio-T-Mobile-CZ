@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import JSON, InvalidAuth, MojioClient, MojioError, validate_trips
 from .archive import Archive
 from .data import Car, activities_by_car, coordinates, driving, number, obj, timestamp
+from .socket_trace import SocketTrace
 from .state import restore, snapshot, state_store
 from .trip_store import ACTIVITIES, HEAD
 
@@ -183,6 +184,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         self._next_details = 0.0
         self._trip_slots = asyncio.Semaphore(3)
         self.archive = Archive(hass, entry, client)
+        self.socket_trace = SocketTrace(hass, entry.entry_id)
         self._trip_check = {}
         self._trip_requested = {}
         self._finishing = {}
@@ -284,6 +286,7 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
     async def async_close(self) -> None:
         # Zápis před novým načtením musí počkat i na případný rozpracovaný zápis.
         self._closed = True
+        await self.socket_trace.async_close()
         await self.archive.close()
         await self._store.async_save(self._snapshot())
 
@@ -527,6 +530,9 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
         if not silent:
             return
         self._restart_requested = True
+        self.socket_trace.record(
+            "reconnect_requested", reason="rest_reports_driving", vehicles=sorted(silent)
+        )
         self._next_reconnect = now + RECONNECT_COOLDOWN_SECONDS
         self.last_silence_reconnect.update(dict.fromkeys(silent, datetime.now(UTC)))
         _LOGGER.info("REST potvrdil jízdu bez živých dat, obnovuji spojení s Mojio.")
@@ -601,14 +607,17 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             self._request_refresh()
 
     async def _listen(self) -> None:
+        self.socket_trace.record("socket_connecting")
         async with await self.client.connect() as socket:
             self._socket = socket
             self._socket_opened = monotonic()
             self._last_live.clear()
             self._set_connected(True)
+            self.socket_trace.record("socket_connected")
             async for msg in socket:
                 if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
                     continue
+                self.socket_trace.record("message", msg.data, frame=msg.type.name.lower())
                 try:
                     data = json.loads(msg.data)
                 except ValueError, RecursionError:
@@ -630,12 +639,16 @@ class ChytreAutoCoordinator(DataUpdateCoordinator[dict[str, Car]]):
             try:
                 await self._listen()
             except InvalidAuth:
+                self.socket_trace.record("socket_error", error="InvalidAuth")
                 self.config_entry.async_start_reauth(self.hass)
                 return
-            except MojioError, aiohttp.ClientError, OSError, ValueError:
+            except (MojioError, aiohttp.ClientError, OSError, ValueError) as err:
+                self.socket_trace.record("socket_error", error=type(err).__name__)
                 _LOGGER.debug("WebSocket není dostupný, pokračuje pravidelné načítání.")
             finally:
                 was_connected = self.connected
+                if was_connected:
+                    self.socket_trace.record("socket_disconnected", close_code=self._socket.close_code)
                 self._socket = None
                 self._set_connected(False)
             if self._closed or self.hass.is_stopping:

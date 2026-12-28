@@ -285,6 +285,14 @@ U vozu, který obnovu vyvolal, najdete v atributech entity **Spojení s Mojio p�
 
 Pokud se začátek jízdy objeví se zpožděním, otevřete entitu **Zapalování**. Po první zjištěné změně mezi zapnutým a vypnutým stavem najdete v atributech zdroj změny `last_change_source` (`websocket` nebo `rest`), čas měření podle Mojio `last_change_measured_at` a čas zjištění změny integrací `last_change_detected_at`. Čas měření může chybět. Při zapnutém zapalování a nulové rychlosti může být **Probíhá jízda** zapnuté a **V pohybu** vypnuté.
 
+### Záznam WebSocketu při jízdě
+
+V **Nastavení → Zařízení a služby → Chytré auto – T-Mobile CZ** otevřete nastavení účtu a zapněte **Zaznamenávat zprávy WebSocketu**. Po jízdě volbu vypněte, znovu otevřete nastavení a vyberte **stáhněte soukromý záznam**. Přepnutí nevyžaduje restart a zaznamenávání je ve výchozím stavu vypnuté.
+
+V souboru JSONL je jedna událost na řádku. `received_at` je čas přijetí v HA v UTC. U zpráv najdete původní strukturu JSON v poli `payload`, včetně zpráv přeskočených při aktualizaci stavu auta. Jedna zpráva může být seznam změn pro více vozidel. Vozidlo rozlišíte podle `Id` v datech Mojio. Záznam obsahuje také připojení, odpojení a obnovu vyžádanou po potvrzení jízdy přes REST. U nepodporované nebo nadlimitní zprávy se uloží jen informace o vynechání. Autentizace spojení se nezaznamenává a rozpoznaná přihlašovací pole ve zprávách se začerní.
+
+Záznam se ukládá lokálně po dávkách. Na účet se uchovávají nejvýše dva soubory po 4 MiB a starší data se postupně obměňují. Po vypnutí zůstane záznam ke stažení. Soubory mohou obsahovat souřadnice, trasy a identifikátory vozidel. Sdílejte je soukromě po kontrole obsahu.
+
 ## Obnova po restartu
 
 Po prvním úspěšném načtení integrace uchovává poslední hodnoty každého vozidla v soukromém úložišti Home Assistantu. Při restartu nebo novém načtení je zobrazí před připojením k Mojio. Při výpadku nebo neúplné odpovědi zachová poslední známá měření. Stáří polohy a rychlosti ověřte podle původních časů měření. Při vyhodnocení údajů starších než pět minut se dříve aktivní jízda nebo pohyb změní na neznámý stav.

@@ -2,22 +2,27 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+import json
 from pathlib import Path
+import socket
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-from aiohttp import web
+from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 from homeassistant import bootstrap, loader
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from custom_components.chytre_auto import DOMAIN
 from custom_components.chytre_auto.api import MojioClient, MojioError, Page
+from custom_components.chytre_auto.socket_trace import CONF_SOCKET_TRACE, SocketTrace
 from custom_components.chytre_auto.state import state_store
 
 
@@ -152,6 +157,127 @@ class HomeAssistantTest(IsolatedAsyncioTestCase):
                 "ParkedState": {"Value": False},
             }
         )
+
+    async def test_private_socket_capture_options_download_and_unprocessed_messages(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        self.assertTrue(await async_setup_component(
+            self.hass, "config", {"http": {"server_host": "127.0.0.1", "server_port": port}}
+        ))
+        await self.hass.async_block_till_done()
+        if self.hass.http.runner is None:
+            await self.hass.http.start()
+        port = self.hass.http._server.sockets[0].getsockname()[1]
+        coordinator, sockets = await self._open_socket()
+        trace = coordinator.socket_trace
+        self.assertFalse(trace.enabled)
+
+        base = f"http://127.0.0.1:{port}"
+        client = await self.enterAsyncContext(ClientSession(base_url=base))
+        options = "/api/config/config_entries/options/flow"
+        download = f"/api/chytre_auto/websocket_trace/{self.entry.entry_id}"
+
+        async def auth(group):
+            user = await self.hass.auth.async_create_user("Test", group_ids=[group])
+            refresh = await self.hass.auth.async_create_refresh_token(user, base + "/")
+            return {"Authorization": f"Bearer {self.hass.auth.async_create_access_token(refresh)}"}
+
+        admin = await auth(GROUP_ID_ADMIN)
+        regular_user = await auth(GROUP_ID_USER)
+
+        async def open_options():
+            async with client.post(options, headers=admin, json={"handler": self.entry.entry_id}) as response:
+                self.assertEqual(response.status, 200)
+                return await response.json()
+
+        async def set_capture(form, enabled):
+            async with client.post(
+                f"{options}/{form['flow_id']}", headers=admin, json={CONF_SOCKET_TRACE: enabled}
+            ) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual((await response.json())["type"], "create_entry")
+            await self._wait_for(lambda: trace.enabled == enabled)
+
+        await sockets[0].send_json({"Id": "car", "Battery": {"Value": 11}})
+        await self._wait_for(lambda: float(self._value("battery")) == 11)
+        self.assertFalse(trace.path.exists())
+
+        await set_capture(await open_options(), True)
+        await sockets[0].send_json({
+            "Id": "car",
+            "LastModified": "2026-01-01T10:01:00Z",
+            "Battery": {"Value": 13},
+        })
+        await self._wait_for(lambda: float(self._value("battery")) == 13)
+        delayed = {
+            "Id": "car",
+            "LastModified": "2026-01-01T10:00:00Z",
+            "Battery": {"Value": 7},
+            "Unexpected": {"Access_Token": "synthetic-secret", "items": [{"password": "other-secret"}]},
+        }
+        await sockets[0].send_bytes(json.dumps([delayed, {"Id": "other"}]).encode())
+        await sockets[0].send_str("invalid: unrecoverable frame")
+        await sockets[0].close()
+        await self._wait_for(lambda: not coordinator.connected)
+        await set_capture(await open_options(), False)
+        self.assertIs(self.entry.runtime_data, coordinator)
+        self.assertEqual(float(self._value("battery")), 13)
+
+        async with client.get(download) as response:
+            self.assertIn(response.status, (401, 403))
+        async with client.get(download, headers=regular_user) as response:
+            self.assertIn(response.status, (401, 403))
+        link = (await open_options())["description_placeholders"]["download"]
+        async with client.get(link) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertIn("attachment", response.headers["Content-Disposition"])
+            payload = await response.text()
+        self.assertNotIn("synthetic-secret", payload)
+        self.assertNotIn("other-secret", payload)
+        self.assertNotIn("unrecoverable frame", payload)
+        rows = [json.loads(line) for line in payload.splitlines()]
+        self.assertEqual(
+            [row["type"] for row in rows],
+            ["capture_started", "message", "message", "message", "socket_disconnected", "capture_stopped"],
+        )
+        self.assertTrue(rows[0]["connected"])
+        self.assertEqual(rows[1]["payload"]["Battery"]["Value"], 13)
+        self.assertEqual(rows[2]["frame"], "binary")
+        self.assertEqual(rows[2]["payload"][0]["Battery"]["Value"], 7)
+        self.assertEqual(rows[2]["payload"][0]["Unexpected"]["Access_Token"], "**REDACTED**")
+        self.assertEqual(rows[2]["payload"][1]["Id"], "other")
+        self.assertEqual(rows[3]["omitted"], "invalid_json")
+        self.assertTrue(all(datetime.fromisoformat(row["received_at"]).tzinfo for row in rows))
+
+    async def test_socket_trace_rotation_restart_and_interrupted_write(self):
+        trace = SocketTrace(self.hass, self.entry.entry_id)
+        trace.configure(True)
+        with patch("custom_components.chytre_auto.socket_trace.SEGMENT_SIZE", 512):
+            for index in range(20):
+                trace.record("message", json.dumps({"index": index}))
+            await trace.async_close()
+            self.assertLessEqual(trace.path.stat().st_size, 512)
+            self.assertLessEqual(trace.previous.stat().st_size, 512)
+            with trace.path.open("ab") as stream:
+                stream.write(b'{"unfinished":')
+            restarted = SocketTrace(self.hass, self.entry.entry_id)
+            self.assertFalse(restarted.enabled)
+            restarted.configure(True)
+            restarted.record("message", '{"index":20}')
+            await restarted.async_close()
+            rows = [json.loads(row) for row in (await restarted.async_export()).splitlines()]
+            messages = [row["payload"]["index"] for row in rows if row["type"] == "message"]
+            self.assertNotIn(0, messages)
+            self.assertEqual(messages[-2:], [19, 20])
+            self.assertEqual(messages, sorted(messages))
+            self.assertIn("log_rotated", [row["type"] for row in rows])
+            self.assertEqual(restarted.path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(restarted.previous.stat().st_mode & 0o777, 0o600)
+        await self.hass.config_entries.async_remove(self.entry.entry_id)
+        self.assertFalse(trace.path.exists())
+        self.assertFalse(trace.previous.exists())
 
     async def test_silent_socket_reconnects_for_one_driving_car(self):
         """Druhý vůz neudrží nefunkční odběr a obnovu vyvolá jen potvrzená jízda."""

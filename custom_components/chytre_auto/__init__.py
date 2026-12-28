@@ -20,6 +20,7 @@ from homeassistant.setup import async_when_setup
 from .api import MojioClient, restrict_socket_redirects
 from .coordinator import DOMAIN, ChytreAutoCoordinator, ChytreAutoEntry
 from .heatmap import LAYER_NAMES
+from .socket_trace import CONF_SOCKET_TRACE, SocketTrace, SocketTraceDownload
 from .state import state_store
 from .trip_store import TripStore
 
@@ -48,6 +49,7 @@ async def _async_register_cards(hass: HomeAssistant, _component: str) -> None:
 
 async def async_setup(hass: HomeAssistant, config) -> bool:
     async_when_setup(hass, "frontend", _async_register_cards)
+    async_when_setup(hass, "http", _async_register_socket_trace)
     summaries = ("get_consumption", "get_distance")
     heatmap_actions = ("update_heatmap", "reset_heatmap")
     for action in (
@@ -163,13 +165,21 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
     return True
 
 
+async def _async_register_socket_trace(hass: HomeAssistant, _component: str) -> None:
+    hass.http.register_view(SocketTraceDownload)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> bool:
     client = create_client(hass, entry.data)
     coordinator = ChytreAutoCoordinator(hass, entry, client)
     await coordinator.async_prepare()
     entry.runtime_data = coordinator
+    coordinator.socket_trace.configure(entry.options.get(CONF_SOCKET_TRACE, False))
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, coordinator.archive.close)
+    )
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, coordinator.socket_trace.async_close)
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_create_background_task(hass, coordinator.run_socket(), "Mojio WebSocket")
@@ -185,4 +195,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> boo
 
 async def async_remove_entry(hass: HomeAssistant, entry: ChytreAutoEntry) -> None:
     await hass.async_add_executor_job(TripStore.for_entry(hass, entry).remove)
+    await hass.async_add_executor_job(SocketTrace(hass, entry.entry_id).remove)
     await state_store(hass, entry).async_remove()

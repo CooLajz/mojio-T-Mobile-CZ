@@ -30,6 +30,17 @@
       "reauth_successful": "Přihlášení bylo obnoveno."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Záznam WebSocketu Mojio",
+        "description": "Záznam zahrnuje všechna vozidla připojená k tomuto účtu a může obsahovat jejich polohu. Po jízdě záznam vypněte a [stáhněte soukromý záznam]({download}). Odkaz platí 5 minut. Pro nový odkaz otevřete nastavení znovu.",
+        "data": {
+          "socket_trace": "Zaznamenávat zprávy WebSocketu"
+        }
+      }
+    }
+  },
   "entity": {
     "device_tracker": {
       "location": {

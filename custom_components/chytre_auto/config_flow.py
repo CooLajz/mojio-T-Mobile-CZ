@@ -1,8 +1,9 @@
 """Nastavení přihlášení k českému účtu Chytré auto."""
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -12,6 +13,7 @@ from homeassistant.helpers.selector import (
 from . import create_client
 from .api import InvalidAuth, MojioError
 from .coordinator import DOMAIN
+from .socket_trace import CONF_SOCKET_TRACE, download_path
 
 SCHEMA = vol.Schema(
     {
@@ -27,6 +29,11 @@ class ChytreAutoFlow(ConfigFlow, domain=DOMAIN):
     """Ověřit účet podle identifikátoru Mojio i při změně přihlašovacího jména."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return ChytreAutoOptions()
 
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         return await self._credentials("user", user_input)
@@ -62,3 +69,31 @@ class ChytreAutoFlow(ConfigFlow, domain=DOMAIN):
             finally:
                 client.session.detach()
         return self.async_show_form(step_id=step, data_schema=SCHEMA, errors=errors)
+
+
+class ChytreAutoOptions(OptionsFlow):
+    """Nastavte zachytávání zpráv pro připojený účet."""
+
+    async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        if user_input is not None:
+            options = {**self.config_entry.options, **user_input}
+            result = self.async_create_entry(data=options)
+            # Změna se projeví hned. Konfigurační tok připojení k Mojio
+            # dál může při obnovení přihlášení integraci znovu načíst.
+            if coordinator := getattr(self.config_entry, "runtime_data", None):
+                coordinator.socket_trace.configure(options[CONF_SOCKET_TRACE], coordinator.connected)
+            return result
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_SOCKET_TRACE,
+                        default=self.config_entry.options.get(CONF_SOCKET_TRACE, False),
+                    ): bool,
+                }
+            ),
+            description_placeholders={
+                "download": download_path(self.hass, self.config_entry.entry_id)
+            },
+        )

@@ -30,6 +30,17 @@
       "reauth_successful": "Sign-in restored."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Mojio WebSocket capture",
+        "description": "The capture includes all vehicles on this account and may contain their locations. After the drive, turn capture off and [download the private capture]({download}). The link expires after 5 minutes. Reopen these settings to get a new link.",
+        "data": {
+          "socket_trace": "Capture WebSocket messages"
+        }
+      }
+    }
+  },
   "entity": {
     "device_tracker": {
       "location": {
